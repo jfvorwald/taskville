@@ -146,7 +146,13 @@ pass appear in no output, log, error or state file, also not with `NODE_DEBUG` s
 The edge in front of a hosted relay turns a rig without a good pass away with 403 or a redirect to
 its sign-in page. From a relay elsewhere either is reported as the relay's front having refused
 this computer (`front_refused`), apart from a refused rig key (401). Sharing stays on and tries
-again with the usual growing pause, 15 seconds at most.
+again with the usual growing pause, 15 seconds at most. After 10 such refusals in a row it tries
+once every 5 minutes, until something else is answered; one other answer brings the usual pace
+back, and a try that gets no answer changes nothing. `status` says since when the front has
+refused. So to cancel a rig, cancel its key first, and its pass once the rig has stopped: a refused
+key stops it at once, a refused pass only slows it. A front that answers 401 for a bad pass makes
+the rig stop with the words for a refused key, so the front must answer 403 or a redirect for a
+bad pass.
 
 One publisher runs per home. It holds `<home>/watch.lock` and keeps `<home>/watch-state.json`
 (mode 0600): process number, since when, where to, the engine, the relay's last answer, the last
@@ -174,7 +180,8 @@ number, the main sessions as "Session". The engine's names of projects appear in
 `watch on` and `watch name` only, and are never sent. Nothing else that the program at the
 engine's address answers is repeated: an error or an unreadable answer gives a fixed sentence.
 
-`status --json` prints `{ "sharing", "since"?, "relay"?, "answer"?, "sent"?: { "at", "body" },
+`status --json` prints `{ "sharing", "since"?, "relay"?, "answer"?, "refusedSince"?,
+"sent"?: { "at", "body" },
 "problems": [{ "code", "message" }] }`. After a publisher that was not ended by `off` or a signal
 (a crash, `kill -9`, a refused key), `status` says off and what it last sent.
 

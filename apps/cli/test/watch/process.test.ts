@@ -2,12 +2,14 @@
 // nowhere, a signal ends it with a goodbye, and after `kill -9` nothing says that it still runs.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sharing, WATCH_LOCK_FILE } from "../../src/watch/state.ts";
 import { cli } from "../helpers.ts";
-import { putKey, rigKey, spellings, testEngine, testRelay } from "./helpers.ts";
+import { machinePass, putKey, rigKey, spellings, testEngine, testRelay } from "./helpers.ts";
+import { tlsRelay } from "./tls-helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -182,5 +184,45 @@ describe("watch on with NODE_DEBUG set", { timeout: 90_000 }, () => {
     // The switch was on.
     expect(running.said()).toMatch(/STREAM \d+:/);
     expect(shows(running.said(), at.key)).toEqual([]);
+  });
+});
+
+// M12.08 (#733): the whole command against a front over TLS. The authority comes by Node's own
+// variable, and the name by a preload of the test's.
+describe("watch on to a relay elsewhere, as a process", { timeout: 90_000 }, () => {
+  it("is turned away by the front, and `status` says since when", async () => {
+    const at = await rig();
+    const away = await tlsRelay();
+    cleanup.push(() => away.close());
+    away.reply(() => ({ status: 403 }));
+    const authorityFile = join(at.engine.home, "..", "authority.pem");
+    writeFileSync(authorityFile, away.trust.ca);
+    const pass = machinePass();
+    const preload = pathToFileURL(join(import.meta.dirname, "names-here.mjs")).href;
+    const args = ["--import", preload, MAIN, "watch", "on", "--yes", "--relay", away.url];
+    const child = spawn(process.execPath, [...args, "--home", at.engine.home], {
+      env: { PATH: process.env.PATH, NODE_EXTRA_CA_CERTS: authorityFile },
+    });
+    cleanup.push(() => child.kill("SIGKILL"));
+    let said = "";
+    for (const out of [child.stdout, child.stderr]) out.on("data", (chunk) => (said += chunk));
+    child.stdin.on("error", () => {});
+    child.stdin.write(`${at.key},${pass.id},${pass.secret}\n`);
+    const ended = new Promise<number | null>((resolve) => child.once("close", resolve));
+    await vi.waitFor(() => expect(sharing(at.engine.home)?.refusedSince, said).toBeDefined(), WAIT);
+    const since = sharing(at.engine.home)?.refusedSince;
+    expect(away.received[0]?.headers["cf-access-client-secret"]).toBe(pass.secret);
+    const status = await cli(["watch", "status", "--home", at.engine.home]);
+    expect(status.stdout).toContain(
+      `The relay's front has refused this computer's pass since ${since}.`,
+    );
+    const json = await cli(["watch", "status", "--json", "--home", at.engine.home]);
+    expect(JSON.parse(json.stdout)).toMatchObject({ refusedSince: since, answer: 403 });
+    child.kill("SIGTERM");
+    expect(await ended).toBe(0);
+    expect(said).toMatch(/front refused this computer/);
+    for (const spelling of [at.key, pass.secret].flatMap(spellings)) {
+      expect(said + status.stdout + json.stdout).not.toContain(spelling);
+    }
   });
 });

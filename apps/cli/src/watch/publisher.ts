@@ -78,6 +78,8 @@ export interface PublisherStatus {
   sent?: { at: string; body: string };
   /** The status of the relay's latest answer; absent when none came. */
   answer?: number;
+  /** Since when the front of the relay has refused, with no other answer since. */
+  refusedSince?: string;
   problems: PublisherProblem[];
 }
 
@@ -214,7 +216,7 @@ export function problemSentence(
       "The relay does not take what is sent: it is probably of another version, so update both.",
     relay_too_fast: "The relay asks for fewer sends: sharing waits and goes on by itself.",
     bad_key: `The relay refused this computer's key, so nothing more is sent: make a new one with the relay's \`add\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on --relay ${relay}\`.`,
-    front_refused: `The relay's front refused this computer, so nothing reaches the relay: the pass for machines is missing, wrong or cancelled. Run \`taskville watch off\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on --relay ${relay}\` with a new line.`,
+    front_refused: `The relay's front refused this computer, so nothing reaches the relay: the pass for machines is missing, wrong or cancelled. Sharing goes on trying, after 10 refusals once every 5 minutes. For a new line, run \`taskville watch off\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on --relay ${relay}\` with a new line.`,
   };
   return sentences[code];
 }
@@ -247,6 +249,7 @@ export function start(options: PublisherOptions) {
   let phase: PublisherStatus["state"] = "running";
   let sent: PublisherStatus["sent"];
   let answered: number | undefined;
+  let refusedSince: string | undefined;
 
   const reading = new AbortController();
   let changed = true;
@@ -327,6 +330,7 @@ export function start(options: PublisherOptions) {
   const sender = startSender({
     source,
     changeMs: address.tls ? ELSEWHERE_MS : undefined,
+    turnedAway: (answer) => relayProblem(answer, address.tls) === "front_refused",
     send: (body) => {
       attempted = true;
       return client.put(body, giveUp.signal);
@@ -335,6 +339,13 @@ export function start(options: PublisherOptions) {
       // A send that `stop` cut off says nothing about the relay.
       if (!answer?.status && giveUp.signal.aborted) return;
       answered = answer?.status || undefined;
+      // A send without an answer leaves it as it was.
+      if (answered !== undefined) {
+        refusedSince =
+          relayProblem(answer, address.tls) === "front_refused"
+            ? (refusedSince ?? new Date().toISOString())
+            : undefined;
+      }
       if (answer?.status === 204) {
         sent = { at: new Date().toISOString(), body };
         problem("relay", undefined);
@@ -393,6 +404,7 @@ export function start(options: PublisherOptions) {
       engine: phase === "running" && reader.whole() ? "following" : "not_following",
       ...(sent === undefined ? {} : { sent }),
       ...(answered === undefined ? {} : { answer: answered }),
+      ...(refusedSince === undefined ? {} : { refusedSince }),
       // An answer that is late holds the sends before it is given up, and that is said too.
       problems: [
         ...problems.values(),

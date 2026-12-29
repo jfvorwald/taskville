@@ -14,7 +14,11 @@ afterEach(() => {
 });
 
 /** A sender whose relay answers as `answers` says, one per send, then 204 ever after. */
-function sending(answers: (Answer | undefined)[] = [], changeMs?: number) {
+function sending(
+  answers: (Answer | undefined)[] = [],
+  changeMs?: number,
+  turnedAway?: (answer: Answer) => boolean,
+) {
   const sends: { at: number; body: string }[] = [];
   const state: { body: string | undefined } = { body: "one" };
   const sender = startSender({
@@ -25,6 +29,7 @@ function sending(answers: (Answer | undefined)[] = [], changeMs?: number) {
     },
     answered: () => {},
     ...(changeMs === undefined ? {} : { changeMs }),
+    ...(turnedAway === undefined ? {} : { turnedAway }),
   });
   return { sender, sends, state, times: () => sends.map((send) => send.at) };
 }
@@ -253,6 +258,63 @@ describe("to a relay elsewhere", () => {
     const run = far([{ status: 429, retryAfter: "5" }]);
     await pass(14_000);
     expect(run.times()).toEqual([4_000, 12_000]);
+  });
+});
+
+// M12.08 (#733): a front that refuses a rig's pass is not asked again and again for ever.
+describe("when the front refuses the pass", () => {
+  const no: Answer = { status: 403 };
+  const times = <T>(count: number, answer: T) => Array.from({ length: count }, () => answer);
+  const front = (answers: (Answer | undefined)[]) =>
+    sending(answers, undefined, (answer) => answer.status === 403);
+  const gaps = (at: number[]) => at.slice(1).map((time, i) => time - (at[i] as number));
+  const BACKING_OFF = [1_250, 2_250, 4_250, 8_250, 15_250, 15_250, 15_250, 15_250, 15_250];
+  const SLOW = 300_250;
+  const MINUTES = 60_000;
+
+  it("tries once every 5 minutes after 10 refusals in a row, until something else comes", async () => {
+    const run = front(times(12, no));
+    await pass(20 * MINUTES);
+    const apart = gaps(run.times());
+    expect(apart.slice(0, 12)).toEqual([...BACKING_OFF, SLOW, SLOW, SLOW]);
+    // The 13th was taken: the repeat comes at its usual time again.
+    expect(apart[12]).toBe(15_000);
+  });
+
+  it("does not hurry for a new state while it waits", async () => {
+    const run = front(times(10, no));
+    await pass(2 * MINUTES);
+    const tries = run.sends.length;
+    run.state.body = "two";
+    await pass(2 * MINUTES);
+    expect(run.sends).toHaveLength(tries);
+  });
+
+  it.each([
+    ["another error", { status: 500 }],
+    ["a redirect taken for none", { status: 307 }],
+  ])("is back at the usual pace after %s, and counts anew", async (_name, other) => {
+    const run = front([...times(10, no), other, ...times(10, no)]);
+    await pass(30 * MINUTES);
+    expect(gaps(run.times()).slice(9, 21)).toEqual([SLOW, ...times(10, 15_250), SLOW]);
+  });
+
+  it("stays slow while no answer comes at all", async () => {
+    const run = front([...times(10, no), undefined, { status: 0 }, no]);
+    await pass(30 * MINUTES);
+    expect(gaps(run.times()).slice(9, 13)).toEqual(times(4, SLOW));
+  });
+
+  it("does not count 9 refusals, another answer and more refusals as 10", async () => {
+    const run = front([...times(9, no), { status: 500 }, ...times(9, no)]);
+    await pass(10 * MINUTES);
+    expect(Math.max(...gaps(run.times()))).toBe(15_250);
+  });
+
+  it("slows nothing where no answer is taken for the front's", async () => {
+    const run = sending(times(20, no));
+    await pass(5 * MINUTES);
+    expect(Math.max(...gaps(run.times()))).toBe(15_250);
   });
 });
 

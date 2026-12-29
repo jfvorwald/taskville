@@ -107,6 +107,14 @@ describe("what says that something is shared", () => {
     expect(readRecord(home)).toBeUndefined();
   });
 
+  it("keeps since when the front refuses, and takes nothing else for it", () => {
+    const refusedSince = "2026-12-27T10:00:02.000Z";
+    on({ refusedSince, problems: ["front_refused"] });
+    expect(readRecord(home)).toMatchObject({ refusedSince });
+    writeRecord(home, record({ refusedSince: "\u001b[2J" }));
+    expect(readRecord(home)).toBeUndefined();
+  });
+
   it("follows no link: not to read, and not to write", () => {
     const elsewhere = join(home, "elsewhere");
     writeFileSync(elsewhere, `${JSON.stringify(record())}\n`, { mode: 0o600 });

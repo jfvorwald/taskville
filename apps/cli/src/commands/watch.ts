@@ -400,7 +400,7 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     });
     const { since } = publisher.status();
     const record = (): WatchRecord => {
-      const { engine, sent, answer, problems } = (publisher as Publisher).status();
+      const { engine, sent, answer, refusedSince, problems } = (publisher as Publisher).status();
       return {
         pid: process.pid,
         run,
@@ -409,6 +409,7 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
         engine,
         ...(sent === undefined ? {} : { sent }),
         ...(answer === undefined ? {} : { answer }),
+        ...(refusedSince === undefined ? {} : { refusedSince }),
         problems,
       };
     };
@@ -531,6 +532,7 @@ async function status(io: Io, args: string[]): Promise<number> {
       sharing: running !== undefined,
       ...(record === undefined ? {} : { since: record.since, relay: record.relay }),
       ...(record?.answer === undefined ? {} : { answer: record.answer }),
+      ...(record?.refusedSince === undefined ? {} : { refusedSince: record.refusedSince }),
       ...(sent === undefined ? {} : { sent }),
       problems,
     });
@@ -547,6 +549,9 @@ async function status(io: Io, args: string[]): Promise<number> {
     if (last === undefined) return EXIT.ok;
     const until = new Date(last.at).toISOString();
     io.stdout(`It last ran from ${last.since} to about ${until}, to ${last.relay}.\n`);
+  }
+  if (record?.refusedSince !== undefined) {
+    io.stdout(`The relay's front has refused this computer's pass since ${record.refusedSince}.\n`);
   }
   io.stdout(
     sent === undefined

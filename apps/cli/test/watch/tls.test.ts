@@ -19,6 +19,7 @@ import { tlsListener, tlsRelay, toThisComputer } from "./tls-helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   for (const close of cleanup.splice(0).reverse()) await close();
 });
@@ -326,6 +327,40 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
       expect(sentence).not.toContain(front.secret);
     },
   );
+
+  it("asks a front that keeps refusing once every 5 minutes, and says since when", async () => {
+    const run = await rig();
+    const front = machinePass();
+    putKey(run.engine.home, `${run.key},${front.id},${front.secret}`, run.relay.url);
+    run.relay.reply(() => ({ status: 403 }));
+    // Only the sender's clock: the requests and the engine keep real time.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const from = new Date().toISOString();
+    const publisher = run.publish();
+    const ticks = async (count: number) => {
+      for (let i = 0; i < count; i++) {
+        await vi.advanceTimersByTimeAsync(250);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+    };
+    for (let i = 0; run.relay.received.length < 10 && i < 3_000; i++) await ticks(1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const since = publisher.status().refusedSince as string;
+    expect(since >= from && since <= new Date().toISOString()).toBe(true);
+    // 4 minutes and more, then past 5.
+    await ticks(1_100);
+    expect(run.relay.received).toHaveLength(10);
+    await ticks(120);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(run.relay.received).toHaveLength(11);
+    expect(publisher.status()).toMatchObject({ refusedSince: since, problems: ["front_refused"] });
+    // Let in again: one try, and the row is over.
+    run.relay.reply(() => ({ status: 204 }));
+    await ticks(1_220);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(publisher.status().refusedSince).toBeUndefined();
+    expect(publisher.status().problems).toEqual([]);
+  });
 
   it("still takes 401 for a refused rig key", async () => {
     const run = await rig();
