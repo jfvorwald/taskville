@@ -11,6 +11,10 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
+  // A busy machine without a graphics card can take longer than Playwright's 5 seconds to draw the
+  // city for the first time. The limits end what hangs; what has to be quick says so itself.
+  timeout: 90_000,
+  expect: { timeout: 20_000 },
   reporter: [["list"]],
   outputDir: "test-results",
   use: {

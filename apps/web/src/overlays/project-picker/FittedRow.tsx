@@ -1,8 +1,10 @@
 import {
   type ComponentProps,
   type ReactNode,
+  type RefObject,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -23,6 +25,61 @@ type FittedRowProps = Omit<ComponentProps<typeof InteractiveRegion>, "children">
   readonly watch: string;
   readonly children: (room: number) => ReactNode;
 };
+
+/**
+ * Says whether the row has to be measured again, because anything in the place it stands in was
+ * written, or it or an element in it came to another size. Measuring forces style and layout, so it
+ * is not done for a render that changed nothing (M11.49).
+ */
+function useStale(row: RefObject<HTMLDivElement | null>) {
+  const stale = useRef(true);
+  const watching = useRef<{
+    written: MutationObserver;
+    sizes: ResizeObserver;
+    observed: WeakSet<Element>;
+  } | null>(null);
+  /** A size that changed with no render of its own asks for one. */
+  const [, look] = useReducer((n: number) => n + 1, 0);
+  useEffect(
+    () => () => {
+      watching.current?.written.disconnect();
+      watching.current?.sizes.disconnect();
+      watching.current = null;
+    },
+    [],
+  );
+  return () => {
+    const box = row.current;
+    if (box === null) return false;
+    if (watching.current === null) {
+      const written = new MutationObserver(() => {
+        stale.current = true;
+      });
+      written.observe(box.parentElement ?? box, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+      const sizes = new ResizeObserver(() => {
+        stale.current = true;
+        look();
+      });
+      watching.current = { written, sizes, observed: new WeakSet() };
+      stale.current = true;
+    }
+    const { written, sizes, observed } = watching.current;
+    // Once each: an element observed again is reported again, and the row would be drawn for that.
+    for (const element of [box, ...box.children]) {
+      if (observed.has(element)) continue;
+      observed.add(element);
+      sizes.observe(element, { box: "border-box" });
+    }
+    const due = written.takeRecords().length > 0 || stale.current;
+    stale.current = false;
+    return due;
+  };
+}
 
 /**
  * A row that holds as many items as there is room for: before it is painted, one fewer for as long
@@ -50,10 +107,16 @@ export function FittedRow({ most, least, watch, children, ...rest }: FittedRowPr
   const state = `${turn} ${size} ${most} ${watch}`;
   const [fit, setFit] = useState({ state, room: most });
   const room = fit.state === state ? fit.room : most;
+  const stale = useStale(row);
+  /** What the row was last measured as. */
+  const measured = useRef("");
   useLayoutEffect(() => {
+    const of = `${room} ${state}`;
+    const due = stale() || measured.current !== of;
     const box = row.current;
-    if (box && room > least && box.scrollWidth > box.clientWidth + 1)
-      setFit({ state, room: room - 1 });
+    if (!due || box === null) return;
+    measured.current = of;
+    if (room > least && box.scrollWidth > box.clientWidth + 1) setFit({ state, room: room - 1 });
   });
   return (
     // What is drawn only while it has the focus is gone once it leaves.

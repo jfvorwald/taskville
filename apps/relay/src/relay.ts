@@ -11,10 +11,10 @@ import {
   watchViewSchema,
 } from "@taskville/protocol";
 import { Hono } from "hono";
-import { digestOf, RIG_KEY, sameDigest } from "./keys.ts";
+import { digestOf, holderOf, keyIn } from "./keys.ts";
 import { LIMITS } from "./limits.ts";
 import type { Rig, Rigs } from "./rigs.ts";
-import { type AccessOptions, createSignIn, type SignedIn } from "./signin.ts";
+import { type AccessOptions, createSignIn, isListed, type SignedIn } from "./signin.ts";
 
 export interface Clock {
   now(): number;
@@ -51,9 +51,22 @@ export interface RelayOptions {
   /** The addresses that may see the view. None means nobody. */
   allowed: () => readonly string[];
   log?: (code: RelayCode, count: number) => void;
+  /** A goodbye is written at once, unless a host's every write counts against a daily limit: then
+   * it waits as any other does, and the tick writes it. */
+  spaceGoodbyes?: boolean;
+  /** When a request reached what stands in front of this host, in milliseconds. Requests of a rig
+   * then count in that order, so that one held up on the way does not undo a later one. Without it
+   * the order of arrival here counts. */
+  reachedFront?: (request: Request) => number | undefined;
 }
 
 /** What is held of one rig in memory. The state goes with the process. */
+/** Requests that may still be sent, and when that was last counted. */
+interface Allowance {
+  tokens: number;
+  refilled: number;
+}
+
 interface Live {
   state?: WatchState | undefined;
   /** When it was last heard, what of that is written down, and when writing was last tried. */
@@ -62,11 +75,13 @@ interface Live {
   tried?: number;
   /** Its requests in flight. */
   busy: number;
-  /** Which request set the above, counted by arrival. */
+  /** Which request set the above: when it reached the front, a goodbye counted as later than a
+   * state of its millisecond, and then by arrival here. */
+  reached: number;
   order: number;
-  /** Requests it may still send, and when that was last counted. */
-  tokens: number;
-  refilled: number;
+  /** What it may still send. Goodbyes have their own, so that states never cost it the last word. */
+  states: Allowance;
+  goodbyes: Allowance;
 }
 
 interface Viewer extends SignedIn {
@@ -79,9 +94,9 @@ interface Viewer extends SignedIn {
   end(): void;
 }
 
-// Nothing may frame, sniff or keep an answer, and no answer loads anything. The watch page (#688)
-// needs a policy of its own for its files; this is the place for it.
-const SECURITY_HEADERS = {
+// Nothing may frame, sniff or keep an answer, and no answer loads anything. The watch page's files
+// have a policy of their own, in the Worker that serves them (`worker/front.ts`).
+export const SECURITY_HEADERS = {
   "cache-control": "no-store",
   "content-security-policy":
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -90,12 +105,6 @@ const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
 };
-
-const BEARER = /^Bearer\s+(\S+)$/i;
-
-// Addresses are compared whole and only in ASCII: lowering the case turns some other letters into
-// ASCII ones, the Kelvin sign into k.
-const ASCII = /^\p{ASCII}*$/u;
 
 /** UTC, to the second, as the view has it. */
 const second = (at: number): string => `${new Date(at).toISOString().slice(0, 19)}Z`;
@@ -149,34 +158,30 @@ export function createRelay(options: RelayOptions) {
 
   /** The rig whose key the request carries, read from the store at this moment. */
   async function rigOf(request: Request): Promise<Rig | undefined> {
-    const key = BEARER.exec(request.headers.get("authorization") ?? "")?.[1];
-    if (key === undefined || !RIG_KEY.test(key)) return undefined;
+    const key = keyIn(request.headers.get("authorization"));
+    if (key === undefined) return undefined;
     const digest = await digestOf(key);
-    let found: Rig | undefined;
-    // Every rig is compared, so the time does not say which one matched.
-    for (const rig of await rigs.list()) {
-      if (sameDigest(rig.sha256, digest)) found = rig;
-    }
-    return found;
+    return holderOf(await rigs.list(), digest);
   }
 
   function liveOf(rig: string): Live {
     let found = live.get(rig);
     if (found === undefined) {
-      found = { order: 0, tokens: LIMITS.burst, refilled: clock.now(), busy: 0 };
+      const full = (): Allowance => ({ tokens: LIMITS.burst, refilled: clock.now() });
+      found = { reached: 0, order: 0, states: full(), goodbyes: full(), busy: 0 };
       live.set(rig, found);
     }
     return found;
   }
 
-  /** Takes one request from the rig's allowance, or says how many seconds it has to wait. */
-  function spend(rig: Live): number | undefined {
+  /** Takes one request from an allowance, or says how many seconds it has to wait. */
+  function spend(from: Allowance): number | undefined {
     const now = clock.now();
-    const gained = (Math.max(0, now - rig.refilled) / 1000) * LIMITS.perSecond;
-    rig.tokens = Math.min(LIMITS.burst, rig.tokens + gained);
-    rig.refilled = now;
-    if (rig.tokens < 1) return Math.max(1, Math.ceil((1 - rig.tokens) / LIMITS.perSecond));
-    rig.tokens -= 1;
+    const gained = (Math.max(0, now - from.refilled) / 1000) * LIMITS.perSecond;
+    from.tokens = Math.min(LIMITS.burst, from.tokens + gained);
+    from.refilled = now;
+    if (from.tokens < 1) return Math.max(1, Math.ceil((1 - from.tokens) / LIMITS.perSecond));
+    from.tokens -= 1;
     return undefined;
   }
 
@@ -211,7 +216,7 @@ export function createRelay(options: RelayOptions) {
     }
     if (rig === undefined) return refuse(401, "bad_key");
     const held = liveOf(rig.rig);
-    const wait = spend(held);
+    const wait = spend(goodbye ? held.goodbyes : held.states);
     if (wait !== undefined) return tooFast(wait);
     // Without this, one key could hold every connection with bodies it never ends.
     if (held.busy >= LIMITS.atOnce) return tooFast(1);
@@ -249,12 +254,18 @@ export function createRelay(options: RelayOptions) {
       return refuse(503, "unavailable");
     }
 
-    if (order > held.order) {
+    const front = options.reachedFront?.(request);
+    const reached = front === undefined ? 0 : front + (goodbye ? 0.5 : 0);
+    if (reached > held.reached || (reached === held.reached && order > held.order)) {
+      held.reached = reached;
       held.order = order;
-      held.state = state;
-      held.at = clock.now();
-      changed();
-      await save(id, held, goodbye);
+      // The goodbye of a rig that is off says nothing new, and would be a write each time.
+      if (!goodbye || held.state !== undefined) {
+        held.state = state;
+        held.at = clock.now();
+        changed();
+        await save(id, held, goodbye && !options.spaceGoodbyes);
+      }
     }
     return new Response(null, { status: 204 });
   }
@@ -297,16 +308,10 @@ export function createRelay(options: RelayOptions) {
     for (const viewer of viewers) viewer.wake?.();
   }
 
-  const isAllowed = (email: string): boolean =>
-    ASCII.test(email) &&
-    options
-      .allowed()
-      .some((one) => ASCII.test(one) && one.trim().toLowerCase() === email.toLowerCase());
-
   /** Whether the sign-in still counts and its address is still on the list. */
   function mayStill(viewer: SignedIn): boolean {
     try {
-      return clock.now() < viewer.until && isAllowed(viewer.email);
+      return clock.now() < viewer.until && isListed(viewer.email, options.allowed());
     } catch {
       return false;
     }
@@ -466,6 +471,12 @@ export function createRelay(options: RelayOptions) {
     fetch: handle,
     routes: app.routes.map(({ method, path }) => ({ method, path })),
     viewers: (): number => viewers.size,
+    /** Whether anything waits on the tick: a view to keep open, a rig whose silence counts, or a
+     * "last heard" still to be written. A host that wants to be put away when idle runs it only
+     * then. */
+    needsTick: (): boolean =>
+      viewers.size > 0 ||
+      [...live.values()].some((rig) => rig.state !== undefined || rig.at !== rig.saved),
     async close(): Promise<void> {
       stop();
       for (const viewer of viewers) viewer.end();

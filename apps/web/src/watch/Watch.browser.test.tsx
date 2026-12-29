@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { WatchAgent, WatchView } from "../../../../packages/protocol/src/index.ts";
+import { clickRow } from "../../test/clickRow.ts";
 import { changed, everydayView } from "../../test/data/watch-source.ts";
 import { fakeRelay, type Stream } from "../../test/watch/relay-stream.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
@@ -439,6 +440,48 @@ describe("watch only", () => {
   });
 });
 
+describe("the test version", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.stage;
+    delete document.documentElement.dataset.release;
+  });
+  /** What the Worker writes on the page of a test version. */
+  const marked = (release?: string) => {
+    document.documentElement.dataset.stage = "test";
+    if (release !== undefined) document.documentElement.dataset.release = release;
+  };
+  const mark = () => document.querySelector('[data-testid="watch-stage"]');
+
+  it("says Test and its release at the foot, at every size", async () => {
+    marked("0123456789abcdef");
+    await mount();
+    await expect.poll(() => mark()?.textContent, WAIT).toBe("Test 0123456789abcdef");
+    expect(foot()).toContain("Watch only");
+    for (const [width, height] of [
+      [390, 844],
+      [480, 360],
+    ] as const) {
+      await page.viewport(width, height);
+      await expect.poll(() => mark()?.getBoundingClientRect().width, WAIT).toBeGreaterThan(0);
+      const box = (mark() as Element).getBoundingClientRect();
+      expect(box.right).toBeLessThanOrEqual(width);
+    }
+  });
+
+  it("says Test alone where no release is told", async () => {
+    marked();
+    await mount();
+    await expect.poll(() => mark()?.textContent, WAIT).toBe("Test");
+  });
+
+  it("says neither on a live page", async () => {
+    await mount();
+    await expect.poll(foot, WAIT).toContain("Watch only");
+    expect(mark()).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\bTest\b/);
+  });
+});
+
 describe("the connection", () => {
   it("opens a new stream at the end of one, and nobody leaves or moves", async () => {
     const shown = everydayView();
@@ -503,7 +546,7 @@ describe("the connection", () => {
     await expect.poll(asking, WAIT).toHaveLength(2);
     await openList();
     await expect.poll(rows, WAIT).not.toHaveLength(0);
-    await userEvent.click(rows()[0] as HTMLElement);
+    await clickRow(() => rows()[0]);
     await userEvent.keyboard("{ArrowDown}{Space}");
     await expect.poll(aloud, WAIT).toMatch(/Tern|Heron|Brindlefin|Kite/);
     await act(async () => stream.end());

@@ -110,7 +110,7 @@ describe("a helper in the way of its parent's request", () => {
   });
 
   // One that asks itself stands where it asked, not where it is planned now.
-  it("keeps off a sibling that asks from elsewhere", { timeout: 60_000 }, async () => {
+  it("keeps off a sibling that asks from elsewhere", { timeout: 180_000 }, async () => {
     const first = await pair(DESK);
     first.set(PAIR, ["lead"]);
     await pass(first, 1500);

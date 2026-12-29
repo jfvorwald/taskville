@@ -1,8 +1,10 @@
-// `relay add | cancel | list | serve`. A rig's key goes to the output once and nowhere else.
+// `relay add | cancel | list | export | serve`. A rig's key goes to the output once and nowhere else.
 
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { addresses } from "../signin.ts";
 import { KeysError, keysFile } from "./keys-file.ts";
 import { RigsError, rigsFile } from "./rigs-file.ts";
 import { LOOPBACK_ADDRESS, serveRelay } from "./serve.ts";
@@ -13,6 +15,8 @@ const USAGE = `Usage:
   relay add <name>          add a rig and show its key, once
   relay cancel <name>       end a rig's key and take it out of the view
   relay list                the rigs and when each was last heard
+  relay export              the rigs as the RIGS secret of a hosted relay: names and digests,
+                            never a key
   relay serve --keys <file> [--port <n>]
                             listen on 127.0.0.1 (port ${DEFAULT_PORT}; 0 or 1024 and up)
 
@@ -49,10 +53,7 @@ export interface Io {
 
 async function serveCommand(path: string, { port, keys }: Serve, io: Io): Promise<void> {
   const { ACCESS_TEAM_DOMAIN, ACCESS_AUD, ACCESS_ALLOWED_EMAILS } = io.env;
-  const allowed = (ACCESS_ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((address) => address.trim())
-    .filter((address) => address !== "");
+  const allowed = addresses(ACCESS_ALLOWED_EMAILS);
   const stopped = io.stopped();
   const relay = await serveRelay({
     rigsPath: path,
@@ -108,6 +109,14 @@ export async function runCli(args: readonly string[], io: Io): Promise<number> {
       for (const rig of await rigs.list()) {
         io.out(`${rig.name}  ${rig.rig}  ${rig.lastHeard ?? "never heard"}`);
       }
+    } else if (command === "export" && rest.length === 0) {
+      // Piped into the secret. With a wrong RELAY_HOME an empty list would cancel every rig.
+      if (!existsSync(path)) {
+        io.err("No rigs file in RELAY_HOME: nothing to export.");
+        return 1;
+      }
+      const list = (await rigs.list()).map(({ rig, name, sha256 }) => ({ rig, name, sha256 }));
+      io.out(JSON.stringify({ rigs: list }));
     } else if (serve !== undefined) {
       await serveCommand(path, serve, io);
     } else {
