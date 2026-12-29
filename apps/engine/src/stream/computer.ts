@@ -44,7 +44,7 @@ const UPTIME_SLACK_MS = 60 * 60_000;
  * request was asked, and `remember` records this boot, to be called once that was acted on. Where
  * both starts can name their boot, that alone decides; otherwise the uptime does.
  */
-export function bootSeen(dbPath: string, computer: Computer, now: number) {
+export function bootSeen(dbPath: string, computer: Computer, now: () => Date) {
   const file = join(dirname(dbPath), "boot-id");
   let last: string | undefined;
   try {
@@ -57,7 +57,7 @@ export function bootSeen(dbPath: string, computer: Computer, now: number) {
     since: (askedAt: string): boolean =>
       last !== undefined && bootId !== undefined
         ? last !== bootId
-        : Date.parse(askedAt) < now - uptimeMs - UPTIME_SLACK_MS,
+        : Date.parse(askedAt) < now().getTime() - uptimeMs - UPTIME_SLACK_MS,
     remember(): void {
       if (bootId === undefined) rmSync(file, { force: true });
       else writeFileSync(file, `${bootId}\n`, { mode: 0o600 });

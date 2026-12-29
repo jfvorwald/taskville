@@ -606,7 +606,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     state.setStream({ connection: "stale", contactAt: heardAt });
     for (const found of state.projects.values()) {
       if (found.state && found.connection !== "failed") {
-        state.setProjectConnection(found.projectId, "stale", undefined, heardAt);
+        state.setProjectConnection(found.projectId, "stale");
       }
     }
   }

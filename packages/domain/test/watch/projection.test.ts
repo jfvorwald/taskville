@@ -443,6 +443,20 @@ describe("needs you", () => {
     expect(agentOf(state, "lead")).not.toHaveProperty("possibly");
   });
 
+  // M11.58 (#789): kept over a restart of the engine, nothing says whether it still waits.
+  it("is marked where a restart left it unknown whether it still waits", () => {
+    const state = asking((emit, apply) => {
+      apply(ask(emit, "lead", "r1", "2026-10-30T10:00:00Z"));
+      const expiry = { requestId: "r1", stillWaits: "possibly" as const };
+      apply(emit("request.expired", expiry, { sourceId: "taskville:engine" }));
+    });
+    expect(agentOf(state, "lead")).toMatchObject({
+      activity: "needs_you",
+      needsSince: "2026-10-30T10:00:00Z",
+      possibly: true,
+    });
+  });
+
   it("is marked where who asks is a guess", () => {
     const state = asking((emit, apply) => {
       apply(ask(emit, "lead", "r1", "2026-10-30T10:00:00Z", { heuristic: true }));

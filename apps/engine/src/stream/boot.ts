@@ -80,7 +80,7 @@ export function bootEngine(options: BootOptions): Engine {
       ...(options.logger ? { logger: options.logger } : {}),
     });
     if (rebuilt.length > 0) options.logger?.info({ rebuilt }, "projections rebuilt");
-    const boot = bootSeen(options.dbPath, (options.computer ?? computerNow)(), now().getTime());
+    const boot = bootSeen(options.dbPath, (options.computer ?? computerNow)(), now);
     const expired = expireOpenRequests(storage, domainReducer, {
       now,
       restartedSince: boot.since,
