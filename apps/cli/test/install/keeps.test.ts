@@ -149,13 +149,19 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
     ["an empty marker, over a file that says nothing", "", "{ }\r\n"],
     ["an empty marker, over a file with settings", "", mine],
     ["a copy with other contents", `{"old": 1}\n`, mine],
-  ])("is taken anew where %s is left over", async (_name, left, original) => {
+  ])("is taken only once %s is moved away", async (_name, left, original) => {
     sb = sandbox();
     const file = userFile(sb, tool);
     write(backupOf(file), left);
     write(file, original);
-    const installed = await done("install", tool);
-    expect(installed.stdout).toMatch(/replaces the one an earlier install left/);
+    const r = await run("install", tool);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/taskville-backup is there.*nothing was written.*move it away/);
+    expect(read(backupOf(file))).toBe(left);
+    expect(read(file)).toBe(original);
+    expect(existsSync(sb.tv)).toBe(false);
+    rmSync(backupOf(file));
+    await done("install", tool);
     expect(read(backupOf(file))).toBe(original);
     await done("uninstall", tool);
     expect(read(file)).toBe(original);
@@ -186,6 +192,10 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
     ])("gives the bytes back: %s", async (_name, before, after) => {
       const file = await stopped(before);
       write(file, after);
+      if (backedUp && before !== after) {
+        expect((await run("install", tool)).code).toBe(1);
+        rmSync(backupOf(file));
+      }
       await done("install", tool);
       await done("uninstall", tool);
       expect(read(file)).toBe(after);
@@ -233,8 +243,8 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
   describe.each(["install", "uninstall"] as const)("that changes while %s waits", (verb) => {
     it.each([
       ["written", undefined, "theirs\n"],
-      ["written anew", "older\n", "theirs\n"],
-      ["taken away", "older\n", undefined],
+      ["written anew", mine, "theirs\n"],
+      ["taken away", mine, undefined],
     ])("is left as it is when %s, with the settings file", async (_name, before, now) => {
       sb = sandbox();
       const file = userFile(sb, tool);
@@ -282,14 +292,10 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
     },
   );
 
-  it.each([
-    ["comes", undefined],
-    ["changes", "older\n"],
-  ])("that %s as it is written is left as it is", (_name, before) => {
+  it("that comes as it is written is left as it is", () => {
     sb = sandbox();
     const file = userFile(sb, tool);
     write(file, mine);
-    if (before !== undefined) write(backupOf(file), before);
     const state = { ...readState(file), backup: backupBytes(file) };
     write(backupOf(file), "theirs\n");
     expect(() => writeBackup(file, state)).toThrow(/changed while waiting.*hooks were not written/);
@@ -303,12 +309,13 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
     sb = sandbox();
     const file = userFile(sb, tool);
     write(backupOf(file), "theirs\n");
-    expect(removeBackup(file, before === undefined ? undefined : Buffer.from(before))).toBe(false);
+    const was = before === undefined ? undefined : Buffer.from(before);
+    expect(removeBackup(file, was)).toBe(backupOf(file));
     expect(read(backupOf(file))).toBe("theirs\n");
     expect(readdirSync(dirname(file))).toHaveLength(1);
-    expect(removeBackup(file, Buffer.from("theirs\n"))).toBe(true);
+    expect(removeBackup(file, Buffer.from("theirs\n"))).toBeUndefined();
     expect(readdirSync(dirname(file))).toEqual([]);
-    expect(removeBackup(file, undefined)).toBe(true);
+    expect(removeBackup(file, undefined)).toBeUndefined();
   });
 
   it("that is no regular file stops the uninstall before the yes", async () => {
@@ -491,7 +498,6 @@ describe("the folder of the settings file", () => {
     sb = sandbox();
     write(sb.userSettings, "{}\n");
     chmodSync(sb.userSettings, 0o400);
-    write(backupOf(sb.userSettings), "stale\n");
     await done("install", "claude-code");
     expect(readdirSync(dirname(sb.userSettings)).sort()).toEqual([
       "settings.json",

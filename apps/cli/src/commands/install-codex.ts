@@ -4,6 +4,7 @@ import type { Io } from "../context.ts";
 import { EXIT } from "../errors.ts";
 import {
   approve,
+  dropBackup,
   engineTarget,
   fail,
   lineEnd,
@@ -18,12 +19,10 @@ import {
   unchangedSince,
 } from "./install.ts";
 import {
-  backupPath,
   backupPreview,
   checkShim,
   installShim,
   readBackup,
-  removeBackup,
   removeFile,
   writeAtomic,
   writeBackup,
@@ -261,9 +260,7 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
 
   if (next === undefined) removeFile(p.target.path);
   else writeAtomic(p.target.path, next, state.mode);
-  if (!removeBackup(p.target.path, state.backup)) {
-    io.stdout(`${backupPath(p.target.path)} changed meanwhile, so it was left there.\n`);
-  }
+  dropBackup(p, state);
   io.stdout(
     `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The scripts and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
   );

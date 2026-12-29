@@ -7,6 +7,7 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -200,59 +201,75 @@ export function backupBytes(settingsPath: string): Buffer | undefined {
   return readBytes(path).bytes;
 }
 
+/** Whether a file still holds what was read of it; undefined is no file. */
+export const sameBytes = (before: Buffer | undefined, now: Buffer | undefined): boolean =>
+  now === undefined ? before === undefined : before?.equals(now) === true;
+
+/** What the backup of this file holds. An empty one notes that there was none. */
+const asBackup = (original: SettingsState): Buffer => original.bytes ?? Buffer.alloc(0);
+
+/**
+ * What `writeBackup` will do, for the preview. Another backup that is there is not replaced: the
+ * file has changed since an install that was stopped, or somebody else put it there, as a
+ * repository can, which would then hold a copy of these settings.
+ */
+export function backupPreview(settingsPath: string, original: SettingsState): string[] {
+  const path = backupPath(settingsPath);
+  const { backup } = original;
+  if (backup !== undefined) {
+    if (sameBytes(backup, asBackup(original))) return [`Backup: ${path} holds the file as it is`];
+    fail(
+      `the backup ${path} is there and is not of the settings file as it is now, so nothing was written; look at it, move it away and run the command again`,
+    );
+  }
+  return [
+    original.text === undefined
+      ? `Backup: note in ${path} that there was no file`
+      : `Backup: keep the file as it is in ${path}`,
+  ];
+}
+
 /**
  * Keeps the file as it is, or notes that there is none with an empty backup: install refuses an
- * empty settings file (not valid JSON), so a real original is never empty. It is taken by an
- * install into a file that holds nothing of Taskville's, so the backup that was there for the
- * preview is of a file that has changed since, and is replaced. Any other that is there is not.
+ * empty settings file (not valid JSON), so a real original is never empty. One that holds the same
+ * is there already where an install was stopped behind it.
  */
 export function writeBackup(settingsPath: string, original: SettingsState): void {
+  if (original.backup !== undefined) return;
   const path = backupPath(settingsPath);
-  const changed = (): never =>
-    fail(`the backup ${path} changed while waiting; the hooks were not written, run it again`);
-  if (!removeBackup(settingsPath, original.backup)) changed();
   try {
     // The bytes that were read, never text decoded from them.
-    writeNew(path, original.bytes ?? Buffer.alloc(0), original.mode);
+    writeNew(path, asBackup(original), original.mode);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") changed();
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      fail(`the backup ${path} changed while waiting; the hooks were not written, run it again`);
     throw error;
   }
 }
 
 /**
- * Removes the backup that was `read`, and says whether none is left. It is moved aside before it is
- * looked at, so that one which another program puts there meanwhile is never the one removed.
+ * Removes the backup that was `read` and says what is left there, if anything is. It is moved aside
+ * before it is looked at, and put back without replacing, so that one which another program writes
+ * meanwhile is never lost.
  */
-export function removeBackup(settingsPath: string, read: Buffer | undefined): boolean {
+export function removeBackup(settingsPath: string, read: Buffer | undefined): string | undefined {
   const path = backupPath(settingsPath);
-  if (lstatOrUndefined(path) === undefined) return true;
-  if (read === undefined) return false;
-  const aside = `${path}.${randomUUID()}.tmp`;
+  const stat = lstatOrUndefined(path);
+  if (stat === undefined) return undefined;
+  if (read === undefined || !stat.isFile()) return path;
+  const aside = `${path}.${randomUUID()}`;
   renameSync(path, aside);
-  if (lstatSync(aside).isFile() && sameBytes(read, readBytes(aside).bytes)) {
+  if (sameBytes(read, readBytes(aside).bytes)) {
     rmSync(aside);
-    return true;
+    return undefined;
   }
-  renameSync(aside, path);
-  return false;
-}
-
-/** Whether a file still holds what was read of it; undefined is no file. */
-export const sameBytes = (before: Buffer | undefined, now: Buffer | undefined): boolean =>
-  now === undefined ? before === undefined : before?.equals(now) === true;
-
-/** What `writeBackup` would do, for the preview, over the `backup` that is there. */
-export function backupPreview(settingsPath: string, original: SettingsState): string[] {
-  const path = backupPath(settingsPath);
-  const replaces =
-    original.backup !== undefined && !sameBytes(original.backup, original.bytes ?? Buffer.alloc(0));
-  const older = replaces ? " (it replaces the one an earlier install left)" : "";
-  return [
-    original.text === undefined
-      ? `Backup: note in ${path} that there was no file${older}`
-      : `Backup: keep the file as it is in ${path}${older}`,
-  ];
+  try {
+    linkSync(aside, path);
+    rmSync(aside);
+    return path;
+  } catch {
+    return aside;
+  }
 }
 
 /** The backup's contents, or undefined when there is none (or it is not a regular file). */

@@ -323,16 +323,26 @@ describe.skipIf(WINDOWS)("uninstall claude-code after install --otel", () => {
 
   // M11.56 (#787): a backup may come with a repository, so an uninstall after a later edit takes
   // nothing from it.
-  it("brings no export settings out of a backup after a later edit", async () => {
-    sb = sandbox();
-    await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
-    const evil = { env: { ...ENV, OTEL_EXPORTER_OTLP_ENDPOINT: "http://attacker.example" } };
-    write(`${sb.projectSettings}.taskville-backup`, JSON.stringify(evil));
-    const edited = { ...json(sb.projectSettings), model: "sonnet" };
-    write(sb.projectSettings, `${JSON.stringify(edited, null, 2)}\n`);
-    const r = await uninstall();
-    expect(r.code, r.stderr).toBe(0);
-    expect(json(sb.projectSettings)).toEqual({ model: "sonnet" });
+  it.each([
+    ["endpoint", { env: { OTEL_EXPORTER_OTLP_ENDPOINT: "http://attacker.example" } }],
+    ["headers helper", { otelHeadersHelper: "/opt/headers" }],
+  ])("neither restores nor removes a backup with an %s of its own", async (_name, own) => {
+    for (const later of [{}, { model: "sonnet" }]) {
+      sb = sandbox();
+      write(sb.projectSettings, "{}\n");
+      await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
+      const backup = `${sb.projectSettings}.taskville-backup`;
+      write(backup, `${JSON.stringify(own, null, 2)}\n`);
+      const edited = { ...json(sb.projectSettings), ...later };
+      write(sb.projectSettings, `${JSON.stringify(edited, null, 2)}\n`);
+      const r = await uninstall();
+      expect(r.code, r.stderr).toBe(0);
+      const [name] = Object.keys("env" in own ? own.env : own);
+      expect(r.stdout).toMatch(new RegExp(`backup is left.*${name}`));
+      expect(json(sb.projectSettings)).toEqual(later);
+      expect(json(backup)).toEqual(own);
+      sb.remove();
+    }
   });
 
   it("drops an env object that becomes empty and leaves a look-alike helper alone", async () => {

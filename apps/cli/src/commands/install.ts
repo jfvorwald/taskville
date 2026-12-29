@@ -603,7 +603,7 @@ export async function install(
   }
   if (p.scope === "project") {
     io.stdout(
-      "Note: .claude/settings.local.json holds machine-specific paths. Claude Code git-ignores it only when it creates the file itself, so add it to .gitignore if this project is a git repository.\n",
+      "Note: .claude/settings.local.json holds machine-specific paths. Claude Code git-ignores it only when it creates the file itself, so add it, and the .taskville-backup file beside it, to .gitignore if this project is a git repository.\n",
     );
   }
   return EXIT.ok;
@@ -631,6 +631,12 @@ export function notInstalled(p: Plan): void {
   if (p.looked !== undefined) p.io.stdout(`${p.looked}\n`);
 }
 
+/** Uninstall's last step: the backup is of no more use, unless it is not the one that was read. */
+export function dropBackup(p: Plan, state: SettingsState): void {
+  const left = removeBackup(p.target.path, state.backup);
+  if (left !== undefined) p.io.stdout(`${left} changed meanwhile, so it was left there.\n`);
+}
+
 export async function uninstall(io: Io, args: string[]): Promise<number> {
   const p = plan(io, args, UNINSTALL_USAGE);
   const { state, settings } = readSettings(p);
@@ -648,6 +654,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   const indent = detectIndent(state.text ?? "");
   let next: string | undefined = serialize(stripped, indent, lineEnd(p, state.text));
   let how = "removing only Taskville's entries";
+  let others: string[] = [];
   if (backup === "" && Object.keys(stripped).length === 0) {
     next = undefined;
     how = "install created this file, so it is removed";
@@ -657,12 +664,17 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
       // since then must survive (roborev 5210).
       const command = installedTelemetryCommand(settings, isTaskvilleHook);
       const otel = installedOtel(settings);
-      let restored = addTaskvilleHooks(parseSettings(backup), command, installedBridge(settings));
+      const original = parseSettings(backup);
+      let restored = addTaskvilleHooks(original, command, installedBridge(settings));
       if (otel !== undefined) {
         restored = addOtelSettings(restored, otel.port, otel.helper);
+        // `--otel` takes over none of these: an older Taskville did, or it is not our backup.
+        others = othersOtel(original);
       }
       const written = serialize(restored, detectIndent(backup), lineEnd(p, backup));
-      if (written === state.text) {
+      if (others.length > 0) {
+        how += `; the backup is left there, as it sets ${others.join(" and ")} to something of its own`;
+      } else if (written === state.text) {
         next = backup;
         how = "restoring the original from the backup, byte for byte";
       }
@@ -686,9 +698,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
 
   if (next === undefined) removeFile(p.target.path);
   else writeAtomic(p.target.path, next, state.mode);
-  if (!removeBackup(p.target.path, state.backup)) {
-    io.stdout(`${backupPath(p.target.path)} changed meanwhile, so it was left there.\n`);
-  }
+  if (others.length === 0) dropBackup(p, state);
   const kept = onWindows(io) ? "hook program" : "shims";
   io.stdout(
     `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The ${kept} and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
