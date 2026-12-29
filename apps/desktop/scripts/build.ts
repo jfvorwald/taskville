@@ -13,7 +13,7 @@ const out = values.out === undefined ? join(root, ".releases/desktop") : resolve
 
 buildDesktop(root, out).then(
   ({ folder, archive, manifest, id }) => {
-    const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
     console.log(`Build ${id}: unsigned, for testing.`);
     console.log(`Folder:   ${folder}`);
     console.log(`Archive:  ${archive} (${mb(statSync(archive).size)})`);
