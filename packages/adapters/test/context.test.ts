@@ -490,11 +490,12 @@ describe("localLine", () => {
     ["a dotted word", "a."],
     ["assignments", "a="],
   ])("stays fast on a long run of %s", (_name, piece) => {
-    // CPU time, because other work on the machine makes this process wait.
+    // CPU time, because other work on the machine makes this process wait. On GitHub's Windows
+    // machine the slowest of these took 330 to 500 ms (135 ms on a developer's Linux).
     const before = process.cpuUsage();
     localLine(`Progress${piece.repeat(240_000 / piece.length)}done`);
     const { user, system } = process.cpuUsage(before);
-    expect((user + system) / 1000).toBeLessThan(500);
+    expect((user + system) / 1000).toBeLessThan(process.platform === "win32" ? 1_000 : 500);
   });
 
   it("omits a flag spelled in joined strings", () => {
