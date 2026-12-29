@@ -111,6 +111,14 @@ const says = (page: Page, text: RegExp) =>
 const wrong = (page: Page, text: RegExp) =>
   expect.poll(() => page.getByRole("alert").textContent(), { timeout: 20_000 }).toMatch(text);
 const yes = (page: Page) => page.getByRole("button", { name: "Yes, connect" });
+/** The window may be gone before its click is reported as done. Whether it goes is for the caller. */
+const no = (page: Page) =>
+  page
+    .getByRole("button", { name: "No" })
+    .click()
+    .catch((error) => {
+      if (!/has been closed/.test(String(error))) throw error;
+    });
 const change = (page: Page) => page.locator("#change");
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id);
 
@@ -214,7 +222,7 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
       return page;
     };
     const gone = () => until("the window to be gone", () => connectPages(app).length === 0);
-    await (await preview()).getByRole("button", { name: "No" }).click();
+    await no(await preview());
     await gone();
     expect(state(repo)).toEqual(before);
     await (await preview()).close();
