@@ -6,10 +6,12 @@
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -59,6 +61,9 @@ interface Registered {
   atLogon: boolean;
   /** Whose logon the trigger waits for; empty is any account's. */
   logonUser: string;
+  /** The trigger's first and last moment, as the scheduler words them; none where not said. */
+  from?: string;
+  until?: string;
   more: number;
 }
 
@@ -100,6 +105,13 @@ async function windows(options?: Parameters<typeof rig>[0]) {
   const at: Rig = await rig(options);
   /** Files and folders that everyone may write to. */
   const open = new Set<string>();
+  /** Files whose own list lets everyone write, which goes with them where they are renamed. */
+  const writable = new Set<string>();
+  // By the file itself: a number that is freed is given out again.
+  const self = (path: string) => {
+    const { ino, birthtimeMs } = statSync(path);
+    return `${ino} ${birthtimeMs}`;
+  };
   const scheduler = {
     tasks: new Map<string, Registered>(),
     calls: [] as string[][],
@@ -133,7 +145,9 @@ async function windows(options?: Parameters<typeof rig>[0]) {
               say("arguments", task.arguments),
               say("folder", task.folder),
             ]).flat(),
-            ...(task.atLogon ? [say("logonOf", task.logonUser)] : []),
+            ...(task.atLogon
+              ? [say("logonOf", [task.logonUser, task.from ?? "", task.until ?? ""].join("\n"))]
+              : []),
           ];
     return [...lines, "end", ""].join("\n");
   };
@@ -145,11 +159,21 @@ async function windows(options?: Parameters<typeof rig>[0]) {
     if (env.TASKVILLE_DRIVE !== undefined) return "Fixed";
     const target = env.TASKVILLE_CHECK_DIR as string;
     const list = (path: string) =>
-      `A;2032127;3;${ME}${open.has(path) ? `,A;2032127;0;${EVERYONE}` : ""}`;
+      `A;2032127;3;${ME}${open.has(path) || writable.has(self(path)) ? `,A;2032127;0;${EVERYONE}` : ""}`;
     const above = (env.TASKVILLE_CHECK_ABOVE ?? "").split("\n").filter(Boolean);
     const lines = above.map((path) => `above\tplain\t${ME}\t${list(path)}\t${path}`);
     const kind = statSync(target).isDirectory() ? "folder" : "file";
     lines.push(`item\t${kind}\t${ME}\t${list(target)}\t`);
+    // What is in a home is judged with it, each file by its own list.
+    for (const name of kind === "folder" ? readdirSync(target) : []) {
+      const path = join(target, name);
+      try {
+        const type = statSync(path).isDirectory() ? "folder" : "file";
+        lines.push(`item\t${type}\t${ME}\t${list(path)}\t\\${name}`);
+      } catch {
+        // Gone since it was listed.
+      }
+    }
     return [`me\t${ME}`, "volume\tFixed\tNTFS", ...lines, `end\t${lines.length}`, ""].join("\n");
   };
 
@@ -216,12 +240,12 @@ async function windows(options?: Parameters<typeof rig>[0]) {
     expect(scheduler.service).toBeUndefined();
   };
   /** What an earlier `--keep` left, without one having run. */
-  const left = (home = at.engine.home) => {
+  const left = (home = at.engine.home, node = at.node) => {
     const input = {
       platform: "win32",
       env: { SystemRoot: SYSTEM_ROOT },
       uid: undefined,
-      node: at.node,
+      node,
       script: at.script,
       home,
       user: ME,
@@ -232,7 +256,7 @@ async function windows(options?: Parameters<typeof rig>[0]) {
       home,
       relay: at.relay.url,
       file: plan.file,
-      node: at.node,
+      node,
       script: at.script,
       user: ME,
     };
@@ -249,6 +273,9 @@ async function windows(options?: Parameters<typeof rig>[0]) {
   return {
     at,
     open,
+    check,
+    /** Gives this one file a list that lets everyone write. */
+    openFile: (path: string) => writable.add(self(path)),
     scheduler,
     services,
     win,
@@ -801,6 +828,144 @@ describe("a record that names another place, on Windows", { timeout: 60_000 }, (
   });
 });
 
+describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
+  /**
+   * A home that no engine serves, with a task that the person has changed to another Node, and a
+   * record and a file that were made to match it.
+   */
+  async function matched() {
+    const on = await windows();
+    const home = join(on.at.user.path, "kept-home");
+    mkdirSync(home, { mode: 0o700 });
+    const name = on.left(home, join(on.at.user.path, "other-node.exe"));
+    const aside = join(home, "watch-keep.off");
+    return { on, home, name, aside };
+  }
+
+  async function off(on: Awaited<ReturnType<typeof windows>>, home: string, io?: Partial<WatchIo>) {
+    const command = on.win(["off"], io, home);
+    return { code: await command.done, ...command.said };
+  }
+
+  function expectLeftToThePerson(
+    said: { code: number; out: string; err: string },
+    { on, home, name, aside }: Awaited<ReturnType<typeof matched>>,
+  ) {
+    expect(said.code, said.err).toBe(0);
+    expect(said.out).toContain("Sharing is off.\n");
+    expect(said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    expect(said.out).toContain("look at the task yourself");
+    expect(said.err).toContain(EVERYONE);
+    expect(on.scheduler.calls).toEqual([]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(on.record(home))).toBe(false);
+    expect(existsSync(aside)).toBe(false);
+  }
+
+  it("is believed where the home and the file pass", async () => {
+    const { on, home, aside } = await matched();
+
+    const said = await off(on, home);
+
+    expect(said.code, said.out + said.err).toBe(0);
+    expect(on.scheduler.tasks.size).toBe(0);
+    expect(existsSync(on.record(home))).toBe(false);
+    expect(existsSync(aside)).toBe(false);
+  });
+
+  it("counts for nothing where another account may write to it, in a private home", async () => {
+    const kept = await matched();
+    kept.on.openFile(kept.on.record(kept.home));
+
+    expectLeftToThePerson(await off(kept.on, kept.home), kept);
+  });
+
+  it("is judged anew, whatever this process found for the home before", async () => {
+    const kept = await matched();
+    const before = kept.on.win(["status"], {}, kept.home);
+    expect(await before.done, before.said.err).toBe(0);
+    kept.on.openFile(kept.on.record(kept.home));
+
+    expectLeftToThePerson(await off(kept.on, kept.home), kept);
+  });
+
+  it("is under no name that a publisher reads while the home is checked", async () => {
+    const { on, home, aside } = await matched();
+    const during: { record: boolean; lock: boolean; aside: boolean }[] = [];
+    writeFileSync(join(home, "watch.lock"), "999999999\n", { mode: 0o600 });
+
+    await off(on, home, {
+      checkWindows: (script, env) => {
+        if (env.TASKVILLE_CHECK_DIR === home) {
+          during.push({
+            record: existsSync(on.record(home)),
+            lock: existsSync(join(home, "watch.lock")),
+            aside: existsSync(aside),
+          });
+        }
+        return (on.check as NonNullable<WatchIo["checkWindows"]>)(script, env);
+      },
+    });
+
+    expect(during[0]).toEqual({ record: false, lock: false, aside: true });
+  });
+
+  it("is not read from what an `off` that was stopped left, which is cleared away", async () => {
+    const { on, home, aside } = await matched();
+    // With a list that would fail the home if it were still there when the home is judged.
+    renameSync(on.record(home), aside);
+    on.openFile(aside);
+
+    const said = await off(on, home);
+
+    expect(said.code, said.err).toBe(0);
+    expect(said.out).toContain("Nothing is kept for this home");
+    expect(on.scheduler.calls).toEqual([]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(aside)).toBe(false);
+  });
+
+  it("removes a link of that name, and not what it leads to", async () => {
+    const { on, home, aside } = await matched();
+    const other = join(on.at.user.path, "another's");
+    writeFileSync(other, "another's\n");
+    symlinkSync(other, aside, "file");
+
+    const said = await off(on, home);
+
+    expect(said.code, said.err).toBe(0);
+    expect(on.scheduler.tasks.size).toBe(0);
+    expect(() => lstatSync(aside)).toThrow(/ENOENT/);
+    expect(readFileSync(other, "utf8")).toBe("another's\n");
+  });
+
+  it("is said to be there still where it cannot be renamed", async () => {
+    const { on, home, aside } = await matched();
+    mkdirSync(join(aside, "full"), { recursive: true });
+    writeFileSync(join(home, "watch.lock"), "999999999\n", { mode: 0o600 });
+
+    const said = await off(on, home);
+
+    expect(said.code).not.toBe(0);
+    expect(said.err).toContain(`${on.record(home)} cannot be removed`);
+    expect(said.out).not.toContain("Sharing is off");
+    expect(existsSync(join(home, "watch.lock"))).toBe(false);
+  });
+
+  it("is cleared away, unread, by --keep too", async () => {
+    const on = await windows();
+    const aside = join(on.at.engine.home, "watch-keep.off");
+    // With a list that would fail the home for as long as it is there.
+    writeFileSync(aside, "not a record\n");
+    on.openFile(aside);
+
+    const command = on.keep();
+
+    expect(await command.done, command.said.err).toBe(0);
+    expect(existsSync(aside)).toBe(false);
+  });
+});
+
 describe("watch status on Windows", { timeout: 60_000 }, () => {
   it.each<[string, (on: Awaited<ReturnType<typeof windows>>, name: string) => void, RegExp]>([
     ["the task is gone", (on) => on.scheduler.tasks.clear(), /There is no task taskville-watch-/],
@@ -828,6 +993,24 @@ describe("watch status on Windows", { timeout: 60_000 }, () => {
       },
       /does not start when you log on/,
     ],
+    ...(
+      [
+        ["the trigger has expired", { until: "2020-01-01T00:00:00" }],
+        ["the trigger begins later", { from: "2999-01-01T00:00:00+02:00" }],
+        ["the trigger has an end to come", { until: "2999-01-01T00:00:00Z" }],
+        ["the trigger's start cannot be read", { from: "1" }],
+      ] as const
+    ).map(
+      ([what, boundary]) =>
+        [
+          what,
+          (on: Awaited<ReturnType<typeof windows>>, name: string) => {
+            const task = on.scheduler.tasks.get(name) as Registered;
+            on.scheduler.tasks.set(name, { ...task, ...boundary });
+          },
+          /does not start when you log on/,
+        ] as [string, (on: Awaited<ReturnType<typeof windows>>, name: string) => void, RegExp],
+    ),
     [
       "the task was changed",
       (on, name) => {
@@ -886,6 +1069,18 @@ describe("watch status on Windows", { timeout: 60_000 }, () => {
       `It comes back by itself when you log in after a restart, by the task ${name} in the Task Scheduler.`,
     );
   });
+
+  it.each(["2020-01-01T00:00:00", "2020-01-01T00:00:00.5-05:00"])(
+    "says that it comes back where the trigger began at %s",
+    async (from) => {
+      const on = await windows();
+      const name = on.left();
+      const task = on.scheduler.tasks.get(name) as Registered;
+      on.scheduler.tasks.set(name, { ...task, from });
+
+      expect(await on.status()).toContain("It comes back by itself");
+    },
+  );
 
   it("says that it comes back where the trigger is for any account", async () => {
     const on = await windows();

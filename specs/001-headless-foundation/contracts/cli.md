@@ -126,7 +126,8 @@ one and is refused. Do not copy the old tokens back: somebody may have read them
 
 The `watch` commands, `watch run` among them, fail with the same sentence and exit 5 (the task's
 `watch run --detach` checks only the way; the publisher it starts checks all of it). `watch off`
-ends the sharing first: it removes the record and the lock, then checks. Where only what is in the
+ends the sharing first: it sets the record aside ("Keeping it across a restart") and removes the
+lock, then checks. Where only what is in the
 folder fails, it prints "Sharing is off." and the sentence, and exits 0; where sharing was kept it
 names the task and the command that removes it, and leaves it. Four cases exit 5 and never say
 "off":
@@ -441,6 +442,13 @@ printed as the commands that do it. Where another `--keep` or `off` is still at 
 sharing has stopped and does not come back, that what keeps it may still be installed, and to run it
 again.
 
+On Windows `off` does not remove the record at once: it renames it to `<home>/watch-keep.off`, which
+nothing starts from, reads it only after the check of the home has seen it with its own access list,
+and removes it, whatever the check said. A record that another account may write to therefore fails
+the check and counts for nothing. Where it cannot be renamed, it is named as one that cannot be
+removed. What an `off` that was stopped left under that name is removed by the next `off` or `--keep`
+and never read.
+
 On Windows the task is what brings the sharing back, so `off` asks the scheduler for it and runs
 `schtasks /Delete /TN <name> /F` only for the one the record says was written (the record holds the
 account's SID); then it removes `watch-task.xml` where that is byte for byte what was written.
@@ -452,7 +460,7 @@ home's and is removed. Without a record, and without the file, the scheduler is 
 file `off` deletes or prints a deletion for is this home's own `watch-task.xml`, whatever a record
 names. A recorded home is resolved only where the way to it stays on this computer's drives.
 
-Where the home fails its check, `off` takes nothing from the record but that there is one: it says
+Where the home, or a file in it, fails the check, `off` takes nothing from the record but that there is one: it says
 that sharing is off, prints the commands for the task under this home's own name and for this
 home's own file, resolves and prints no path the record names, and leaves both for the person to
 look at. A home that was moved has its task under its earlier name.
@@ -469,8 +477,9 @@ where there is a record or a file of this home's name; that service shares nothi
 not where it looks. A link that points at nothing is removed.
 
 On Windows `status` also asks the scheduler, where a record is kept: it names the task, and says
-where it is gone, was changed, is disabled or has no logon trigger that is on for this account or
-for any. Where the scheduler
+where it is gone, was changed, is disabled or has no logon trigger for this account or for any that
+is on, has begun and has no end. `--keep` asks the same of the task it has just made, and takes all
+back where it would not start again. Where the scheduler
 does not answer and nothing else is wrong, it says that it cannot tell whether the sharing comes
 back (`comesBack` is then absent).
 

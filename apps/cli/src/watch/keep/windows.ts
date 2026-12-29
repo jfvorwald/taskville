@@ -48,7 +48,10 @@ export interface Written {
 /** A task as the scheduler holds it, in the parts that are looked at. */
 export interface Task {
   enabled: boolean;
-  /** Whose logon each enabled logon trigger waits for: a SID, or empty for any account's. */
+  /**
+   * Whose logon each logon trigger waits for that is enabled, has begun and has no end: a SID, or
+   * empty for any account's.
+   */
   logons: string[];
   user: string;
   logon: string;
@@ -89,12 +92,19 @@ foreach ($task in $service.GetFolder('\\').GetTasks(1)) {
     & $say 'folder' $action.WorkingDirectory
   }
   foreach ($trigger in $definition.Triggers) {
-    if ($trigger.Type -eq 9 -and $trigger.Enabled) { & $say 'logonOf' (& $sid $trigger.UserId) }
+    if ($trigger.Type -ne 9 -or -not $trigger.Enabled) { continue }
+    & $say 'logonOf' ([string]::Join([char]10, @((& $sid $trigger.UserId), [string]$trigger.StartBoundary, [string]$trigger.EndBoundary)))
   }
 }
 $out.WriteLine('end')
 $out.Flush()
 `;
+
+/** A moment as the scheduler writes one, with no zone for the computer's own. */
+const MOMENT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$/;
+
+/** Whether a trigger's start has come. One that cannot be read has not. */
+const begun = (from: string): boolean => MOMENT.test(from) && Date.parse(from) <= Date.now();
 
 /** The task of this name, `none` where there is none, undefined where that cannot be told. */
 export function readTask(
@@ -122,8 +132,10 @@ export function readTask(
       task.actions.push({ type: value, path: "", arguments: "", folder: "" });
     } else if (action && (key === "path" || key === "arguments" || key === "folder")) {
       action[key] = value;
-    } else if (key === "logonOf") task.logons.push(value);
-    else return undefined;
+    } else if (key === "logonOf") {
+      const [of = "", from = "", until = ""] = value.split("\n");
+      if (until === "" && (from === "" || begun(from))) task.logons.push(of);
+    } else return undefined;
   }
   return task;
 }

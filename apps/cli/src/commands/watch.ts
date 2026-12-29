@@ -21,9 +21,11 @@ import { direct, oneConnection } from "../runtime-info.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { pathProblem } from "../watch/keep/format.ts";
 import {
+  clearAside,
   fileState,
   foldersProblem,
   homeProblem,
+  KEEP_ASIDE_FILE,
   KEEP_FILE,
   KEEP_LOCK_FILE,
   type Kept,
@@ -35,6 +37,7 @@ import {
   readKept,
   removal,
   type Services,
+  setRecordAside,
   shownCommand,
   startProblems,
   startsProblem,
@@ -222,6 +225,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const typed = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
   // As it is shown, kept and sent to. What is refused is refused by the publisher, unrepeated.
   const relay = relayAddress(typed)?.url ?? typed;
+  // What a stopped `off` left, before the home is judged with it in.
+  if (values.keep === true && onWindows(io)) clearAside(context.home);
   // Before a preview made without the names that could not be read.
   const refusal = failedHome(io, context.home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
@@ -1051,8 +1056,8 @@ async function share(
  * On Windows, why a home that is there fails its check, or undefined. Its files then read as
  * absent, which would say "off" of a publisher that passed the check and is still sending.
  */
-function failedHome(io: Io, home: string): string | undefined {
-  return presentHomeProblem(home, { platform: io.platform, run: io.checkWindows });
+function failedHome(io: Io, home: string, fresh = false): string | undefined {
+  return presentHomeProblem(home, { platform: io.platform, run: io.checkWindows, fresh });
 }
 
 /** For a path that cannot be trusted: the lock that was looked for may not be the publisher's. */
@@ -1074,17 +1079,22 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     record !== undefined && isFresh(record.at) && holder === record.pid && ownProcessAlive(holder)
       ? record
       : undefined;
-  // As `asFound`: on Windows the check of the home would come first.
+  // On Windows the record is renamed, not removed: nothing starts from that name, and the check of
+  // the home sees the file with its own access list. It is read only after that. Elsewhere each
+  // file's owner and mode are checked as it is read.
   const windows = onWindows(io);
-  const kept = readKept(home, windows);
+  if (windows) clearAside(home);
+  let kept = windows ? undefined : readKept(home);
+  let setAside = false;
   // Without its lock the publisher sends nothing more, and the page shows no mark.
   const lock = join(home, WATCH_LOCK_FILE);
   // With the record goes the yes: from here on nothing starts again by itself. Each on its own,
   // as one that cannot go must not keep the other.
-  const end = async (of: Kept | undefined) => {
+  const end = async (read: () => Kept | undefined) => {
     const stuck = [join(home, KEEP_FILE), lock].flatMap((path) => {
       try {
-        rmSync(path, { force: true });
+        if (windows && path !== lock) setAside = setRecordAside(home) || setAside;
+        else rmSync(path, { force: true });
         return [];
       } catch (error) {
         return [{ path, code: (error as NodeJS.ErrnoException).code }];
@@ -1092,11 +1102,11 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     });
     if (stuck.length === 0) return;
     const what = stuck.map(({ path, code }) => `${path} cannot be removed (${code})`).join(", ");
-    // What was read says who is sharing only in a home that passes.
-    const unchecked = failedHome(io, home);
+    // What was read says who is sharing only in a home that passes, looked at anew.
+    const unchecked = failedHome(io, home, true);
     // The service is taken away all the same, which ends what it runs. Not by the record of a
     // home that does not pass.
-    const keep = unchecked === undefined ? keptHere(io, home, of) : undefined;
+    const keep = unchecked === undefined ? keptHere(io, home, read()) : undefined;
     const rest =
       keep?.ours === true ? await takeAway(home, keep.plan, io.services, io.checkWindows) : [];
     if (unchecked !== undefined) fail(`${what}. ${unchecked}`, EXIT.auth);
@@ -1108,18 +1118,30 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
       windows ? EXIT.auth : EXIT.failure,
     );
   };
-  await end(kept);
-  // Where another account could have put another folder at the path, that lock proves nothing.
-  const untrusted = untrustedWay(home, { platform: io.platform, run: io.checkWindows });
-  if (untrusted !== undefined) fail(`${UNCONFIRMED}\n${untrusted}`, EXIT.auth);
-  // Without its lock nothing is shared, whatever else the home holds.
-  const refusal = failedHome(io, home);
+  /** What this run set aside, for a home that has passed. */
+  const aside = () => (setAside ? readKept(home, KEEP_ASIDE_FILE) : undefined);
+  let refusal: string | undefined;
+  try {
+    // The record is still where it was if it could not be renamed.
+    await end(() => (windows ? (readKept(home) ?? aside()) : kept));
+    // Where another account could have put another folder at the path, that lock proves nothing.
+    // Looked at anew: an answer from before has not seen the record that was set aside.
+    const way = { platform: io.platform, run: io.checkWindows, fresh: true };
+    const untrusted = untrustedWay(home, way);
+    if (untrusted !== undefined) fail(`${UNCONFIRMED}\n${untrusted}`, EXIT.auth);
+    // Without its lock nothing is shared, whatever else the home holds.
+    refusal = failedHome(io, home);
+    if (windows && refusal === undefined) kept = aside();
+  } finally {
+    // Whatever the check said.
+    if (windows) clearAside(home);
+  }
   if (refusal !== undefined) {
     // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
     io.stdout("Sharing is off.\n");
     // The task is left to the person, and named by this home's own name and file alone: what a
     // home that does not pass says is neither acted on, printed nor looked up.
-    const own = windows && kept !== undefined ? planFor(io, home) : undefined;
+    const own = setAside ? planFor(io, home) : undefined;
     if (own !== undefined && typeof own !== "string") {
       io.stdout(
         `The task ${own.name} may still be in the Task Scheduler. It shares nothing without its record. This home cannot be trusted, so look at the task yourself before you remove it:\n  ${removal(own, true).map(visible).join("\n  ")}\n`,
@@ -1152,7 +1174,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
         running = later;
         record = readRecord(home);
       }
-      await end(written);
+      await end(() => written);
     }
 
     const there = () =>
@@ -1173,6 +1195,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     }
     return keeping ? await takeKept(io, home, written) : EXIT.ok;
   } finally {
+    if (windows) clearAside(home);
     release?.();
   }
 }

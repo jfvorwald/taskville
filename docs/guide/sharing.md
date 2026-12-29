@@ -46,7 +46,7 @@ A console window may show for a moment when the task starts. It does not stay op
 
 `status` asks the Task Scheduler. It says when the task is gone, disabled or changed, or no longer starts when you log on. `off` removes the task and `watch-task.xml`. It leaves a task that was changed, and prints the commands that remove it.
 
-If another account may write to your Taskville home, `off` still stops the sharing. It does not act on what the home says. It names the task and leaves it for you to look at.
+If another account may write to your Taskville home, or to a file in it, `off` still stops the sharing. It does not act on what the home says. It names the task and leaves it for you to look at.
 
 Tried on a Windows test machine at GitHub: turn it on, end the publisher, start the task by hand and see it share again, then turn it off. No one has restarted or logged on to a Windows computer with it yet.
 

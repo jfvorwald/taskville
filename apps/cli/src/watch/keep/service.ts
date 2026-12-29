@@ -49,6 +49,8 @@ import {
 } from "./windows.ts";
 
 export const KEEP_FILE = "watch-keep.json";
+/** Where `off` has the record on Windows until the home is checked. Nothing starts from it. */
+export const KEEP_ASIDE_FILE = "watch-keep.off";
 /** Held while what keeps the sharing is written or taken away. */
 export const KEEP_LOCK_FILE = "watch-keep.lock";
 /** How long the service manager gets for one command before it counts as not answering. */
@@ -95,9 +97,8 @@ export interface Kept {
 /** The record as written, which is also how it is shown. */
 export const keptText = (kept: Kept): string => `${JSON.stringify(kept, null, 2)}\n`;
 
-/** `unchecked`: without the check of the home, for `off` alone, which takes it away. */
-export function readKept(home: string, unchecked = false): Kept | undefined {
-  const file = readPlain(join(home, KEEP_FILE), 64 * 1024, process.platform, unchecked);
+export function readKept(home: string, name = KEEP_FILE): Kept | undefined {
+  const file = readPlain(join(home, name), 64 * 1024);
   if (file === undefined) return undefined;
   try {
     const value = JSON.parse(file.text) as Record<string, unknown>;
@@ -127,6 +128,29 @@ function put(path: string, content: string | Buffer, mode: number): void {
 
 export const writeKept = (home: string, kept: Kept): void =>
   put(join(home, KEEP_FILE), keptText(kept), 0o600);
+
+/** Removes what an `off` that was stopped left set aside, unread. A link goes, not its target. */
+export function clearAside(home: string): void {
+  try {
+    rmSync(join(home, KEEP_ASIDE_FILE), { force: true });
+  } catch {
+    // A folder of that name, or a file that cannot go: the next rename onto it says so.
+  }
+}
+
+/**
+ * Renames the record, which ends what it allows as removing it would, and keeps its access list
+ * for the check of the home to see. False where there is none.
+ */
+export function setRecordAside(home: string): boolean {
+  const record = join(home, KEEP_FILE);
+  const found = lstatSync(record, { throwIfNoEntry: false });
+  if (found === undefined) return false;
+  // A folder is no record: removing it fails, which is said.
+  if (found.isDirectory()) rmSync(record, { force: true });
+  else replaceFile(record, join(home, KEEP_ASIDE_FILE));
+  return true;
+}
 
 export interface Plan {
   kind: "systemd" | "launchd" | "schtasks";
