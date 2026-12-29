@@ -426,6 +426,24 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     }
   });
 
+  it("`watch on` says so of a rig key on a disk that fails", async () => {
+    const home = join(dir.path, "home");
+    const running = await startServe(home, await freePort(), () => new Date());
+    const key = join(home, "watch-key");
+    try {
+      writeFileSync(key, "synthetic\n", { mode: 0o600 });
+      disk.bad = "watch-key";
+      const argv = ["watch", "on", "--relay", "http://127.0.0.1:9", "--yes", "--home", home];
+      const result = await cli(argv, { cwd: dir.path });
+      expect(result.code).toBe(1);
+      oneSentence(result.stderr);
+      expect(result.stderr).toContain(`${key} cannot be read (EIO): try again, or move that file`);
+    } finally {
+      disk.bad = undefined;
+      await running.stop();
+    }
+  });
+
   it.each([[[]], [["--yes"]]])(
     "`watch on` says so of a rig key that cannot be read %j",
     async (more) => {

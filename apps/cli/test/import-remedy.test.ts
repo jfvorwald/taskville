@@ -466,6 +466,37 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(await follow(refused.stderr)).toHaveLength(2);
   });
 
+  it("names the project's own root for a folder of it that lies in the project's repository", async () => {
+    const top = repository("has-a-workspace");
+    const plain = join(top, "workspace");
+    mkdirSync(join(plain, "inside"), { recursive: true });
+    const add = ["project", "add", "--id", "nested", "--name", "nested"];
+    expect((await run([...add, "--root", plain, "--root", top])).code).toBe(0);
+
+    const refused = await run([
+      ...["import", "git", "--project", "nested"],
+      ...["--root", join(plain, "inside")],
+    ]);
+
+    // No other project for what this one has. Git takes the workspace for a part of the repository.
+    expect(commands(refused.stderr)).toEqual([
+      `taskville import git --project nested --root ${plain}`,
+    ]);
+    await follow(refused.stderr);
+  });
+
+  it("names the repository above a folder that is only a part of it", async () => {
+    const top = repository("has-parts");
+    const part = join(top, "part");
+    mkdirSync(part);
+
+    const refused = await run(["import", "git", "--project", "configured", "--root", part]);
+
+    expect(refused.stderr).toContain(`if ${part} is part of the Git repository at ${top}, `);
+    expect(refused.stderr).not.toContain(`${part} is a Git repository`);
+    expect(await follow(refused.stderr.split("\nOr if ")[1] as string)).toHaveLength(2);
+  });
+
   it("offers a repository in a root that is none a project of its own", async () => {
     const workspace = join(dir.path, "workspace");
     mkdirSync(workspace);

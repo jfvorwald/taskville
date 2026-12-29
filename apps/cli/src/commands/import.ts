@@ -188,8 +188,9 @@ const importing = ({ kind }: Asked, projectId: string, root: string): string[] =
  */
 function itsOwn(asked: Asked, projects: Projects, folder: string): WayOn | { not: string } {
   const git = asked.kind === "git";
+  const top = git ? marked(real(folder)) : undefined;
   // One with no folder of files has its `HEAD` at the top.
-  if (git && marked(real(folder)) === undefined && !isNamed(join(folder, "HEAD"))) {
+  if (git && top === undefined && !isNamed(join(folder, "HEAD"))) {
     return { not: nothingThere(folder) };
   }
   const name = basename(folder).trim().slice(0, 100) || "project";
@@ -199,9 +200,14 @@ function itsOwn(asked: Asked, projects: Projects, folder: string): WayOn | { not
   if (unfit !== undefined) return { not: `${unfit}, so no project can be made for it.` };
   const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
   const add = ["project", "add", ...flag("name", name), ...flag("id", id), ...flag("root", folder)];
+  // Git finds the repository from any folder of it, and its history is what is imported.
+  const what =
+    top === undefined || top === real(folder)
+      ? "a Git repository"
+      : `part of the Git repository at ${visible(top)}`;
   return {
     lead: git
-      ? `if ${visible(folder)} is a Git repository, give it a project of its own, then import it:`
+      ? `if ${visible(folder)} is ${what}, give it a project of its own, then import it:`
       : "give that folder a project of its own, then import it:",
     commands: [add, importing(asked, id, folder)],
   };

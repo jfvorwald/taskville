@@ -21,6 +21,7 @@ import {
   type RunPowerShell,
 } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
+import { homeUnusable, visible } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { type RelayAddress, relayAddress } from "./address.ts";
 
@@ -145,10 +146,25 @@ function readKeyFile(path: string, platform: string): string {
   }
 }
 
+/** A key file that the system could not read, in one sentence. A read of an open file names none. */
+function unread(home: string, path: string, error: unknown): unknown {
+  const { code } = error as NodeJS.ErrnoException;
+  if (error instanceof CliError || code === undefined) return error;
+  const why =
+    homeUnusable(home, { code, path }) ??
+    `${visible(path)} cannot be read (${code}): try again, or move that file away and give the rig key once more`;
+  return new CliError(EXIT.failure, why);
+}
+
 /** The stored line and the relay it is for, both checked. An older file names no relay. */
 function readStored(home: string, platform: string = process.platform) {
   const path = join(home, RIG_KEY_FILE);
-  const text = readKeyFile(path, platform).replace(/\n$/, "");
+  let text: string;
+  try {
+    text = readKeyFile(path, platform).replace(/\n$/, "");
+  } catch (error) {
+    throw unread(home, path, error);
+  }
   const [line = "", address, ...more] = text.split("\n");
   if (rigLine(line) === undefined) throw refused(`The key file ${path} does not hold a rig key`);
   // A second line that cannot be read is not taken for none: none would count on this computer.
