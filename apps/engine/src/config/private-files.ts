@@ -459,10 +459,11 @@ function passedThrough(
         if (found.isSymbolicLink()) {
           links.push(step);
           const target = readlinkSync(step);
-          // A share's two slashes would be lost in resolving.
-          todo = SHARE.test(target)
-            ? target
-            : paths.join(paths.resolve(at, target), ...names.slice(i + 1));
+          // A share's two slashes would be lost in resolving. A target with a drive stands alone.
+          if (SHARE.test(target)) todo = target;
+          else if (/^[A-Za-z]:[\\/]/.test(target)) {
+            todo = win32.join(target, ...names.slice(i + 1));
+          } else todo = paths.join(paths.resolve(at, target), ...names.slice(i + 1));
           break;
         }
         at = step;
@@ -480,30 +481,41 @@ const DRIVE_KIND = `[Console]::Out.Write([string][IO.DriveInfo]::new($env:TASKVI
 const LOCAL_DRIVES = ["Fixed", "Removable", "Ram", "CDRom"];
 
 /**
- * Whether `path` stays on drives of this computer, through every link on it: a drive letter that is
- * no network drive. A share, a device path and a path with no drive are not. Nothing is looked up
- * beyond the first that is not, and what cannot be looked at is not passed. Where the rules of
- * Windows are tried elsewhere, `/x` is local.
+ * Whether the way `path` names stays on drives of this computer, a drive letter that is no network
+ * drive, through every link on it. `away`: it leads to a share, a device or a network drive.
+ * `unseen`: that cannot be told. Nothing is looked up beyond the first that is not local. Where the
+ * rules of Windows are tried elsewhere, `/x` is local.
  */
-export function onLocalDrive(path: string, run: RunPowerShell = runPowerShell): boolean {
+function offDrives(path: string, run: RunPowerShell): "away" | "unseen" | undefined {
   const kinds = new Map<string, boolean>();
+  let network = false;
+  // Windows runs from it, so it is no network drive, and nothing needs to be asked.
+  const system = /^[A-Za-z]:/.exec(process.env.SystemRoot ?? "")?.[0].toUpperCase();
   const local = (at: string) => {
-    const drive = /^[A-Za-z]:(?=[\\/])/.exec(at)?.[0];
+    const drive = /^[A-Za-z]:(?=[\\/])/.exec(at)?.[0].toUpperCase();
     if (drive === undefined) return process.platform !== "win32" && /^\/(?!\/)/.test(at);
+    if (drive === system) return true;
     let known = kinds.get(drive);
     if (known === undefined) {
-      const kind = run(DRIVE_KIND, { TASKVILLE_DRIVE: `${drive}\\` });
-      known = LOCAL_DRIVES.includes(kind ?? "");
+      const kind = run(DRIVE_KIND, { TASKVILLE_DRIVE: `${drive}\\` }) ?? "";
+      known = LOCAL_DRIVES.includes(kind);
+      network ||= kind === "Network";
       kinds.set(drive, known);
     }
     return known;
   };
-  if (SHARE.test(path)) return false;
+  if (SHARE.test(path)) return "away";
   // Windows drops `..` by the text of a path, before it follows any link on it.
   const written = /^[A-Za-z]:[\\/]/.test(path) ? win32.resolve(path) : path;
-  if (!local(written)) return false;
+  if (!local(written)) return network ? "away" : "unseen";
   const way = passedThrough(written, local);
-  return !way.stopped && !way.unseen;
+  if (way.stopped) return way.share || network ? "away" : "unseen";
+  return way.unseen ? "unseen" : undefined;
+}
+
+/** Whether `path` stays on drives of this computer (`offDrives`), for a program hooks are to run. */
+export function onLocalDrive(path: string, run: RunPowerShell = runPowerShell): boolean {
+  return offDrives(path, run) === undefined;
 }
 
 const FILE_LIST = `
@@ -600,48 +612,53 @@ function reached(
   }
 }
 
-/**
- * On Windows, the refusal for a home whose way ends in a link to nothing, found without running
- * anything: what was behind the link may still be there under another name, and in use.
- */
-export function deadWayProblem(
-  home: string,
-  platform: string = process.platform,
-): string | undefined {
-  if (platform !== "win32" || SHARE.test(home)) return undefined;
-  const at = reached(resolve(home));
-  if ("broken" in at) return leadsNowhere(at.broken);
-  const found = lstatSync(at.folder, { throwIfNoEntry: false });
-  return found?.isSymbolicLink() && !existsSync(at.folder) ? leadsNowhere(at.folder) : undefined;
-}
-
 const leadsNowhere = (link: string) =>
   `Taskville does not start: ${link} is a link that leads nowhere.`;
 
+/** `\\?\C:\` names a drive of this computer, as `C:\` does. */
+const DEVICE_DRIVE = /^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/;
+
 /**
- * On Windows, the refusal for a home that is on a share, by its text or through a link on the way.
- * It looks up nothing on the share and runs nothing.
+ * On Windows, why the way to a home may not be looked along, or undefined: it leads to a share or
+ * a network drive, or that cannot be told. It looks up nothing there.
  */
-export function shareProblem(
-  home: string,
-  platform: string = process.platform,
-): string | undefined {
-  if (platform !== "win32") return undefined;
-  // Walked as Windows reads it: `..` is taken out, and either slash parts the names, before a
-  // link is followed. A share's own name is left as it is.
-  const way = SHARE.test(home) ? home : resolve(home);
-  return passedThrough(way).share ? onNetwork(home) : undefined;
+export function wayProblem(home: string, run: RunPowerShell = runPowerShell): string | undefined {
+  const plain = home.replace(DEVICE_DRIVE, "");
+  // `..` goes by the text of a path, on Windows before any link is followed.
+  const written = SHARE.test(plain) || /^[A-Za-z]:[\\/]/.test(plain) ? plain : resolve(plain);
+  const off = offDrives(written, run);
+  if (off === undefined) return undefined;
+  return off === "away"
+    ? onNetwork(home)
+    : `Taskville does not start: it cannot check which drives the way to ${home} leads over. Use a folder on a local NTFS drive.`;
 }
 
-/** The home as Taskville uses it: on Windows the real folder behind any link above it. */
-export function usedHome(home: string, platform: string = process.platform): string {
-  // Resolving a home behind a link to a share would sign in to the server.
-  if (platform !== "win32" || shareProblem(home, platform) !== undefined) return home;
+/**
+ * The one door to a home (M13.02). On Windows the way to it is looked at here, once, where the
+ * command line settles the home and before anything reads from it: no share, no network drive, no
+ * link that leads to one or nowhere, and the home itself is no link. Nothing is looked up past the
+ * first of these. The answer is the folder to use, the real one behind any link above it, or why
+ * there is none.
+ */
+export function enterHome(
+  home: string,
+  options: PrivateOptions = {},
+): { home: string } | { problem: string } {
+  if ((options.platform ?? process.platform) !== "win32") return { home };
+  const problem = wayProblem(home, options.run);
+  if (problem !== undefined) return { problem };
   const given = resolve(home);
-  const at = reached(given);
-  if (!("folder" in at)) return home;
+  if (lstatSync(given, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return {
+      problem: existsSync(given)
+        ? `Taskville does not start: ${given} is a link, and what it leads to is not checked. Give the folder itself instead.`
+        : leadsNowhere(given),
+    };
+  }
+  const at = reached(given, options.realpath);
+  if ("broken" in at) return { problem: leadsNowhere(at.broken) };
   remember(at.folder, given);
-  return at.folder;
+  return { home: at.folder };
 }
 
 /** Where to check, or why nothing is checked: a share, by its name or behind a link. */
@@ -649,9 +666,8 @@ function whereToCheck(
   home: string,
   options: PrivateOptions,
 ): { folder: string } | { problem: string } {
-  // Nothing is looked up or made on a share, named by the home or by a link on the way to it.
-  const away = shareProblem(home, "win32");
-  if (away !== undefined) return { problem: away };
+  // Nothing is looked up or made on a share.
+  if (SHARE.test(home)) return { problem: onNetwork(home) };
   const given = resolve(home);
   const at = reached(given, options.realpath);
   if ("broken" in at) return { problem: leadsNowhere(at.broken) };

@@ -2,7 +2,6 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
-import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { type Io, parseCommand, type Values } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { PACKAGE_ROOT } from "../package-root.ts";
@@ -121,13 +120,17 @@ export function plan(
   const [target, ...rest] = args;
   if (target !== tool) usageError(`unknown or missing target "${target ?? ""}"`, usage);
   const options = tool === "codex" ? CODEX_OPTIONS : OPTIONS;
-  const { values } = parseCommand(
+  // Never fall back to the OS home directory: HOME (USERPROFILE) comes from the caller's
+  // environment only, so a test or a scripted run can never reach the real user settings by accident.
+  const [variable, userHome] = userFolder(io);
+  const { values, context } = parseCommand(
     io,
     rest,
     usage.startsWith("taskville install ")
       ? { ...options, "prompt-line": { type: "boolean" } }
       : options,
     usage,
+    { homedir: userHome ?? "/nonexistent" },
   );
   const scope = values.scope;
   if (usage === INSTALL_USAGE && values.otel === true && scope !== "project") {
@@ -138,10 +141,8 @@ export function plan(
   }
   if (scope !== "user" && scope !== "project") usageError("--scope must be user or project", usage);
 
-  // Never fall back to the OS home directory: HOME (USERPROFILE) comes from the caller's
-  // environment only, so a test or a scripted run can never reach the real user settings by accident.
-  const [variable, userHome] = userFolder(io);
-  const home = resolveTaskvilleHome(io, values, userHome);
+  requireTaskvilleHome(io, values, userHome);
+  const { home } = context;
   let settings: SettingsTarget;
   if (tool === "codex") {
     // Codex's hooks file: <HOME>/.codex/hooks.json or <project>/.codex/hooks.json, never config.toml.
@@ -177,17 +178,14 @@ export function plan(
 const nonEmpty = (value: string | undefined) =>
   value === undefined || value === "" ? undefined : value;
 
-function resolveTaskvilleHome(io: Io, values: Values, userHome: string | undefined): string {
-  const flag = values.home as string | undefined;
+function requireTaskvilleHome(io: Io, values: Values, userHome: string | undefined): void {
   if (
-    nonEmpty(flag) === undefined &&
+    nonEmpty(values.home as string | undefined) === undefined &&
     nonEmpty(io.env.TASKVILLE_HOME) === undefined &&
     userHome === undefined
   ) {
     fail(`${userFolder(io)[0]} is not set, so the Taskville home cannot be located; pass --home`);
   }
-  const homedir = userHome ?? "/nonexistent";
-  return resolveHome({ flag, env: io.env, cwd: io.cwd, homedir, platform: io.platform });
 }
 
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost):([0-9]{1,5})\/?$/;

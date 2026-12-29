@@ -2,7 +2,7 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadOrCreateToken } from "../auth/token-file.ts";
-import { openPrivateHome, type RunPowerShell, usedHome } from "./private-files.ts";
+import { enterHome, openPrivateHome, type RunPowerShell } from "./private-files.ts";
 
 /** Raised when the Taskville home cannot be used safely. */
 export class HomeError extends Error {
@@ -36,11 +36,21 @@ export interface ResolveHomeOptions {
 }
 
 /**
- * `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`, as an absolute path. On Windows it is the
- * real folder behind any link above it (`private-files.ts`).
+ * `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`, as an absolute path. On Windows it has
+ * come through the door (`private-files.ts`): the real folder behind any link above it, or a
+ * `HomeError`.
  */
 export function resolveHome(options: ResolveHomeOptions = {}): string {
-  return usedHome(givenHome(options), options.platform);
+  return entered(givenHome(options), { platform: options.platform });
+}
+
+function entered(
+  home: string,
+  options: { platform?: string | undefined; run?: RunPowerShell | undefined },
+) {
+  const answer = enterHome(home, options);
+  if ("problem" in answer) throw new HomeError(answer.problem);
+  return answer.home;
 }
 
 /** The home as it was given, with any link still in its path. */
@@ -82,7 +92,7 @@ export function ensureHome(
   platform: string = process.platform,
   run?: RunPowerShell,
 ): PreparedHome {
-  const paths = homePaths(usedHome(home, platform));
+  const paths = homePaths(entered(home, { platform, run }));
   // Looked at again, whatever was found before: the tokens are written next.
   const problem = openPrivateHome(paths.home, { platform, run, fresh: true });
   if (problem !== undefined) throw new HomeError(problem);
