@@ -30,11 +30,12 @@ export function searchedEnv(
   const used = names.includes("PATH") ? "PATH" : (names[0] ?? "PATH");
   const left = (env[used] ?? "")
     .split(paths.delimiter)
-    .filter((entry) => {
+    .flatMap((entry) => {
       const at = paths.isAbsolute(entry) ? real(entry) : undefined;
-      if (at === undefined) return false;
+      if (at === undefined) return [];
       const away = paths.relative(inside, at);
-      return paths.isAbsolute(away) || away.split(paths.sep)[0] === "..";
+      // Where it leads now, not the link: one such as /proc/self/cwd leads elsewhere for the child.
+      return paths.isAbsolute(away) || away.split(paths.sep)[0] === ".." ? [at] : [];
     })
     .join(paths.delimiter);
   if (left === "") return undefined;

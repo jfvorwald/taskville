@@ -158,17 +158,19 @@ describe("where programs are looked for", () => {
 
   it("does not search what leads into the folder, or nowhere", () => {
     const leads: Record<string, string> = {
+      // Handed on as the folder it is now: in the picked folder this link would lead there.
+      "/proc/self/cwd": "/opt/taskville",
       "/h/picked": "/r/app",
       "/h/tools": "/r/app/tools",
       "/usr/bin": "/usr/bin",
     };
     const found = searchedEnv(
-      env("/h/tools:/h/gone:/usr/bin"),
+      env("/proc/self/cwd:/h/tools:/h/gone:/usr/bin"),
       "/h/picked",
       posix,
       (path) => leads[path],
     );
-    expect(found).toEqual(env("/usr/bin"));
+    expect(found).toEqual(env("/opt/taskville:/usr/bin"));
   });
 
   // Windows calls the variable `Path`, and a copy of the environment is an ordinary object.
