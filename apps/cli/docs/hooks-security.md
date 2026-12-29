@@ -64,9 +64,11 @@ The rules above hold for it, and `test/shim/both-ways.test.ts` runs one table ag
 
 What differs:
 
-- Windows has no modes. Before it reads or writes, the program asks `icacls` for the access list of the home, the spool and the filter, and refuses a list that allows anybody but this account, the system and administrators. It does not read the owner; the installer, `doctor` and every start of the engine do.
-- The installer checks the Node program before it names it in a hook: no other account may change the file, add to its folder, or replace any folder above it. A hook does not repeat this check. Somebody who can replace that Node already runs what they like as you.
-- The installer makes the Taskville folder with its access list before anything goes into it.
+- Windows has no modes. Before it reads or writes, the program asks `icacls` for the access list of the home, the spool and the filter, and refuses a list that allows anybody but this account, the system and administrators. It does not read the owner; the installer, `doctor` and every start of the engine do. It runs the `icacls.exe` of an absolute `SystemRoot` only.
+- It never makes the home: a folder Node makes takes its parent's access list. Where the home was moved away, the hooks do nothing until the engine or the installer has made it again.
+- The installer checks the Node program before it names it in a hook: no other account may change the file, add to its folder, add folders beside its folder, or replace any folder above it. A hook does not repeat this check. Somebody who can replace that Node already runs what they like as you.
+- The installer makes the Taskville folder with its access list before anything goes into it, and refuses a home whose parent lets another account add folders: it could make the home anew after it was moved away, and the installed hooks would run what lies there. Uninstall the hooks before moving a home away.
+- A settings file with an access list of its own is not rewritten, and no backup copy of it is made: a new file would take the folder's list.
 - `NODE_OPTIONS` in the agent's environment applies to the hook program, as to any Node program the agent starts.
 - `--otel` is refused: its helper is a shell script.
 

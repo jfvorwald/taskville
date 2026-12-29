@@ -104,11 +104,17 @@ it). Backup Operators can read past any access list.
 `install` and `uninstall` (M13.03): the hooks run `<home>/hooks/taskville-hook.mjs` with the Node
 that ran `install`, for Claude Code as `command` with `args` (no shell, version 2.1.139 or later),
 for Codex as a PowerShell command. The user's folder is `USERPROFILE`, never `HOME`. `install`
-refuses, writing nothing, where another account may change that Node or the Taskville folder could
-not be made private, and refuses `--otel`. A settings file with CRLF line ends keeps them, and
-`uninstall` gives it back byte for byte. `init` tries the hooks before it adds the project: where
-they cannot work it adds nothing, says why and names `--no-hooks`. `doctor` looks for these hooks,
-that their Node is there, for the program and for a home that passes; `curl` is not needed.
+refuses, writing nothing, where another account may change that Node or add folders beside the one
+it is in, where the Taskville folder could not be made private, and with `--otel`. A settings file
+with CRLF line ends keeps them, and `uninstall` gives it back byte for byte. Both refuse to rewrite
+a settings file that has an access list of its own (a new file would not keep it, and no backup copy
+of it is made), or that cannot be written. Only a hook that is wholly as `install` writes it counts
+as Taskville's: a wrapper of the user's own stays. `init` tries the hooks before it adds the
+project: where they cannot work, or the settings file cannot be replaced, it adds nothing, says why
+and names `--no-hooks`. `doctor` looks for these hooks in the user's and the project's settings,
+for every program they run, for the hook program and for a home that passes; `curl` is not needed.
+A program on a share, a device path or a network drive fails without being looked up. The hook
+program never makes the Taskville folder.
 
 `start` opens the pairing link by starting the program chosen for `http` (read from the registry)
 on the redirect page in the folder, so its arguments hold the page's path and never the code, and
