@@ -4,7 +4,7 @@ A little city where your agents get to work.
 
 Taskville is a local 3D city that shows your Claude Code and Codex agents while they work. A glance tells you who needs you and for what, who is doing what on what, and what just happened. It is meant to sit on a second monitor or in a corner of one.
 
-![The city with six robots in it. Two have raised an amber hand, each with an amber card: one asks to run "pnpm test -- canopy", one needs permission for something unknown. The other cards say which file each robot is reading, editing or writing.](docs/screenshots/city-cyberpunk.png)
+![The city with six robots in it. Two have raised an amber hand, each with an amber card: one asks to run "pnpm test -- canopy", one needs permission for something unknown. The other cards say what each robot is doing, such as which file it is editing.](docs/screenshots/city-cyberpunk.png)
 
 It runs on your computer, for one person. A small engine records what the agents report, and the city in your browser shows it. Taskville watches agents and lets you answer their permission prompts. It does not start or schedule them.
 
