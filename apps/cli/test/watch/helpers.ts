@@ -36,7 +36,7 @@ async function serve(home: string) {
 
 /** `serve` in a temporary home, as `taskville start` runs it. */
 export async function testEngine() {
-  const dir = tempDir("taskville-watch-");
+  const dir = tempDir("tv-watch-");
   const home = join(dir.path, "home");
   let { port, served } = await serve(home);
   const url = () => served.url;
