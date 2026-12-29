@@ -28,7 +28,7 @@ import { drawnHelpers, movingSessions, restingSessions, walkingHelpers } from ".
 import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { createHelperWalk, type HelperWalk } from "./helperWalk.ts";
-import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
+import { parentIsWaiting, SIGN_AFTER_MS, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import {
   crewGeometries,
   crewMaterial,
@@ -256,6 +256,8 @@ function CrewFamilyView({
   const parentScale = family.parentGeneration === 0 ? 1 : HELPER_SCALE;
   const root = useRef<Group>(null);
   const waiting = useRef<Sprite>(null);
+  /** Since when nothing else says that the crew works, by the page's own clock. */
+  const unsaidAt = useRef<number | undefined>(undefined);
   const marker = useRef<Sprite>(null);
   const deeper = useRef<Sprite>(null);
   const bots = useRef(new Map<string, BotHandle>());
@@ -721,10 +723,13 @@ function CrewFamilyView({
       markerCount.current = count;
       markerSignal.current = urgent;
     }
+    // A city that was just built, as at each jump in a recording, has its cards a moment later.
+    const page = performance.now();
+    unsaidAt.current = unsaid ? (unsaidAt.current ?? page) : undefined;
     if (waiting.current !== null) {
       waiting.current.visible =
         anchors.getAnchor(agentAnchorId(family.parentId)) !== undefined &&
-        unsaid &&
+        page - (unsaidAt.current ?? page) >= SIGN_AFTER_MS &&
         (parentIsWaiting(phases.current) || family.deepCount > 0);
     }
   });

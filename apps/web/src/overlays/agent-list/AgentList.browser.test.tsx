@@ -156,6 +156,8 @@ describe("AgentList rows with long words (M11.59)", () => {
     { name: "recur_a_name_without_one_space_anywhere_in_it_at_all #cd7", status: long },
     { name: "مساعد المشروع الطويل جدا #p35", status: long },
     { name: "recur #6pa", status: "Unknown" },
+    // One line, but not beside the name.
+    { name: "Brindlefin 11:55 of Kite Fen", status: "Writing windward-palette.ts" },
   ];
 
   afterEach(async () => {
@@ -195,6 +197,9 @@ describe("AgentList rows with long words (M11.59)", () => {
       }
       const apart = a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5;
       expect(apart, row.textContent ?? "").toBe(true);
+      // Beside the name it ends at the right; on a line of its own it begins where the name does.
+      if (b.top >= a.bottom - 0.5) expect(b.left).toBeCloseTo(a.left, 0);
+      else expect(b.right).toBeCloseTo(r.right - 10, 0);
     }
   });
 });
