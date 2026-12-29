@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ANSWER_HOLD_WINDOW_SECONDS,
-  agentIdOf,
   holdHook,
   listedRequests,
   type PermissionEngine,
@@ -18,7 +17,6 @@ import { type BrowserContext, expect, type Page, test } from "./playwright.ts";
 // engine is stopped and started while a real hook waits, and History is opened over a live city.
 
 const SESSION_ID = String(recordedPermissionRequest("/").session_id);
-const AGENT_ID = agentIdOf(SESSION_ID);
 
 let root: string;
 let engine: PermissionEngine;
