@@ -2,7 +2,7 @@
 // first and checks afterwards. The check is stood in for here, so that the home passes, or holds
 // what it must not while the way to it passes.
 
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cli, tempDir } from "./helpers.ts";
@@ -85,6 +85,26 @@ describe("watch off", () => {
     expect([result.code, result.stdout]).toEqual([0, "Sharing is off.\n"]);
     expect(result.stderr).toContain(check.held);
   });
+
+  // Elsewhere the share can be a folder whose name is its text, so that following it shows.
+  it.skipIf(process.platform === "win32")(
+    "reads and removes nothing where the way to the home is a share",
+    async () => {
+      const dir = tempDir("taskville-off-");
+      dirs.push(dir);
+      const behind = join(dir.path, "\\\\server\\share", "tv");
+      mkdirSync(behind, { recursive: true });
+      writeFileSync(join(behind, "watch.lock"), `${GONE}\n`, { mode: 0o600 });
+      symlinkSync("\\\\server\\share", join(dir.path, "link"));
+
+      const result = await off(join(dir.path, "link", "tv"));
+
+      expect([result.code, result.stdout]).toEqual([5, ""]);
+      expect(result.stderr).toContain("on a network drive");
+      expect(existsSync(join(behind, "watch.lock"))).toBe(true);
+      expect(check.lockedAt).toEqual([]);
+    },
+  );
 
   it("exits 5 on Windows for any lock it cannot remove", async () => {
     for (const [platform, code] of [

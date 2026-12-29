@@ -205,6 +205,7 @@ export function engineTarget(p: Plan): { url: string; port: number; hookTimeoutS
     ({ config } = loadConfig({
       home: p.home,
       ...(userHome === undefined ? {} : { homedir: userHome }),
+      ...(p.io.platform === undefined ? {} : { platform: p.io.platform }),
     }));
   } catch (error) {
     return fail(`cannot read the Taskville config: ${(error as Error).message}`);

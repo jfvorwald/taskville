@@ -19,10 +19,17 @@ import { tempDir } from "../helpers.ts";
 import { rigKey } from "./helpers.ts";
 
 // Stands for a file that is there when it is looked for and gone when it is read.
-const seen = vi.hoisted(() => ({ everything: false }));
+const seen = vi.hoisted(() => ({ everything: false, opened: [] as string[] }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, existsSync: (path: string) => seen.everything || fs.existsSync(path) };
+  return {
+    ...fs,
+    existsSync: (path: string) => seen.everything || fs.existsSync(path),
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      seen.opened.push(String(args[0]));
+      return fs.openSync(...args);
+    },
+  };
 });
 
 let home: ReturnType<typeof tempDir>;
@@ -100,6 +107,14 @@ describe("the rig's key", () => {
     writeFileSync(file("real"), `${rigKey()}\n`, { mode: 0o600 });
     symlinkSync(file("real"), file("watch-key"));
     expect(refusal(() => readRigKey(home.path))).toMatch(/symlink/);
+  });
+
+  it("is not even opened through a link on Windows, which has no flag against that", () => {
+    writeFileSync(file("real"), `${rigKey()}\n`, { mode: 0o600 });
+    symlinkSync(file("real"), file("watch-key"));
+    seen.opened.length = 0;
+    expect(refusal(() => readRigKey(home.path, "win32"))).toMatch(/symlink/);
+    expect(seen.opened).toEqual([]);
   });
 });
 

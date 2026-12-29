@@ -7,6 +7,7 @@ import {
   constants,
   fstatSync,
   linkSync,
+  lstatSync,
   openSync,
   readFileSync,
   rmSync,
@@ -70,6 +71,10 @@ export function storeRigKey(
  * missing file, and a key made up here would be no rig's.
  */
 function readKeyFile(path: string, platform: string): string {
+  // Windows has no O_NOFOLLOW, and a file link there may name a path on the network.
+  if (platform === "win32" && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw refused(`The key file ${path} is a symlink`);
+  }
   let fd: number;
   try {
     // Without blocking, or a pipe in the file's place would hold the open.

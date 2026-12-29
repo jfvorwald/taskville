@@ -1,4 +1,12 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { ACTIVITIES, type Activity } from "@taskville/protocol";
@@ -227,6 +235,12 @@ function homedirOption(options: { homedir?: string }): { homedir?: string } {
 }
 
 function readConfigText(path: string, platform: string = process.platform): string | undefined {
+  // On Windows nothing of a home is opened before it passed. A file that is not there asks
+  // nothing of the home: the defaults are used.
+  if (platform === "win32" && lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
+    const problem = privateHomeProblem(dirname(path), { platform });
+    if (problem !== undefined) throw new ConfigError([problem], path);
+  }
   let fd: number;
   try {
     // Non-blocking so a FIFO at this path cannot hang startup.
@@ -238,8 +252,6 @@ function readConfigText(path: string, platform: string = process.platform): stri
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) throw new ConfigError(["is not a regular file"], path);
-    const problem = privateHomeProblem(dirname(path), { platform });
-    if (problem !== undefined) throw new ConfigError([problem], path);
     const uid = process.getuid?.();
     if (uid !== undefined && stats.uid !== uid)
       throw new ConfigError(["is owned by another user"], path);

@@ -428,14 +428,14 @@ const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== 
  * Every folder and link that `path` passes through as it is written, and that what each link names
  * passes through, as far as it is there. Resolving shows only where the links end: one of them that
  * another account may point elsewhere would lead somewhere else later. Nothing is looked up where
- * `may` says no, on a share unless told otherwise; `stopped` says that the way led there, and
- * `unseen` that a part or a link's target could not be looked at. A path with a drive is walked by
+ * `may` says no, on a share unless told otherwise; `stopped` says that the way led there, `share`
+ * that it led to a share, and `unseen` that a part or a link's target could not be looked at. A path with a drive is walked by
  * both kinds of slash: Windows follows a link written either way.
  */
 function passedThrough(
   path: string,
   may: (at: string) => boolean = (at) => !SHARE.test(at),
-): { passed: string[]; links: string[]; stopped: boolean; unseen: boolean } {
+): { passed: string[]; links: string[]; stopped: boolean; share: boolean; unseen: boolean } {
   const passed: string[] = [];
   const links: string[] = [];
   let todo: string | undefined = path;
@@ -472,7 +472,8 @@ function passedThrough(
     // What cannot be looked at ends the way here; what was passed is still judged.
     unseen = true;
   }
-  return { passed, links, stopped: todo !== undefined, unseen };
+  const stopped = todo !== undefined;
+  return { passed, links, stopped, share: todo !== undefined && SHARE.test(todo), unseen };
 }
 
 const DRIVE_KIND = `[Console]::Out.Write([string][IO.DriveInfo]::new($env:TASKVILLE_DRIVE).DriveType)`;
@@ -633,9 +634,22 @@ export function deadWayProblem(
 const leadsNowhere = (link: string) =>
   `Taskville does not start: ${link} is a link that leads nowhere.`;
 
+/**
+ * On Windows, the refusal for a home that is on a share, by its text or through a link on the way.
+ * It looks up nothing on the share and runs nothing.
+ */
+export function shareProblem(
+  home: string,
+  platform: string = process.platform,
+): string | undefined {
+  if (platform !== "win32") return undefined;
+  return passedThrough(home).share ? onNetwork(home) : undefined;
+}
+
 /** The home as Taskville uses it: on Windows the real folder behind any link above it. */
 export function usedHome(home: string, platform: string = process.platform): string {
-  if (platform !== "win32" || SHARE.test(home)) return home;
+  // Resolving a home behind a link to a share would sign in to the server.
+  if (platform !== "win32" || shareProblem(home, platform) !== undefined) return home;
   const given = resolve(home);
   const at = reached(given);
   if (!("folder" in at)) return home;
