@@ -124,9 +124,9 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
       );
       expect(refused.stderr).toContain("or name another with --home or TASKVILLE_HOME");
       // One remedy that it names: another folder. The other: this one, put right.
-      expect((await engine(command, join(dir.path, "other"))).listened).toBe(true);
+      expect(await engine(command, join(dir.path, "other"))).toMatchObject({ listened: true });
       mend();
-      expect((await engine(command, home)).listened).toBe(true);
+      expect(await engine(command, home)).toMatchObject({ listened: true });
     });
 
     it("watch name says so", async () => {
@@ -148,7 +148,7 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     oneSentence(refused.stderr);
     expect(refused.stderr).toContain(join(home, "spool"));
     rmSync(join(home, "spool"));
-    expect((await engine("start", home)).listened).toBe(true);
+    expect(await engine("start", home)).toMatchObject({ listened: true });
   });
 
   it("is not said by `watch status` to be sharing nothing, where it cannot be opened", async () => {
