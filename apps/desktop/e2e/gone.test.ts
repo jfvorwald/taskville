@@ -133,7 +133,8 @@ describe("the process behind a window dies", () => {
     expect(await boxes(app)).toEqual([
       "Taskville's window stopped working several times in a row.",
     ]);
-    expect(await kills(app)).toBe(3);
+    // The person's page and three more. Some die by themselves on GitHub's Intel Macs, and count too.
+    expect((await app.seen()).died).toBe(4);
     await app.close();
     await free();
   });

@@ -125,13 +125,13 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 - [M13.16](tasks/M13.16.md): the app's window comes back when the process that draws it dies. It had stood at "Starting Taskville" for good.
 - [M13.21](tasks/M13.21.md): tests have time on GitHub's Intel Macs, where `main` had failed after #805.
 
-Being reviewed: `m13/inner-limits` ([#817](https://github.com/jfvorwald/taskville/issues/817)), the same for the waits inside six tests. The [retrospective of M13](retros/M13.md) is written.
+[#819](https://github.com/jfvorwald/taskville/pull/819) merged the [retrospective of M13](retros/M13.md) and [M13.22](tasks/M13.22.md) at e56f5f51: the waits inside six tests have time on Intel Macs too. `main`'s run after #816 had failed there in three tests. The other two judged the computer and not the code, which [M13.23](tasks/M13.23.md) ([#820](https://github.com/jfvorwald/taskville/issues/820)) corrects.
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 
 Waiting for the owner, and nothing else is left to build:
 
-- [G11](https://github.com/jfvorwald/taskville/issues/568): whether and how to publish the app. Five questions with a recommendation each.
+- [G11](https://github.com/jfvorwald/taskville/issues/568): whether and how to publish the app. [The paper](https://github.com/jfvorwald/taskville/issues/568#issuecomment-8203435765) asks five questions, with a recommendation each.
 - A key for the test version of the live view (#736). After it come the proof that strangers are refused, the retrospective of M12 (#737), and the second yes.
 - [#750](https://github.com/jfvorwald/taskville/issues/750): the new city runs as smoothly as the old one and works twice as hard for it. The work went on as if that were accepted.
 
