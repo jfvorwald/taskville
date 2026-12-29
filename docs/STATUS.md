@@ -99,14 +99,18 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#783](https://github.com/jfvorwald/taskville/pull/783) merged the first half of [M13.08](tasks/M13.08.md) at c801f23f: `pnpm desktop:build` makes an unsigned test build of the app that starts without Node or a checkout, and `pnpm desktop:prove` checks it from the start to an answer. That ran on GitHub's Ubuntu and Mac with invented sessions. Nothing is published, and a full security review is owed before anything is. [#784](https://github.com/jfvorwald/taskville/pull/784) merged [M13.17](tasks/M13.17.md) at 2e455f7d: in the app's small window the city takes the room that is kept for requests while nobody asks, 238 pixels of height where it had 124.
 
-@@MERGED@@Being built or reviewed, and not merged yet:
+[#740](https://github.com/jfvorwald/taskville/pull/740) merged more of [M13.07](tasks/M13.07.md) at 87798197: from now on every pull request runs the whole suite on Linux, macOS and Windows, and the app's tests on Linux and macOS. The whole suite passed on a real Mac for the first time (12,237 tests), and on Windows in three parts.
+
+Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-@@ROWS@@| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Its checks on GitHub |
+| `m12/keep` ([#785](https://github.com/jfvorwald/taskville/pull/785), #735) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Its checks on GitHub |
 | `m13/app-windows` ([#717](https://github.com/jfvorwald/taskville/issues/717)) | The app on Windows, tested on GitHub's Windows machine | Being built |
+| `m13/mac-lists` ([#773](https://github.com/jfvorwald/taskville/issues/773)) | On a Mac an access list can open a file to another account, and Taskville does not see it. To be done before any release | Being built |
+| `m13/keep-windows` ([#759](https://github.com/jfvorwald/taskville/issues/759)) | Sharing comes back by itself on Windows too | Being built |
 
-Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows; [#773](https://github.com/jfvorwald/taskville/issues/773), access lists on a Mac, to be done before any release; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
+Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 
 Next: the test version of the live view (#736), which waits for the owner's key; the proof of the app per system and the paper for [G11](https://github.com/jfvorwald/taskville/issues/568). Next stops for the owner: the second yes for the live view, and G11 before anything is published.
 
