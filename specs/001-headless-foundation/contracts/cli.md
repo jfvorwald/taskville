@@ -375,7 +375,8 @@ what is there. It replaces no file and no link; a key stored for another relay g
 line you give when it asks, as with `watch on`. That is looked at before the question and again
 after the yes, before the first write; and each of the two files is created only where there is
 none. The home, what the service runs and the folders it is started from are looked at again after
-the yes, and once more after a key was asked for, before it is stored. Where a command then fails or
+the yes, and once more after a key was asked for, before it is stored; so is whether the service
+manager holds a job of this home's name. Where a command then fails or
 the service does not share within 15 s, all that the attempt made is taken away again. Only a
 publisher that says in its state file that a service started it counts as that service's (`kept`, a
 field that stays on this computer): a `watch on` that comes in between does not. Once it shares, an

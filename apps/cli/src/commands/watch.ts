@@ -281,7 +281,10 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       // The pasting of the key can stand as long as the question.
       const again =
         keep &&
-        (() => {
+        (async () => {
+          // A file that came meanwhile is left by the write itself; a job has to be asked for.
+          const held = await keep.services.run(keep.plan.loaded);
+          if (held.ok) await refuseToWrite(keep.services, home, keep.plan);
           refuseUnsafe(keep.services, keep.name);
           refuseOpenFolders(keep.services, keep.plan);
         });
@@ -424,7 +427,7 @@ async function keepKey(
   relay: string,
   moved: () => boolean,
   /** Throws where nothing may be stored after all; asked once the key is there. */
-  again?: () => void,
+  again?: () => Promise<void>,
 ): Promise<boolean> {
   // The preview has refused every address that is none.
   const address = relayAddress(relay) as RelayAddress;
@@ -439,18 +442,26 @@ async function keepKey(
     `Rig key for ${relay}, as the relay's \`add\` showed it: `,
     io.signal,
   );
+  const stillOn = () => {
+    io.signal?.throwIfAborted();
+    // Turned off while it asked: the next one asks for its own.
+    if (lockHolder(home) !== process.pid) throw new DOMException("Turned off", "AbortError");
+  };
   if (moved()) return false;
   if (key === undefined || key === "") {
     fail("no rig key came, so nothing was sent", EXIT.auth);
   }
-  io.signal?.throwIfAborted();
-  // Turned off while it asked: the next one asks for its own.
-  if (lockHolder(home) !== process.pid) throw new DOMException("Turned off", "AbortError");
+  stillOn();
   const line = (key as string).trim();
   if (rigLine(line)?.pass !== undefined && !address.tls) {
     throw passInTheClear("give the rig key alone");
   }
-  again?.();
+  if (again !== undefined) {
+    await again();
+    // The service manager was asked, which can take a while too.
+    if (moved()) return false;
+    stillOn();
+  }
   storeRigKey(home, line, address, { replace });
   return true;
 }
@@ -1093,7 +1104,11 @@ async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Prom
   if (!keep.ours) {
     // A link that points at nothing enables nothing, whoever made it.
     if (link !== undefined && thereIs(link) && !existsSync(link)) rmSync(link, { force: true });
-    if (!thereIs(file)) return EXIT.ok;
+    if (!thereIs(file)) {
+      // Only a link that leads elsewhere is left by now.
+      for (const line of removal(plan)) io.stdout(`${visible(line)}\n`);
+      return EXIT.ok;
+    }
     const from = keep.kept?.home ?? home;
     const moved = from === keep.home ? "" : `, which was moved or copied from ${visible(from)}`;
     io.stdout(
