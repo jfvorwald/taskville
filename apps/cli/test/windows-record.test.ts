@@ -6,6 +6,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunPowerShell } from "@taskville/engine/src/config/private-files.ts";
 import { afterEach, describe, expect, it } from "vitest";
+import { discoverUrl, type Io } from "../src/context.ts";
 import { recordText } from "../src/runtime-info.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -81,6 +82,8 @@ describe("the engine's record on Windows", () => {
     symlinkSync(home, link, "junction");
 
     expect(recordText(link, "win32", windows().run)).toEqual(refused("is a link"));
+    // Nor where the engine is looked up again, as `watch` does to reconnect.
+    expect(discoverUrl({ isAlive: () => true } as unknown as Io, link)).toBeUndefined();
   });
 
   it("is not read where it is longer than a record is, and nothing is asked", () => {
