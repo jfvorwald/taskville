@@ -325,8 +325,8 @@ process holds the lock and the state, and the state looks old or is dated ahead 
 the clock catches up with meanwhile. Where one comes, sharing is on. Where none comes,
 `status` says neither on nor off: that sharing may be on, which process holds it and that
 `taskville watch off` ends it (`--json`: `"sharing": null` and a problem `not_renewed`). Where the
-state is dated ahead, one sentence says so, also for a publisher that has ended, of which no end
-time is then given. `watch off` does not say "already off" where a live process held the state.
+state is dated ahead, one sentence says so. Of a publisher that has ended, no time later than now,
+by however little, is given as its end, and the sentence says why. `watch off` does not say "already off" where a live process held the state.
 
 ### Keeping it across a restart
 

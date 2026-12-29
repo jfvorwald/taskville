@@ -237,4 +237,35 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(none.stderr).not.toContain("Import a root that it has");
     expect(none.stderr).not.toContain(one);
   });
+
+  it("offers no root for `import git` that is in no Git repository", async () => {
+    const plain = join(dir.path, "plain");
+    mkdirSync(join(plain, "inside"), { recursive: true });
+    const stays = repository("in-git");
+    const other = repository("fifth");
+    const add = (id: string, ...roots: string[]) =>
+      run(["project", "add", "--id", id, "--name", id, ...roots.flatMap((r) => ["--root", r])]);
+    expect((await add("mixed", plain, stays)).code).toBe(0);
+    const bare = join(dir.path, "bare");
+    mkdirSync(join(bare, "inside"), { recursive: true });
+    expect((await add("bare", bare)).code).toBe(0);
+    const asking = (kind: string, project: string, root: string) =>
+      run(["import", kind, "--project", project, "--root", root]);
+
+    // The first root is passed over for one that has a history.
+    const mixed = await asking("git", "mixed", other);
+    expect(commands(mixed.stderr)[0]).toBe(`taskville import git --project mixed --root ${stays}`);
+    const none = await asking("git", "bare", other);
+    expect(none.stderr).not.toContain("Import a root that it has");
+    expect(commands(none.stderr).join("\n")).not.toContain("--project bare");
+    // Nor the root above a folder.
+    const inside = await asking("git", "bare", join(bare, "inside"));
+    expect(commands(inside.stderr)).toEqual([]);
+    expect(inside.stderr).toContain(`${bare} is in no Git repository`);
+    // Transcripts need none.
+    const transcripts = await asking("transcripts", "bare", join(bare, "inside"));
+    expect(commands(transcripts.stderr)).toEqual([
+      `taskville import transcripts --project bare --root ${bare}`,
+    ]);
+  });
 });

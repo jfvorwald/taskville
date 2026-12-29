@@ -147,6 +147,18 @@ describe("watch status after the clock was set", { timeout: 60_000 }, () => {
     expect(await json(at)).toMatchObject({ sharing: false });
   });
 
+  // The 10 s that a state may be ahead are for a publisher that runs.
+  it("gives no end that is later than now, however little, to one that has ended", async () => {
+    const at = await rig();
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid as number;
+    held(at, gone);
+    dated(at.engine.home, 5_000);
+    const text = await at.status();
+    expect(text).toContain("Sharing is off.\n");
+    expect(text).not.toContain("to about");
+    expect(text).toContain("dated ahead of this computer's clock");
+  });
+
   it("does not say that `off` found it off already", async () => {
     const { at, running } = await shared();
     dated(at.engine.home, DAY_MS);

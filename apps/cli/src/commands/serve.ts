@@ -204,6 +204,22 @@ function pidAlive(pid: number): boolean {
 const RECLAIM_GRACE_MS = 5000;
 
 /**
+ * Writes this process's number into a lock just created, and closes it. Where that fails the lock
+ * goes again: one without a number would stand in the way of the next try.
+ */
+function writePid(fd: number, path: string): void {
+  try {
+    writeFileSync(fd, `${process.pid}`);
+  } catch (error) {
+    rmSync(path, { force: true });
+    // A write to an open file names no path.
+    throw Object.assign(error as Error, { path });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Removes `path` if it still holds exactly `seen` (a lock judged stale), while holding
  * `<path>.reclaim`. Returns true to retry at once, false when another live taker holds the mutex.
  * A reclaim file is cleared only when its pid is dead (or it has no pid and is old).
@@ -245,11 +261,7 @@ async function reclaimStale(
     }
     return false;
   }
-  try {
-    writeFileSync(fd, `${process.pid}`);
-  } finally {
-    closeSync(fd);
-  }
+  writePid(fd, mutex);
   try {
     let now: string | undefined;
     try {
@@ -276,12 +288,7 @@ export async function acquireLock(
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
     try {
-      const fd = openSync(path, "wx", 0o600);
-      try {
-        writeFileSync(fd, `${process.pid}`);
-      } finally {
-        closeSync(fd);
-      }
+      writePid(openSync(path, "wx", 0o600), path);
       let held = true;
       return () => {
         if (!held) return;

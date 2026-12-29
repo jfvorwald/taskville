@@ -151,8 +151,11 @@ const OWN = "that folder a project of its own, then import it:";
 /** Why the engine takes `root` for no root of the project, and what does work. */
 function otherRoot(asked: Asked, projects: Projects, projectId: string, root: string): string {
   const named = `the project "${visible(projectId)}"`;
-  // One that can be imported: a root that was deleted or moved is refused too.
-  const first = projects.find((p) => p.id === projectId)?.roots.find(isFolder);
+  // One that can be imported: a root that was deleted or moved is refused too, and `git` needs a
+  // history.
+  const offered = (path: string) =>
+    isFolder(path) && (asked.kind !== "git" || repositoryTop(path) !== undefined);
+  const first = projects.find((p) => p.id === projectId)?.roots.find(offered);
   const has =
     first === undefined ? "" : ` Import a root that it has:\n${importing(asked, projectId, first)}`;
   if (!isFolder(root)) return `There is no folder at ${visible(root)}.${has}`;
@@ -168,6 +171,9 @@ function otherRoot(asked: Asked, projects: Projects, projectId: string, root: st
     const what = same
       ? `is a root of ${of}`
       : `lies inside ${visible(found.root)}, a root of ${of}, and only a whole root is imported`;
+    if (!offered(found.root)) {
+      return `${visible(root)} ${what}. ${visible(found.root)} is in no Git repository, so there is no history to import.`;
+    }
     return `${visible(root)} ${what}:\n${importing(asked, found.projectId, found.root)}`;
   }
   const why = `${visible(root)} is not a root of ${named}, and no command changes a project's roots.`;

@@ -78,6 +78,7 @@ import {
   removeRecord,
   sharing,
   WATCH_LOCK_FILE,
+  WATCH_STATE_FILE,
   type WatchRecord,
   writeRecord,
 } from "../watch/state.ts";
@@ -148,6 +149,29 @@ const ofHome = (home: string, error: unknown): unknown => {
   const unusable = homeUnusable(home, error);
   return unusable === undefined ? error : new CliError(EXIT.failure, unusable);
 };
+
+/** A failed write of `file` in the home. A write to an open file names no path. */
+const unwritten = (home: string, file: string, error: unknown): unknown => {
+  const { code, path = join(home, file) } = error as NodeJS.ErrnoException;
+  const unusable = code === undefined ? undefined : homeUnusable(home, { code, path });
+  return unusable === undefined ? error : new CliError(EXIT.failure, unusable);
+};
+
+/**
+ * Why the publisher's lock cannot be looked for in the home, where that is not its being absent.
+ */
+function unlookable(home: string): string | undefined {
+  const lock = join(home, WATCH_LOCK_FILE);
+  try {
+    lstatSync(lock);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "ENOENT") {
+      return homeUnusable(home, error) ?? `${visible(lock)} cannot be looked at (${code})`;
+    }
+  }
+  return undefined;
+}
 
 /** The chosen names; a folder that cannot be looked into is said so. */
 function namesOf(home: string): Names {
@@ -248,6 +272,9 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   // Before a preview made without the names that could not be read.
   const refusal = failedHome(io, context.home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
+  // Said of the folder, before what is in it is taken for a record that is not read.
+  const closed = unlookable(context.home);
+  if (closed !== undefined) fail(closed);
   // Whether it can be kept is said first: nothing is asked where it cannot.
   const keep = values.keep === true ? await keeping(io, context.home, relay) : undefined;
   const running = sharing(context.home);
@@ -930,7 +957,15 @@ async function share(
         ...(keptRun ? { kept: true as const } : {}),
       };
     };
-    writeRecord(home, record());
+    // A state that cannot be written ends the sharing: nothing would say that it runs.
+    const write = () => {
+      try {
+        writeRecord(home, record());
+      } catch (error) {
+        throw unwritten(home, WATCH_STATE_FILE, error);
+      }
+    };
+    write();
 
     // Ctrl-C, or the lock gone or another's (`watch off`), or the folder no longer at its path.
     // For a service, its record gone too.
@@ -965,12 +1000,12 @@ async function share(
       await pause(BEAT_MS);
       if (gone()) break;
       void publisher.look();
-      writeRecord(home, record());
+      write();
     }
     await publisher.stop();
     if (publisher.status().state === "bad_key") {
       // Kept, so that `status` can say why it ended.
-      if (!lost() && readRecord(home)?.run === run) writeRecord(home, record());
+      if (!lost() && readRecord(home)?.run === run) write();
       return EXIT.auth;
     }
     removeOwn();
@@ -1236,21 +1271,18 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
   // Only a lock that is not there says that there is none.
-  const lock = join(home, WATCH_LOCK_FILE);
-  try {
-    lstatSync(lock);
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code !== "ENOENT") {
-      const why = homeUnusable(home, error) ?? `${visible(lock)} cannot be looked at (${code})`;
-      fail(`Cannot tell whether this computer is shared: ${why}`);
-    }
-  }
+  const closed = unlookable(home);
+  if (closed !== undefined) fail(`Cannot tell whether this computer is shared: ${closed}`);
   // A state dated ahead when first looked at may no longer seem so after the wait for its beat.
   const looked = Date.now();
   const { on, record } = await lookForSharing(home, io.signal);
   // Where the clock is why it cannot be told more, that is said in one sentence.
-  const ahead = on !== true && record !== undefined && isAhead(record.at, looked);
+  // The 10 s are for one that runs. Of one that has ended, no time after now is its end.
+  const ahead =
+    record !== undefined &&
+    (on === false
+      ? Math.floor(record.at) > Date.now()
+      : on === undefined && isAhead(record.at, looked));
   // A kept publisher waits for the engine; that no page shows it then says nothing more.
   const waiting =
     readKept(home) !== undefined && record?.problems.includes("engine_unreachable") === true;
@@ -1356,10 +1388,7 @@ async function saveName(
   try {
     setName(home, of, chosen);
   } catch (error) {
-    // A write that fails on an open file names no path: it was the names file.
-    const { code, path = join(home, NAMES_FILE) } = error as NodeJS.ErrnoException;
-    const unusable = code === undefined ? undefined : homeUnusable(home, { code, path });
-    throw unusable === undefined ? error : new CliError(EXIT.failure, unusable);
+    throw unwritten(home, NAMES_FILE, error);
   } finally {
     release();
   }

@@ -9,14 +9,15 @@ import { run as main } from "../src/main.ts";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
 
 /** While set, the names file cannot be written: the disk is full. */
-const disk = vi.hoisted(() => ({ full: false }));
+const disk = vi.hoisted(() => ({ full: false, forLocks: false }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
     ...fs,
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       // As a full disk fails a write to an open file: with a code, and no path.
-      if (disk.full && String(args[0]).includes("watch-names.json")) {
+      const lock = typeof args[0] === "number" && args[1] === `${process.pid}`;
+      if ((disk.full && String(args[0]).includes("watch-names.json")) || (disk.forLocks && lock)) {
         throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
           code: "ENOSPC",
           syscall: "write",
@@ -235,6 +236,41 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     expect(result.stderr).toContain("the disk is full");
     expect(existsSync(join(home, "watch-names.lock"))).toBe(false);
     expect((await name()).code).toBe(0);
+  });
+
+  it.each([
+    ["start", "engine.lock"],
+    ["watch name", "watch-names.lock"],
+  ])("has `%s` leave no half-made %s behind on a full disk", async (command, lock) => {
+    const home = folder("home", 0o700);
+    const go = async () =>
+      command === "start"
+        ? engine("start", home)
+        : cli(["watch", "name", "--sessions", "--name", "Abc", "--home", home], { cwd: dir.path });
+    disk.forLocks = true;
+    const result = await go().finally(() => {
+      disk.forLocks = false;
+    });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stderr).toContain(join(home, lock));
+    expect(result.stderr).toContain("the disk is full");
+    expect(existsSync(join(home, lock))).toBe(false);
+    // At once, with nothing to wait out.
+    expect((await go()).code).toBe(0);
+  });
+
+  it.each([
+    ["is a file", () => file("home"), "a file is where a folder has to be"],
+    ["lies under a file", () => join(file("above"), "home"), "a file is where a folder has to be"],
+    ["may not be looked into", () => folder("home", 0o000), "permission denied"],
+    ["lies in one that may not", () => join(folder("shut", 0o000), "home"), "permission denied"],
+  ])("has `watch on` say so of a folder that %s", async (_, make, why) => {
+    const home = make();
+    const result = await cli(["watch", "on", "--home", home], { cwd: dir.path });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stderr).toContain(`cannot use the Taskville folder ${home} (${why})`);
   });
 
   it("`watch name` says so of a names file in a folder that cannot be opened", async () => {
