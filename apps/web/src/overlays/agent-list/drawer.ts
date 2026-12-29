@@ -33,12 +33,18 @@ export const drawer = {
 /** Marks the header's button, which takes the keyboard back when the list closes. */
 export const AGENTS_BUTTON = "data-agents-button";
 
-/** Opens the list and hands it the keyboard, once it is drawn. */
+/**
+ * Opens the list and hands it the keyboard, once it is drawn. A frame can be long: a keyboard that
+ * has gone elsewhere by then stays there.
+ */
 export function openList(): void {
+  const from = document.activeElement;
   drawer.set(true);
-  requestAnimationFrame(() =>
-    document.querySelector<HTMLElement>('[data-testid="agent-list"]')?.focus(),
-  );
+  requestAnimationFrame(() => {
+    const now = document.activeElement;
+    if (now !== from && now !== document.body) return;
+    document.querySelector<HTMLElement>('[data-testid="agent-list"]')?.focus();
+  });
 }
 
 const onScreen = (node: Element | null): node is HTMLElement =>

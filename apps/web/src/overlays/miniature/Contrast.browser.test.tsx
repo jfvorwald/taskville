@@ -384,7 +384,9 @@ async function requestLines(expected: readonly string[]): Promise<number[]> {
 }
 
 // M11.45: in the light themes by day a request's line was amber on tan, and hard to find.
-it("draws a request's line 3 to 1 against the ground in every theme, by day and night", async () => {
+it("draws a request's line 3 to 1 against the ground in every theme, by day and night", {
+  timeout: 300_000,
+}, async () => {
   vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
   vi.stubGlobal("fetch", appFetch(five()));
   selectProject("p0");
@@ -403,14 +405,26 @@ it("draws a request's line 3 to 1 against the ground in every theme, by day and 
     WAIT,
   );
   await document.fonts.ready;
+  // The cards come before their lines.
+  await vi.waitFor(() => requestLines(["asker-1"]), WAIT);
   const found: string[] = [];
   for (const theme of THEMES) {
     for (const mode of MODES) {
       getSettingsStore().set("theme", theme);
       getSettingsStore().set("dayNight", mode);
-      await new Promise((done) => setTimeout(done, 1_500));
-      // The second asker's card lies right beside them, which needs no line.
-      for (const read of await requestLines(["asker-1"])) {
+      // Drawn in its new colors once a picture reads as the one before it, which takes a slow
+      // computer longer.
+      let reads: number[] = [];
+      let settled = false;
+      for (let tries = 0; tries < 15 && !settled; tries += 1) {
+        await new Promise((done) => setTimeout(done, 1_000));
+        const before = reads;
+        // The second asker's card lies right beside them, which needs no line.
+        reads = await requestLines(["asker-1"]);
+        settled = reads.every((read, i) => Math.abs(read - (before[i] ?? 0)) < 0.1);
+      }
+      if (!settled) found.push(`${theme} ${mode}: still changing`);
+      for (const read of reads) {
         if (read < 3) found.push(`${theme} ${mode}: ${read.toFixed(2)} of 3`);
       }
     }

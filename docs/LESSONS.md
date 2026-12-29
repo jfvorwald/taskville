@@ -20,6 +20,36 @@ Entry format:
 
 ## Entries
 
+### L-300. A key belongs to the address it was given for
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #733 · **Recorded by** lead
+- **What happened** The publisher kept a rig's key and pass, and sent them to whatever address the next start named. A mistyped address would have received both, and the question before sending spoke only of the state. A security review proved it with two relays.
+- **Lesson** Store a secret together with the address it is for, and compare before connecting. A sentence in a question is no guard, because a flag can skip the question.
+- **Action** Being fixed on `m12/tls` (#733).
+
+### L-299. Count a shared allowance for everyone who draws on it
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #734 · **Recorded by** lead
+- **What happened** The pace of one rig fitted the free daily allowance well. Three busy rigs together could have used up all of it, and other sites of the same account draw on it too.
+- **Lesson** When a limit is counted per account, multiply by everything that uses it, on its busiest day, before choosing a pace.
+- **Action** A rig sends a change at most every 4 seconds instead of 2.
+
+### L-298. On a new kind of machine, run the suite several times at once
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** The browser suite had never run on GitHub's machines, which draw the city without a graphics card. Each run showed one more fragile test, and each fix cost another full run.
+- **Lesson** Run the whole suite several times side by side on a throwaway branch, collect all the failures, and fix them together. One of them hid a habit worth dropping: a row was found by its full name, which holds a running clock.
+- **Action** Tests find the row anew at each click (`clickRow`), on `m13/ci-node`.
+
+### L-297. A virtual Mac sleeps longer than it is told
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** Four time limits failed on GitHub's Macs only. Measured there, a nap of 5 ms took up to 25 ms and a database wait of 250 ms took 530 to 670 ms.
+- **Lesson** Measure a new system's clock before calling a failure there a fault, and widen a limit for that system only, with the measurement beside it.
+- **Action** Four limits are wider on macOS; on Linux they stay as they were.
+
+### L-296. The machine that runs the checks is not your machine
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** When GitHub's checks ran again, the hook tests failed because the runner keeps Node in a folder that every account may write to, which our hooks refuse. The refusal was right.
+- **Lesson** Give the checks a machine that meets the product's rules. Do not soften the rule so that the checks pass.
+- **Action** The checks use a private copy of Node.
+
 ### L-295. A new rule of the city is looked for in every suite that takes pictures
 - **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
 - **What happened** #682 lets a badly placed card move once after two seconds, and two browser tests had to learn it. A crew scenario compares pictures too. It passed once by luck, and `main` then failed it in 3 of 4 runs. The three merges after it ran no browser at all, so the next ticket met the failure.

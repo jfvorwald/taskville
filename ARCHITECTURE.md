@@ -221,6 +221,7 @@ flowchart LR
 - The command service is the only path to side effects. Replay has no reference to it, and the engine rejects commands carrying a history context.
 - One process, one port: the engine also serves the built web client, so the browser talks to the same origin and no CORS is needed.
 - The desktop app is a window around the page the engine serves, not a second interface. It uses the engine that is running or starts one. With one it started it pairs by itself, with another by the link that engine's terminal prints.
+- The watch-only live view is the one path that leaves a machine, and it is separate from the engine. Where the owner has turned it on, a publisher reads the engine as an observer and sends the fields of `packages/protocol/src/watch.ts`, and nothing else, to one relay. The relay shows them to signed-in viewers. It has no way back: no route on it answers a request, reads code or opens a session. The engine stays as described above: one process, one port, this machine only.
 
 ## 5. Stack and repository layout
 
@@ -499,6 +500,7 @@ Answering permission prompts from a browser is effectively remote code execution
 - Code-feed evidence is rendered as escaped text inside a highlighter, never as HTML or Markdown. Editor links are built from a fixed URL-scheme template with the path encoded; the engine never opens them itself.
 - Transcripts, tool output, and file content are evidence, never instructions. They are escaped when rendered, stored as bounded excerpts, and credentials or sensitive environment values are stripped at ingest. Quip bubbles never show agent-supplied text.
 - No "always allow". No bulk approval.
+- **Watch-only live view.** Off until the owner turns it on, on each machine by itself. `taskville watch on` shows the exact bytes first and asks. While it is on the local page says "Shared", and nothing is sent unless the running engine says that it shows this; `taskville watch off` ends it at once, whether or not the relay answers. Each machine has its own key, which can write that machine's state and read nothing, and which the owner can cancel at the relay. The key is sent over TLS only, and never through a redirect. Viewers sign in and are on a list of whole addresses; an empty list is nobody. The relay keeps the latest state in memory, a digest of each key and when each machine was last heard, and nothing else. A publisher never counts as somebody who can answer, so it holds no permission prompt.
 - Staging, per the parent development-directory rules: isolated database, evidence, and credentials; synthetic or read-only sources; access-controlled with signed-out denial verified; never connected to real agents' permission bridges. Production promotion promotes the exact reviewed artifact.
 
 ## 14. Delivery sequence
