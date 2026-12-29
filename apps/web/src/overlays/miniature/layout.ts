@@ -30,6 +30,8 @@ export interface LayoutCard {
   readonly body?: Rect | undefined;
   /** The number drawn on the person who asks, under their feet: its card below goes under it. */
   readonly mark?: Rect | undefined;
+  /** The hand its person has raised: their own card's line may pass it. */
+  readonly hand?: Rect | undefined;
   /** Its person has arrived and stands still: a card far off may move to a better place. */
   readonly settle?: boolean | undefined;
   /** It has read wrong for a moment because of those who stand (`misread`): it may move. */
@@ -58,6 +60,8 @@ export interface LayoutRequest {
   readonly cards: readonly LayoutCard[];
   /** Every person's body: a card nearer to another of them than to its own reads as theirs. */
   readonly people?: readonly Rect[];
+  /** Every raised hand: a line over another's runs over them as much as over their body. */
+  readonly hands?: readonly Rect[];
   /** Of those, the ones on their way: a card chosen anew keeps a few steps clear of them. */
   readonly walking?: readonly Rect[];
   /** The path ahead of everybody who walks, as it is drawn on the ground. */
@@ -428,10 +432,13 @@ function crowding({ request, rings }: Board, card: LayoutCard, box: Rect): boole
   return decision !== true && nearer(request, body, box);
 }
 
-function runsOver({ rings }: Board, card: LayoutCard, line: Segment | undefined): boolean {
-  const { body, pinned } = card;
+function runsOver({ request, rings }: Board, card: LayoutCard, line: Segment | undefined): boolean {
+  const { body, hand, pinned } = card;
   if (line === undefined || pinned === true) return false;
-  return rings.some(({ body: other }) => other !== body && crosses(line, other));
+  return (
+    rings.some(({ body: other }) => other !== body && crosses(line, other)) ||
+    request.hands?.some((other) => other !== hand && crosses(line, other)) === true
+  );
 }
 
 /**
@@ -596,7 +603,12 @@ function placeOn(board: Board, card: LayoutCard): Candidate | undefined {
   const by = near && card.decision === true ? nearby(board, card, body, true, CLOSE_BY) : undefined;
   if (by !== undefined) return by;
   const edge = cheapest(board, card, margins(board.request, card));
-  if (short(board, edge) && edge.poor === 0) return edge;
+  if (short(board, edge) && edge.poor === 0) {
+    // One that has arrived is moving anyway, so it takes a place by its robot that costs less.
+    if (card.settle !== true || !near || edge.line === undefined) return edge;
+    const close = nearby(board, card, body, true, lengthOf(edge.line));
+    return close !== undefined && close.cost < edge.cost ? close : edge;
+  }
   if (near) {
     const clear = nearby(board, card, body, true);
     if (short(board, clear)) return clear;

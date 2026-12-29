@@ -285,13 +285,17 @@ function faults(openRequests: number) {
     // A name, a time and a project of everyday length share the card's first line.
     const head = card.querySelector("bdi");
     const project = card.querySelectorAll("bdi")[1];
-    if (desktop() && head && project && !head.textContent?.includes(" ")) {
+    if (desktop() && head && project) {
       const a = head.getBoundingClientRect();
       const b = project.getBoundingClientRect();
       if (b.top >= a.bottom - 1) clippedControls.push(`${id}: the project wraps under the name`);
     }
-    // Nobody in the recording has a name or a project too long for a card: all are read whole.
-    for (const part of card.querySelectorAll("bdi")) {
+    // Every name and project of the recording is read whole, but for a name too long for the row
+    // (M11.50): its start gives way, then the project, and its last word, which tells it apart, stays.
+    const [start, last] = head?.children.length === 2 ? [...head.children] : [];
+    const short = start !== undefined && textWidth(start) > start.getBoundingClientRect().width + 1;
+    for (const part of [last ?? head?.firstElementChild, short ? undefined : project]) {
+      if (!part) continue;
       if (textWidth(part) > part.getBoundingClientRect().width + 0.1) {
         clippedControls.push(`${id}: "${part.textContent}" is cut off`);
       }
@@ -708,7 +712,7 @@ it("keeps the request numbers when the window crosses the desktop size and back"
   expect(numbers()).toEqual(kept);
 });
 
-it("shows the folder that tells two long namesakes apart", async () => {
+it("keeps a long name on one row, shortened before the folder that tells it apart", async () => {
   const emit = eventLog("p");
   const name = "Release preparation and regression sweep agent";
   const events = ["harbour-lights", "harbour-masts"].flatMap((folder, i) => {
@@ -728,11 +732,18 @@ it("shows the folder that tells two long namesakes apart", async () => {
   await vi.waitFor(() => expect(cards()).toHaveLength(2), WAIT);
   await frame();
   for (const card of cards()) {
-    const part = card.querySelector("bdi") as HTMLElement;
-    expect(part.textContent).toMatch(/harbour-(lights|masts)$/u);
-    // All of it is on screen: nothing is clipped or swapped for an ellipsis.
-    expect(part.scrollWidth, part.textContent ?? "").toBeLessThanOrEqual(part.clientWidth + 1);
-    expect(part.getBoundingClientRect().right).toBeLessThanOrEqual(
+    const told = card.querySelector("bdi") as HTMLElement;
+    const row = told.parentElement as HTMLElement;
+    // One row: two would be twice as high.
+    expect(row.getBoundingClientRect().height).toBeLessThan(30);
+    // The whole name the card has is in its text, for whoever cannot see it cut.
+    expect(told.textContent).toMatch(/^Release preparation a\.\.\. harbour-(lights|masts)$/u);
+    // The folder is on screen in full, and what comes before it gave way.
+    const [start, folder] = [...told.children] as HTMLElement[];
+    expect(folder?.textContent).toMatch(/harbour-(lights|masts)$/u);
+    expect(folder?.scrollWidth).toBeLessThanOrEqual((folder?.clientWidth ?? 0) + 1);
+    expect(start?.scrollWidth).toBeGreaterThan(start?.clientWidth ?? 0);
+    expect(folder?.getBoundingClientRect().right).toBeLessThanOrEqual(
       card.getBoundingClientRect().right,
     );
   }

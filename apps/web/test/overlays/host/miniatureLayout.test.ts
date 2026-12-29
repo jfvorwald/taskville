@@ -1609,6 +1609,69 @@ describe("a card's line and another robot", () => {
   });
 });
 
+// M11.50: a raised hand is part of the robot that raises it, and an arrival takes the nearer place.
+describe("a card's line and another robot's raised hand", () => {
+  const palm = (x: number, y: number): Rect => ({
+    left: x + 14,
+    top: y - 82,
+    right: x + 44,
+    bottom: y - 44,
+  });
+  const own = body(355, 640);
+  const other = body(320, 500);
+  const hand = palm(320, 500);
+  // Two places are left for the card: straight above, over the other's hand, and above to one side.
+  const signs: Rect[] = [
+    { left: 0, top: 0, right: 1440, bottom: 246 },
+    { left: 0, top: 350, right: 1440, bottom: 900 },
+    { left: 0, top: 246, right: 232, bottom: 350 },
+    { left: 484, top: 246, right: 508, bottom: 350 },
+    { left: 792, top: 246, right: 1440, bottom: 350 },
+  ];
+  const request: LayoutRequest = {
+    viewport: VIEW,
+    reserved: [...signs, own, other, hand],
+    people: [own, other],
+    hands: [hand],
+    cards: [{ id: "a", width: 232, height: 78, decision: true, body: own }],
+  };
+
+  it("takes the place whose line passes no other robot's hand", () => {
+    const { line } = layoutCards(request).placed[0] as PlacedCard;
+    expect(line && runsThrough(line, hand)).toBe(false);
+  });
+
+  it("counts no hand against the card of whoever raises it", () => {
+    const mine = palm(355, 640);
+    const asks = { ...request, hands: [mine], reserved: [...signs, own, other, mine] };
+    const cards = asks.cards.map((card) => ({ ...card, hand: mine }));
+    const at = (found: LayoutResult) => found.placed[0]?.left;
+    expect(at(layoutCards({ ...asks, cards }))).toBe(at(layoutCards({ ...asks, hands: [] })));
+  });
+});
+
+describe("a card whose robot has arrived", () => {
+  const robot = body(480, 500);
+  // Signs all round it: beside it there is no room, a little further there is, and in the margin.
+  const signs: Rect[] = [{ left: 320, top: 360, right: 660, bottom: 620 }];
+  const look = (arrived: boolean) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...signs, robot],
+      people: [robot],
+      cards: [{ id: "a", width: 232, height: 78, body: robot, settle: arrived }],
+      previous: new Map([["a", { left: 1184, top: 80 }]]),
+    }).placed[0] as PlacedCard;
+
+  it("takes the free place near it, not one far off in the margin", () => {
+    expect(between(rect(look(true)), robot)).toBeLessThan(80);
+  });
+
+  it("keeps the margin while it walks on, where the card covers none of the city", () => {
+    expect(look(false).left).toBe(24);
+  });
+});
+
 describe("who reads wrong for a moment", () => {
   const own = body(400, 500);
   const request = { id: "a", width: 250, height: 74, body: own };

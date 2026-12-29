@@ -32,6 +32,21 @@ export function Sentence({ card }: { card: Card }) {
   );
 }
 
+/** A name in two parts, so that a long one is cut before its last word (`.card .name`). */
+function Name({ name }: { name: string }) {
+  const cut = name.lastIndexOf(" ");
+  if (cut <= 0) return <span>{name}</span>;
+  return (
+    <>
+      <span>{name.slice(0, cut)}</span>
+      <span>{name.slice(cut)}</span>
+    </>
+  );
+}
+
+/** From here on a name may be longer than the room its row can always give. */
+const LONG_NAME = 12;
+
 export interface CardFaceProps {
   readonly card: Card;
   /** Where it goes; absent for one with no place, which stays drawn and hidden to be measured. */
@@ -89,7 +104,9 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
         ) : (
           <span className={styles.number}>{request.number}</span>
         )}
-        <bdi className={styles.name}>{card.name}</bdi>
+        <bdi className={styles.name} data-long={card.name.length > LONG_NAME ? "" : undefined}>
+          <Name name={card.name} />
+        </bdi>
         {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
         {card.mark !== undefined && <span className={styles.time}>{card.mark}</span>}
         <span className={styles.where}>
