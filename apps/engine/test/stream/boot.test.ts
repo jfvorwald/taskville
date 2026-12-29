@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
 import {
@@ -295,6 +296,45 @@ describe("bootEngine", () => {
     expect(engine.health()).toEqual({ db: "error", walMode: false });
     engine = undefined;
   });
+
+  /** Every table the migrations create, as the database lists them. */
+  const tables = (): { name: string; rootpage: number }[] => {
+    const raw = new DatabaseSync(dbPath());
+    const rows = raw
+      .prepare("SELECT name, rootpage FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+      .all() as { name: string; rootpage: number }[];
+    raw.close();
+    return rows;
+  };
+
+  it("says for /health that a table is gone while it runs, whichever one", () => {
+    engine = bootInProcess(dbPath()).engine;
+    const names = tables().map((table) => table.name);
+    expect(names.length).toBeGreaterThan(11);
+    const raw = new DatabaseSync(dbPath());
+    for (const name of names) {
+      raw.exec(`ALTER TABLE ${name} RENAME TO scratch_gone`);
+      expect({ name, ...engine.health() }).toEqual({ name, db: "error", walMode: false });
+      raw.exec(`ALTER TABLE scratch_gone RENAME TO ${name}`);
+      expect({ name, ...engine.health() }).toEqual({ name, db: "ok", walMode: true });
+    }
+    raw.close();
+  });
+
+  // Tables that starting does not read: the engine starts, and only asking them notices.
+  it.each(["otlp_seen", "agent_events"])(
+    "says for /health that the pages of %s are damaged",
+    (name) => {
+      bootInProcess(dbPath()).engine.close();
+      const root = tables().find((table) => table.name === name)?.rootpage as number;
+      const bytes = readFileSync(dbPath());
+      const pageSize = bytes.readUInt16BE(16);
+      bytes.fill(0x5a, (root - 1) * pageSize, root * pageSize);
+      writeFileSync(dbPath(), bytes);
+      engine = bootInProcess(dbPath()).engine;
+      expect(engine.health()).toEqual({ db: "error", walMode: false });
+    },
+  );
 
   it("closes open streams and the database on close", async () => {
     const booted = bootInProcess(dbPath());

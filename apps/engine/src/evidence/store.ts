@@ -14,6 +14,11 @@ export const DEFAULT_CAP_BYTES = 1024 ** 3;
 export const EVICTED_MESSAGE = "details no longer stored";
 
 const SCHEMA_VERSION = 1;
+/** For a reader of the file that is not the store: the version written here, and its tables. */
+export const EVIDENCE_SCHEMA = {
+  version: SCHEMA_VERSION,
+  tables: ["bodies", "tool_call_bodies", "usage"],
+} as const;
 // C0 controls and DEL never appear in a tool call ID.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to find them
 const CONTROL = /[\u0000-\u001f\u007f]/;

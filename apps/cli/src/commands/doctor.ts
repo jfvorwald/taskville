@@ -9,12 +9,14 @@ import {
 } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { homePaths } from "@taskville/engine/src/config/home.ts";
 import { onLocalDrive, presentHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { EngineClient, NoToken, OtherAddress } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
+import { databaseTrouble } from "../database.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
 import { readBytes } from "./install-files.ts";
@@ -45,6 +47,23 @@ const fail = (id: string, message: string, fix: string): Check => ({
   fix,
 });
 
+/** Notes a `/health` that says the database cannot be read: 503 with `db: "error"`. */
+class HealthProbe extends EngineClient {
+  cannotRead = false;
+
+  protected override async fetch(url: string, init: RequestInit): Promise<Response> {
+    const response = await super.fetch(url, init);
+    if (response.status === 503) {
+      const body = (await response
+        .clone()
+        .json()
+        .catch(() => undefined)) as { db?: unknown } | undefined;
+      this.cannotRead = body?.db === "error";
+    }
+    return response;
+  }
+}
+
 function realProbes(context: Context): DoctorProbes {
   return {
     nodeVersion: process.versions.node,
@@ -53,7 +72,7 @@ function realProbes(context: Context): DoctorProbes {
       // The proof's two askings, and the question itself.
       const signal = AbortSignal.timeout(6000);
       const { home, io, askedBy } = context;
-      const client = new EngineClient({ url, home, signal, io, askedBy });
+      const client = new HealthProbe({ url, home, signal, io, askedBy });
       try {
         await (await client.send("GET", "/health")).body?.cancel();
         return true;
@@ -61,6 +80,13 @@ function realProbes(context: Context): DoctorProbes {
         if (!(error instanceof CliError)) return false;
         // The engine's 401 or 403: a token file of no use is this computer's own matter.
         if (error.code === EXIT.auth && !(error instanceof NoToken)) return "unauthorized";
+        if (client.cannotRead) {
+          const file = discoverUrl(io, home) === url ? ` (${homePaths(home).db})` : "";
+          return {
+            why: `the engine at ${url} cannot read its database${file}`,
+            fix: "stop that engine (Ctrl-C where it runs), then taskville start, which says what to do",
+          };
+        }
         // An engine that could not answer well is no answer; else, why nothing was sent.
         if (error.message.startsWith("Engine error")) return false;
         const own = error instanceof OtherAddress || error instanceof NoToken;
@@ -302,7 +328,8 @@ function checkShim(io: Io, home: string): Check {
 /** Replaces control characters (an ESC sequence could rewrite the terminal) with a placeholder. */
 export const visible = (text: string): string => text.replace(/\p{Cc}/gu, "�");
 
-async function checkProject(io: Io, probes: DoctorProbes): Promise<Check> {
+/** `fix` is what the engine's own check names, since without an engine there is no list. */
+async function checkProject(io: Io, probes: DoctorProbes, fix: string): Promise<Check> {
   const here = [io.cwd];
   try {
     here.push(realpathSync(io.cwd));
@@ -316,7 +343,7 @@ async function checkProject(io: Io, probes: DoctorProbes): Promise<Check> {
     if (found !== undefined) return ok("project", visible(`${found.name} (${found.id})`));
     return fail("project", "this folder is not in any project", "taskville init");
   } catch {
-    return fail("project", "could not list projects", "taskville start");
+    return fail("project", "could not list projects", fix);
   }
 }
 
@@ -350,13 +377,23 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
       ),
     );
   } else {
+    const none = engineUrl === undefined && context.refused === undefined;
+    const trouble = none ? databaseTrouble(context.home) : undefined;
     const why =
       engineUrl === undefined
-        ? (context.refused ?? "no engine is running")
+        ? (context.refused ??
+          (trouble === undefined
+            ? "no engine is running"
+            : `no engine is running, and ${trouble.what}`))
         : health === false
           ? `no answer from ${engineUrl}`
           : health.why;
-    const fix = typeof health === "object" ? health.fix : undefined;
+    const fix =
+      typeof health === "object"
+        ? health.fix
+        : trouble === undefined
+          ? undefined
+          : visible(trouble.fix);
     checks.push(fail("engine", visible(why), fix ?? "taskville start"));
   }
 
@@ -373,7 +410,8 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
             "install curl with your package manager",
           ),
   );
-  checks.push(await checkProject(io, probes));
+  const engineFix = checks.find((c) => c.id === "engine")?.fix;
+  checks.push(await checkProject(io, probes, engineFix ?? "taskville start"));
 
   if (context.json) {
     io.stdout(`${JSON.stringify(checks, null, 2)}\n`);

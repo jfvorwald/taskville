@@ -60,6 +60,7 @@ import pino from "pino";
 import packageJson from "../../package.json" with { type: "json" };
 import type { Io, KeyInput } from "../context.ts";
 import { type Context, parseCommand } from "../context.ts";
+import { openingDatabase } from "../database.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { PACKAGE_ROOT } from "../package-root.ts";
 import { liveEngine, RUNTIME_FILE, type RuntimeInfo } from "../runtime-info.ts";
@@ -458,13 +459,23 @@ export function composeServe(
       health: () => engine?.health() ?? { db: "error", walMode: false },
       sharing: () => sharing(home),
     });
-    engine = bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing });
+    const main = <T>(open: () => T) =>
+      openingDatabase(home, "main", open, (why) => new CliError(EXIT.failure, `${CANNOT}: ${why}`));
+    engine = main(() => bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing }));
+    // Starting reads only some of the tables: the others are read now, not at their first use.
+    const { storage } = engine;
+    main(() => storage.readEveryTable());
     // Persisted pairings (#113 default): digests in the `pairings` table.
     records.attach(engine.storage.pairingRecords());
     const onCreated = engine.announceProject;
     registerProjectRoutes(app, { storage: engine.storage, now, onCreated });
     // Claude Code telemetry (M2.02, M2.03, M2.06): hooks from the shim, tool bodies to evidence.db.
-    evidence = openEvidenceStore(prepared.paths.evidenceDb, { now, logger });
+    evidence = openingDatabase(
+      home,
+      "evidence",
+      () => openEvidenceStore(prepared.paths.evidenceDb, { now, logger }),
+      (why) => new CliError(EXIT.failure, `${CANNOT}: ${why}`),
+    );
     // The permission bridge and the command service (M4.04): held hook responses, the commands
     // that answer them, and live PostToolUse telemetry closing a request answered in the terminal or
     // by a turn boundary after its hold was released.
@@ -539,6 +550,8 @@ export function composeServe(
     throw error;
   }
 }
+
+const CANNOT = "Cannot start the engine";
 
 /**
  * The engine in the foreground, for `serve` and `start`. On a terminal (stdout is a TTY) the
@@ -738,7 +751,7 @@ export async function runEngine(
     await server?.close().catch(() => {});
     removePage();
     if (error instanceof CliError) throw error;
-    throw new CliError(EXIT.failure, `Cannot start the engine: ${(error as Error).message}`);
+    throw new CliError(EXIT.failure, `${CANNOT}: ${(error as Error).message}`);
   }
 }
 
