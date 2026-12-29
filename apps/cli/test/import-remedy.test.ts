@@ -104,7 +104,7 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(refused.stderr).toContain("no command changes a project's roots");
     // The one that failed: it wants a name, and refuses an ID that is there.
     expect(refused.stderr).not.toContain("project add --root");
-    const [added, imported] = await follow(refused.stderr.split("Or give")[1] as string);
+    const [added, imported] = await follow(refused.stderr.split("\nOr if ")[1] as string);
     expect(added).toContain("Added project");
     expect(imported).toContain("Import done");
   });
@@ -121,7 +121,7 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     const other = repository(join("elsewhere", "configured"));
     const refused = await run(["import", "git", "--project", "configured", "--root", other]);
     expect(refused.stderr).toContain("--id configured-2");
-    await follow(refused.stderr.split("Or give")[1] as string);
+    await follow(refused.stderr.split("\nOr if ")[1] as string);
   });
 
   it("names the root above a folder that lies inside one", async () => {
@@ -235,7 +235,7 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
   it.each(["-h", "--help"])("names commands that work for a folder called %s", async (name) => {
     const other = repository(name);
     const refused = await run(["import", "git", "--project", "configured", "--root", other]);
-    const [added, imported] = await follow(refused.stderr.split("Or give")[1] as string);
+    const [added, imported] = await follow(refused.stderr.split("\nOr if ")[1] as string);
     expect(added).toContain(`(${name})`);
     expect(imported).toContain("Import done");
   });
@@ -269,23 +269,30 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     const link = join(dir.path, "link");
     symlinkSync(inside, link);
     const refused = await run(["import", "git", "--project", "configured", "--root", link]);
-    const [added, imported] = await follow(refused.stderr.split("Or give")[1] as string);
+    const [added, imported] = await follow(refused.stderr.split("\nOr if ")[1] as string);
     expect(added).toContain("Added project");
     expect(imported).toContain("Import done");
   });
 
-  it("takes no empty `.git` for a repository, and finds the one above it, as Git does", async () => {
+  it("offers no import for a folder with no `.git` at it or above", async () => {
+    const plain = join(dir.path, "no-repository");
+    mkdirSync(plain);
+    const refused = await run(["import", "git", "--project", "configured", "--root", plain]);
+    expect(refused.stderr).toContain(`${plain} is in no Git repository`);
+    expect(refused.stderr).not.toContain("project add");
+  });
+
+  it("says that it does not know where only a `.git` is there, and what it offers works", async () => {
     const hollow = join(dir.path, "hollow");
     mkdirSync(join(hollow, ".git"), { recursive: true });
     const refused = await run(["import", "git", "--project", "configured", "--root", hollow]);
-    expect(refused.stderr).toContain(`${hollow} is in no Git repository`);
-    expect(refused.stderr).not.toContain("project add");
+    expect(refused.stderr).toContain(`Or if ${hollow} is a Git repository, give it a project`);
 
     const whole = repository("holds-hollow");
     const inside = join(whole, "inside");
     mkdirSync(join(inside, ".git"), { recursive: true });
     const taken = await run(["import", "git"], inside);
-    expect(commands(taken.stderr)[0]).toContain(`--root ${whole}`);
+    expect(commands(taken.stderr)[0]).toContain(`--root ${inside}`);
     expect(await follow(taken.stderr)).toHaveLength(2);
   });
 
@@ -340,22 +347,60 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
   });
 
   // A `.git` file names a folder, on Windows maybe one on another computer, and Git looks there.
-  it("starts no Git for transcripts, whatever the folder holds", async () => {
+  it("starts Git in no folder that no project has", async () => {
     const loose = repository("loose-too");
-    vi.mocked(runImportGit).mockClear();
-    const refused = await run(["import", "transcripts"], loose);
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain("Pass --project <id> and --root <path>");
-    expect(commands(refused.stderr)).toEqual([]);
-    const named = await run(["import", "transcripts", "--root", loose]);
-    expect(commands(named.stderr)).toHaveLength(2);
-    expect(runImportGit).not.toHaveBeenCalled();
-    // The spy sees it where it is asked.
-    await run(["import", "git"], loose);
-    expect(runImportGit).toHaveBeenCalled();
+    const inside = join(loose, "inside");
+    mkdirSync(inside);
+    const asked = vi.mocked(runImportGit);
+    const refusals = [];
+    for (const kind of ["git", "transcripts"]) {
+      for (const [argv, cwd] of [
+        [[], inside],
+        [["--root", loose], nowhere],
+        [["--project", "configured", "--root", loose], nowhere],
+        [["--project", "configured", "--root", inside], nowhere],
+      ] as const) {
+        asked.mockClear();
+        const refused = await run(["import", kind, ...argv], cwd);
+        expect(refused.code).toBe(1);
+        refusals.push([kind, commands(refused.stderr).length]);
+        // Of a project's own root it is asked, and the import would ask it too.
+        const roots = new Set(asked.mock.calls.map(([path]) => path));
+        const named = argv.includes("--project" as never) && kind === "git";
+        expect([...roots], `${kind} ${argv.join(" ")}`).toEqual(named ? [configured] : []);
+      }
+    }
+    expect(refusals).toEqual([
+      ["git", 2],
+      ["git", 2],
+      ["git", 3],
+      ["git", 3],
+      // Any folder that a command is typed in could be the home.
+      ["transcripts", 0],
+      ["transcripts", 2],
+      ["transcripts", 3],
+      ["transcripts", 3],
+    ]);
   });
 
-  it("takes for a repository what Git does", { timeout: 20_000 }, async () => {
+  // There a look alone signs in to the computer that the path names.
+  it("on Windows does not look at a network path that no project has", async () => {
+    const share = "\\\\server\\share\\repo";
+    for (const [kind, more, offered] of [
+      ["transcripts", ["--project", "configured"], 1],
+      ["git", ["--project", "configured"], 1],
+      ["git", [], 0],
+    ] as const) {
+      const argv = ["import", kind, ...more, "--root", share, "--home", home, "--url", engine.url];
+      const refused = await cli([...argv], { cwd: nowhere, platform: "win32" });
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain(`${share} is on the network and in no project`);
+      expect(refused.stderr).not.toContain("There is no folder");
+      expect(commands(refused.stderr)).toHaveLength(offered);
+    }
+  });
+
+  it("says that it does not know of an odd one either, and waits for none", async () => {
     const asking = (root: string) =>
       run(["import", "git", "--project", "configured", "--root", root]);
     // A head with nothing in it, beside all that belongs to one.
@@ -370,13 +415,14 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     if (process.platform !== "win32") execFileSync("mkfifo", [join(piped, ".git")]);
     for (const root of [headless, piped]) {
       const refused = await asking(root);
-      expect(refused.stderr).not.toContain("project add");
-      expect(refused.stderr).toContain("there is no history to import");
+      expect(refused.stderr).toContain(`if ${root} is a Git repository`);
     }
     // A bare one has a history and no folder of files.
     const bare = join(dir.path, "only-history.git");
     execFileSync("git", ["clone", "-q", "--bare", repository("to-be-bare"), bare]);
-    expect(await follow((await asking(bare)).stderr.split("Or give")[1] as string)).toHaveLength(2);
+    expect(await follow((await asking(bare)).stderr.split("\nOr if ")[1] as string)).toHaveLength(
+      2,
+    );
   });
 
   it("offers it too where it is asked for in it, by a project without a root", async () => {
@@ -428,7 +474,7 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     writeFileSync(join(inner, ".git"), "gitdir: ../separate.git\n");
     for (const root of [beside, inner]) {
       const refused = await run(["import", "git", "--project", "configured", "--root", root]);
-      expect(await follow(refused.stderr.split("Or give")[1] as string)).toHaveLength(2);
+      expect(await follow(refused.stderr.split("\nOr if ")[1] as string)).toHaveLength(2);
     }
   });
 

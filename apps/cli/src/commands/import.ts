@@ -1,8 +1,9 @@
-import { realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { slugify } from "@taskville/engine/src/config/config.ts";
 import { GitFailure, runImportGit } from "@taskville/engine/src/importers/git/run.ts";
 import { projectTextProblem } from "@taskville/engine/src/projects/index.ts";
+import { mayLookUp } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ImportStarted, ImportStatusWire, ProjectsResponse } from "@taskville/protocol";
 import { isAbort } from "../client.ts";
 import type { Io, Values } from "../context.ts";
@@ -72,31 +73,46 @@ function isFolder(path: string): boolean {
   }
 }
 
-/** Asks Git as the import asks it, so that no command is offered which the import refuses. */
-const askGit = (cwd: string, args: string[]): Promise<string> =>
-  runImportGit(cwd, args, new AbortController().signal, {
-    timeoutMs: 10_000,
-    maxOutputBytes: 64 * 1024,
-  });
+const nothingThere = (path: string, why = "is in no Git repository") =>
+  `${visible(path)} ${why}, so there is no history to import.`;
 
-/** Why `path` has no history to import, or undefined. */
-async function noHistory(path: string): Promise<string | undefined> {
+/**
+ * Why a project's root has no history to import, or undefined. Asked of Git as the import asks it,
+ * so that no command is offered which the import refuses.
+ *
+ * Only ever of a root that a project has. Git goes where the files of a repository point, on
+ * Windows also to another computer, where it signs in: a folder that nobody has made a project may
+ * be anyone's, and a hint is no reason to start Git in it.
+ */
+async function noHistory(root: string): Promise<string | undefined> {
   try {
-    await askGit(path, ["rev-parse", "--git-dir"]);
+    await runImportGit(root, ["rev-parse", "--git-dir"], new AbortController().signal, {
+      timeoutMs: 10_000,
+      maxOutputBytes: 64 * 1024,
+    });
     return undefined;
   } catch (error) {
     const none = error instanceof GitFailure && error.message === "not_a_repository";
-    const why = none ? "is in no Git repository" : "cannot be read by Git";
-    return `${visible(path)} ${why}, so there is no history to import.`;
+    return nothingThere(root, none ? undefined : "cannot be read by Git");
   }
 }
 
-/** The top of the Git repository that `path` is in, past links, or undefined. */
-const repositoryTop = (path: string): Promise<string | undefined> =>
-  askGit(path, ["rev-parse", "--show-toplevel"]).then(
-    (top) => resolve(top.replace(/\r?\n$/, "")),
-    () => undefined,
-  );
+/** Whether something is there by its name alone. No link is followed. */
+function isNamed(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** The nearest folder from `path` up that has a `.git`, which may be a repository, or undefined. */
+function marked(path: string): string | undefined {
+  for (let at = path; ; at = dirname(at)) {
+    if (isNamed(join(at, ".git"))) return at;
+    if (dirname(at) === at) return undefined;
+  }
+}
 
 /** What a printed command is made with: what was asked for, and the global options as typed. */
 interface Asked {
@@ -166,13 +182,12 @@ const importing = ({ kind }: Asked, projectId: string, root: string): string[] =
  * Makes a project of its own for `folder` and imports it, or says why none can be made. No command
  * changes a project's roots, so that is the way for a folder no project has.
  */
-async function itsOwn(
-  asked: Asked,
-  projects: Projects,
-  folder: string,
-): Promise<WayOn | { not: string }> {
-  const none = asked.kind === "git" ? await noHistory(folder) : undefined;
-  if (none !== undefined) return { not: none };
+function itsOwn(asked: Asked, projects: Projects, folder: string): WayOn | { not: string } {
+  const git = asked.kind === "git";
+  // One with no folder of files has its `HEAD` at the top.
+  if (git && marked(real(folder)) === undefined && !isNamed(join(folder, "HEAD"))) {
+    return { not: nothingThere(folder) };
+  }
   const name = basename(folder).trim().slice(0, 100) || "project";
   const platform = asked.io.platform ?? process.platform;
   // What the engine would refuse is not offered.
@@ -181,10 +196,16 @@ async function itsOwn(
   const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
   const add = ["project", "add", ...flag("name", name), ...flag("id", id), ...flag("root", folder)];
   return {
-    lead: "give that folder a project of its own, then import it:",
+    lead: git
+      ? `if ${visible(folder)} is a Git repository, give it a project of its own, then import it:`
+      : "give that folder a project of its own, then import it:",
     commands: [add, importing(asked, id, folder)],
   };
 }
+
+/** On Windows a look at such a path signs in to the computer it names. */
+const farOff = (path: string) =>
+  `${visible(path)} is on the network and in no project, so it was not looked at.`;
 
 /**
  * Why the engine takes `root` for no root of the project, and what does work. `whole` is what
@@ -214,6 +235,8 @@ async function otherRoot(
           lead: `import a root of ${named}:`,
           commands: [importing(asked, projectId, first)],
         };
+  const known = projects.flatMap((p) => p.roots);
+  if (!mayLookUp(root, known, asked.io.platform)) return withWays(asked, farOff(root), [has]);
   if (!isFolder(root)) return withWays(asked, `There is no folder at ${visible(root)}.`, [has]);
   const isRoot = (at: { root: string } | undefined) =>
     at !== undefined && real(at.root) === real(root);
@@ -239,7 +262,7 @@ async function otherRoot(
     const none = asked.kind === "git" ? await noHistory(found.root) : undefined;
     if (none !== undefined) {
       // A repository inside a plain folder has a history of its own.
-      const made = same ? undefined : await itsOwn(asked, projects, whole);
+      const made = same ? undefined : itsOwn(asked, projects, whole);
       const own = made === undefined || "not" in made ? undefined : made;
       return withWays(asked, `${why} ${none}`, [own, has]);
     }
@@ -250,7 +273,7 @@ async function otherRoot(
     return withWays(asked, why, [there]);
   }
   const why = `${visible(root)} is not a root of ${named}, and no command changes a project's roots.`;
-  const made = await itsOwn(asked, projects, whole);
+  const made = itsOwn(asked, projects, whole);
   return "not" in made
     ? withWays(asked, `${why} ${made.not}`, [has])
     : withWays(asked, why, [has, made]);
@@ -311,6 +334,10 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
   let root = flagRoot;
   if (projectId === undefined || root === undefined) {
     const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
+    const known = projects.flatMap((p) => p.roots);
+    if (flagRoot !== undefined && !mayLookUp(flagRoot, known, io.platform)) {
+      throw new CliError(EXIT.failure, farOff(flagRoot));
+    }
     const { best, tied } = locate(projects, flagRoot ?? io.cwd, flagProject);
     if (tied.length > 1) {
       throw new CliError(
@@ -339,10 +366,9 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
         );
       }
       const at = flagRoot ?? io.cwd;
-      // One that was named, or a repository's: any folder a command is typed in could be the home.
-      // Git looks where a `.git` file points, on Windows also on another computer. It is started
-      // only where a history was asked for.
-      const folder = flagRoot ?? (kind === "git" ? await repositoryTop(io.cwd) : undefined);
+      // One that was named, or may be a repository: any folder a command is typed in could be the
+      // home.
+      const folder = flagRoot ?? (kind === "git" ? marked(io.cwd) : undefined);
       // The named project has no root at all, and another has this folder.
       if (flagProject !== undefined && locate(projects, at).best !== undefined) {
         throw new CliError(EXIT.failure, await otherRoot(asked, projects, flagProject, at, folder));
@@ -350,7 +376,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       const why = `No project root contains ${visible(at)}.`;
       const made =
         folder !== undefined && isFolder(folder)
-          ? await itsOwn(asked, projects, folder)
+          ? itsOwn(asked, projects, folder)
           : {
               not: "Pass --project <id> and --root <path>, as `taskville project list` shows them.",
             };
