@@ -1,10 +1,9 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { type Io, parseCommand, type Values } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
-import { PACKAGE_ROOT } from "../package-root.ts";
 import { settingsDiff } from "./install-diff.ts";
 import {
   backupPath,

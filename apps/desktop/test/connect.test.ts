@@ -60,11 +60,28 @@ describe("why a folder was not connected", () => {
       ),
       /^The settings file \/x\/\.claude\/settings\.local\.json is not valid JSON\. Fix it first; nothing was written\.$/,
     ],
+    // Windows: `init` says first that it added nothing, and then quotes the file all the same.
+    [
+      "settings that are no JSON, said after another sentence",
+      1,
+      said(
+        'Taskville cannot install the hooks here, so nothing was added. settings file C:\\x\\.claude\\settings.local.json is not valid JSON (Unexpected token h, "{"key": hunter2}" is not valid JSON)',
+      ),
+      /^The settings file C:\\x\\\.claude\\settings\.local\.json is not valid JSON\. Fix it first; nothing was written\.$/,
+    ],
     [
       "a link where a folder should be",
       1,
       said("/x/.claude is a symlink; refusing to write through it"),
       /^\/x\/\.claude is a symlink, so nothing was written\. Put a real file or folder there, then try again\.$/,
+    ],
+    [
+      "a link where a folder should be, said after another sentence",
+      1,
+      said(
+        "Taskville cannot install the hooks here, so nothing was added. C:\\x\\.claude is a symlink; refusing to write through it",
+      ),
+      /^C:\\x\\\.claude is a symlink, so nothing was written\. Put a real file or folder there, then try again\.$/,
     ],
     [
       "an engine that is gone",

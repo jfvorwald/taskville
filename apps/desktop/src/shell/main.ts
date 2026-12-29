@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
-import { resolveHome } from "@taskville/engine/src/config/home.ts";
+import { givenHome, HomeError, resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, BrowserWindow, dialog, Menu, screen, session } from "electron";
 import { loginCommand, startFiles, startProblem } from "../rules/autostart.ts";
 import { BY_LINK, hasOwnProject, NO_CITY, NOT_PROVEN } from "../rules/connect.ts";
@@ -44,9 +44,27 @@ const { values: flags } = parseArgs({
   options: { home: { type: "string" }, port: { type: "string" } },
 });
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-const home = resolveHome({ flag: text(flags.home), env: process.env, cwd: process.cwd() });
+const asked = { flag: text(flags.home), env: process.env, cwd: process.cwd() };
+/**
+ * Why Windows' door to the home is shut (`resolveHome`), if it is. Its path is then looked at by
+ * nothing here: a look at a share goes to another computer.
+ */
+let shut: string | undefined;
+function enterHome(): string {
+  try {
+    return resolveHome(asked);
+  } catch (error) {
+    // Thrown from here it would be a dialog of Electron's, with the app stuck behind it.
+    if (!(error instanceof HomeError)) throw error;
+    shut = error.message;
+    return givenHome(asked);
+  }
+}
+const home = enterHome();
 const portFlag = text(flags.port);
-const HOME_STORE = homeStore(home);
+// The store's name takes a look along the path. A home that is refused gets no store: no city is
+// loaded for it.
+const HOME_STORE = shut === undefined ? homeStore(home) : "home-refused";
 
 /** Whatever is printed may repeat an address, so a link is cut out of it. */
 const redact = (message: string) => message.replace(/#pair=[^\s'"]+/g, "#pair=...");
@@ -234,6 +252,8 @@ function setSmall(on: boolean): void {
 let pageWindow: BrowserWindow | undefined;
 
 async function showPage(page: Page): Promise<void> {
+  // An app that ends has nothing more to say: its engine's end is no news.
+  if (quitting) return;
   if (pageWindow === undefined || pageWindow.isDestroyed()) {
     pageWindow = createPageWindow(windowOptions());
   }
@@ -352,10 +372,11 @@ async function takenByHome(at: string): Promise<boolean> {
   return true;
 }
 
+/** Ends the app's own engine, also one that is starting. It stays the app's until it is gone. */
 async function stopOwn(): Promise<void> {
   const engine = own;
-  own = undefined;
   await engine?.stop();
+  if (own === engine) own = undefined;
 }
 
 /** Says that the app's own engine stopped, if that is still so of what is in front. */
@@ -366,9 +387,12 @@ async function sayStopped(engine: OwnEngine): Promise<void> {
 }
 
 async function startAndShow(): Promise<void> {
+  // Asked to end while the engine was looked for: nothing is started.
+  if (quitting) return;
   const slow = setTimeout(() => void showPage({ state: "starting" }), 800);
+  let link: PairingLink;
   try {
-    const engine: OwnEngine = await startOwnEngine(
+    const engine: OwnEngine = startOwnEngine(
       ["--home", home, ...(portFlag === undefined ? [] : ["--port", portFlag])],
       () => {
         // Ctrl-C in the terminal reaches the engine as well as the app.
@@ -376,20 +400,25 @@ async function startAndShow(): Promise<void> {
       },
     );
     own = engine;
+    link = await engine.started;
   } catch (error) {
     clearTimeout(slow);
+    await stopOwn();
+    // It was ended because the app ends: nothing has failed.
+    if (quitting) return;
     // Another start may have won: then there is an engine to show after all.
     if ((await lookHome()) !== undefined) return decide();
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
+  if (quitting) return;
   // Started and not yet paired: whatever comes of the next steps, it stays only if its city shows.
   let state: PageState | undefined;
   try {
     // Whatever a link left of this address, and the link, goes before the app's own engine pairs.
-    await dropLink(own.link.origin);
+    await dropLink(link.origin);
     // The engine wrote its record before it printed the link.
-    state = await pairWith(own.link, HOME_STORE);
+    state = await pairWith(link, HOME_STORE);
   } finally {
     if (state !== "paired") await stopOwn();
   }
@@ -410,6 +439,7 @@ const decide = (again = 0): Promise<void> => orSay(() => choose(again));
 
 /** Which engine to show, and shows it. */
 async function choose(again: number): Promise<void> {
+  if (shut !== undefined) return showPage({ state: "problem", message: shut });
   await stopOwn();
   await dropLink(homeAddress());
   for (const at of turnedAway) await dropLink(at);
@@ -441,6 +471,7 @@ async function choose(again: number): Promise<void> {
 
 /** A link from the person. Returns what was wrong with it, or nothing. */
 async function useLink(given: string): Promise<string | undefined> {
+  if (shut !== undefined) return shut;
   const link = parsePairingLink(given);
   if (link === undefined) {
     return "That is not a pairing link. It looks like http://127.0.0.1:4807/#pair=...";
@@ -469,7 +500,7 @@ async function useLink(given: string): Promise<string | undefined> {
     if (ofHome && !(await record.allows(link.origin))) return unsent(ENGINE_CHANGED);
     return whyNotPaired(state);
   }
-  if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
+  if (own !== undefined && own.link?.origin !== link.origin) await stopOwn();
   if (!ofHome) {
     settings = withLink(settings, HOME_STORE, link.origin);
     remember();
@@ -483,7 +514,7 @@ async function pairAgain(window: BrowserWindow): Promise<void> {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline && window === shown) {
     if ((await readPage(window, deadline - Date.now())) === "unpaired") {
-      if (own !== undefined && own.link.origin === origin) {
+      if (own !== undefined && own.link?.origin === origin) {
         await stopOwn();
         return orSay(startAndShow);
       }
@@ -572,9 +603,12 @@ function start(): void {
     home,
     port: portFlag,
   };
-  login = createLogin(loginCommand(startedBy), () =>
-    startProblem(startFiles(startedBy), process.platform),
-  );
+  // Not offered for a home that is refused: a login would start the app on it.
+  if (shut === undefined) {
+    login = createLogin(loginCommand(startedBy), () =>
+      startProblem(startFiles(startedBy), process.platform),
+    );
+  }
   tray = createTray({ show: bringBack, entries, quit: () => app.quit() });
   menus();
   // Read again what may have changed outside the app.
@@ -639,18 +673,32 @@ if (!app.requestSingleInstanceLock()) {
   });
   // Windows come and go while the app decides, and the shown one only hides: it ends on Quit.
   app.on("window-all-closed", () => {});
+  // `pnpm desktop` on Windows, where a terminal's Ctrl-C does not reach the app, asks here. Only
+  // the process that started the app holds this channel.
+  process.on("message", (asked) => {
+    if (asked === "quit") app.quit();
+  });
+  let ended = false; // What ends with the app has ended.
   app.on("before-quit", (event) => {
-    if (quitting) return;
+    if (ended) return;
+    // Asked again in the meantime: not yet either.
+    if (quitting) return event.preventDefault();
     quitting = true;
     if (shown !== undefined) remember();
     // A change that waits for its yes gets a no; one that is being written is finished first.
     connect?.drop();
     const writing = connect?.writing();
-    if (own === undefined && writing === undefined) return;
+    if (own === undefined && writing === undefined) {
+      ended = true;
+      return;
+    }
     event.preventDefault();
     void Promise.resolve(writing)
       .then(stopOwn)
-      .finally(() => app.quit());
+      .finally(() => {
+        ended = true;
+        app.quit();
+      });
   });
   void app.whenReady().then(start);
 }
