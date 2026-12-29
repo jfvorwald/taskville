@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { composeServe } from "../../cli/src/commands/serve.ts";
+import { composeServe, writeRuntimeInfo } from "../../cli/src/commands/serve.ts";
 import { startServer } from "../../engine/src/http/server.ts";
 import { CODES_FILE } from "./codes.ts";
 
@@ -55,6 +55,8 @@ writeFileSync(
   JSON.stringify({ ...codes, home }),
 );
 const server = await startServer({ app: parts.app, port });
+// The CLI producers send this home's token only to the engine recorded in it.
+writeRuntimeInfo(home, `http://127.0.0.1:${server.port}`, new Date(), false, parts.proof);
 process.stdout.write(`e2e engine listening on http://127.0.0.1:${server.port}\n`);
 
 let stopping = false;
