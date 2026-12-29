@@ -68,7 +68,7 @@ The rules above hold for it, and `test/shim/both-ways.test.ts` runs one table ag
 
 What differs:
 
-- A recorded process that the program may not signal (EPERM: an elevated engine, or another account's process) counts as alive, as it does for the command line; `kill -0` counts it as dead. So a stale record whose process number another account's process now has looks live, and whoever listens on the engine's port receives the token and the request.
+- Start the engine without administrator rights: the program takes only a process it may signal for the engine, as `kill -0` does, so the events for an elevated engine wait in the spool until its next start and permission requests stay in the terminal. The holder of the spool lock counts as alive even where it may not be signalled.
 - A token file may end its line with CR and LF.
 - Windows has no modes. Before it reads or writes, the program asks `icacls` for the access list of the home, the spool and the filter, and refuses a list that allows anybody but this account, the system and administrators. It does not read the owner; the installer, `doctor` and every start of the engine do. It runs the `icacls.exe` of an absolute `SystemRoot` only.
 - It never makes the home: a folder Node makes takes its parent's access list. Where the home was moved away, the hooks do nothing until the engine or the installer has made it again.
