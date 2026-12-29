@@ -70,7 +70,8 @@ describe("stale-lock takeover is atomic", () => {
 
 describe("a non-regular file at engine.lock", () => {
   // Run in a child process so the current infinite synchronous loop cannot hang the runner.
-  function inChild(h: string, timeoutMs: number) {
+  // It ends a hang and times nothing: an Intel Mac of GitHub's takes seconds to start a Node.
+  function inChild(h: string, timeoutMs = 20_000) {
     const script = `
       import { acquireLock } from ${JSON.stringify(new URL("../src/commands/serve.ts", import.meta.url).href)};
       let last = Date.now(); let maxGap = 0;
@@ -104,7 +105,7 @@ describe("a non-regular file at engine.lock", () => {
     const path = join(h, "engine.lock");
     mkdirSync(path);
     writeFileSync(join(path, "keep"), "x");
-    const r = await inChild(h, 2500);
+    const r = await inChild(h);
     expect(r.timedOut, "acquireLock never returned (busy loop)").toBe(false);
     const parsed = JSON.parse(r.out.trim());
     expect(parsed.message).toContain(path);
@@ -116,7 +117,7 @@ describe("a non-regular file at engine.lock", () => {
   it("never blocks the event loop between attempts", async () => {
     const h = home();
     mkdirSync(join(h, "engine.lock"));
-    const r = await inChild(h, 2500);
+    const r = await inChild(h);
     expect(r.timedOut, "event loop starved by a synchronous retry loop").toBe(false);
     expect(JSON.parse(r.out.trim()).maxGap).toBeLessThan(200);
   });

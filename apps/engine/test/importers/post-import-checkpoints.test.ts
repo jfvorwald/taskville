@@ -37,7 +37,7 @@ const INTERVAL = 1000;
 const LENGTH = 3500;
 // Long enough that the build is still going when a tiny newer import has finished and pruned it.
 const PRUNE_LENGTH = 20_500;
-const WAIT = { timeout: 5000, interval: 5 };
+const WAIT = { timeout: 20_000, interval: 5 };
 const T_START = Date.parse("2026-11-01T10:00:00Z");
 
 let dir = "";

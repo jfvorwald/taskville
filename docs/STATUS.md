@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main has all of M11, the local half of M12, and the desktop app on Linux and macOS with its screen that connects a project (M13.04, M13.05). The engine, the command line and the hooks run on Windows (M13.02, M13.03). **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
+**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main has all of M11, the local half of M12, and all of M13: the desktop app for Linux, macOS and Windows, as test builds that nobody has published or used yet. **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
 
 ## M11 decisions and evidence
 
@@ -117,19 +117,23 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 - [M11.61](https://github.com/jfvorwald/taskville/issues/802), [M11.62](tasks/M11.62.md) and [M13.19](tasks/M13.19.md): a test that failed at dusk, a sign that flashed in History, and which Macs check what.
 - [M12.13](tasks/M12.13.md) and [M13.18](tasks/M13.18.md): two repairs of the tests on slow computers.
 
-Being built or reviewed, and not merged yet:
+[#816](https://github.com/jfvorwald/taskville/pull/816) merged five more at 771cc469, again proven by one run of all 19 checks:
 
-| Branch | What it is | Left before a merge |
-| --- | --- | --- |
-| `m11/readme` ([#786](https://github.com/jfvorwald/taskville/issues/786)) | The README, the guide and the pictures | GitHub's checks, which also prove the four below |
-| `m13/windows-build` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | A test build of the app for Windows, and the one command to try it | GitHub's checks |
-| `m13/connect-line` ([#809](https://github.com/jfvorwald/taskville/issues/809)) | The app shows the line that starts Claude Code so that it can answer | GitHub's checks |
-| `m13/page-gone` ([#779](https://github.com/jfvorwald/taskville/issues/779)) | The app opens its window again when the process that draws it has died | GitHub's checks |
-| `m13/mac-limits` ([#813](https://github.com/jfvorwald/taskville/issues/813)) | Tests have time on GitHub's Intel Macs; `main` failed there after #805 | GitHub's checks |
+- [M11.55](tasks/M11.55.md): the README, the guide and every picture show the city as it is now.
+- [M13.08](tasks/M13.08.md): a test build of the app for Windows, next to those for Linux and macOS. The packed app passes its proof on Ubuntu, both kinds of Mac and Windows Server. No person has used one yet.
+- [M13.20](tasks/M13.20.md): the app shows the line that starts Claude Code so that its requests can be answered there.
+- [M13.16](tasks/M13.16.md): the app's window comes back when the process that draws it dies. It had stood at "Starting Taskville" for good.
+- [M13.21](tasks/M13.21.md): tests have time on GitHub's Intel Macs, where `main` had failed after #805.
+
+Being reviewed: `m13/inner-limits` ([#817](https://github.com/jfvorwald/taskville/issues/817)), the same for the waits inside six tests. The [retrospective of M13](retros/M13.md) is written.
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 
-Next: the test version of the live view (#736), which waits for the owner's key; the proof of the app per system and the paper for [G11](https://github.com/jfvorwald/taskville/issues/568). Next stops for the owner: the second yes for the live view, and G11 before anything is published.
+Waiting for the owner, and nothing else is left to build:
+
+- [G11](https://github.com/jfvorwald/taskville/issues/568): whether and how to publish the app. Five questions with a recommendation each.
+- A key for the test version of the live view (#736). After it come the proof that strangers are refused, the retrospective of M12 (#737), and the second yes.
+- [#750](https://github.com/jfvorwald/taskville/issues/750): the new city runs as smoothly as the old one and works twice as hard for it. The work went on as if that were accepted.
 
 ## Earlier work
 
