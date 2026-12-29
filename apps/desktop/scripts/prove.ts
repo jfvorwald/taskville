@@ -6,7 +6,6 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
@@ -115,7 +114,10 @@ async function main(): Promise<void> {
   mkdirSync(pictureDir, { recursive: true });
   // A folder of one's own all the way up: `init` refuses a program that others can reach and change.
   mkdirSync(join(homedir(), ".cache"), { recursive: true });
-  const work = mkdtempSync(join(homedir(), ".cache", "taskville-prove-"));
+  // Named by the process and not at random: the hook that reports a session's start drops it
+  // where a folder's name looks like a secret, as random letters can.
+  const work = join(homedir(), ".cache", `taskville-prove-${process.pid}`);
+  mkdirSync(work, { mode: 0o700 });
   const picture = async (page: Page, name: string) => {
     const png = await page.screenshot();
     writeFileSync(join(pictureDir, `${name}.png`), png);

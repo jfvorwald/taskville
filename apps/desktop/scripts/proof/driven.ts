@@ -129,7 +129,7 @@ const appCli = (app: ElectronApplication, cwd: string, args: string[], last: str
 
 /** Runs an installed hook command as the coding tool does: in a shell, the hook's JSON on stdin. */
 function hook(command: string, payload: object, cwd: string, env: Record<string, string>) {
-  return new Promise<string>((done, fail) => {
+  return new Promise<{ out: string; complaints: string }>((done, fail) => {
     const child = spawn("/bin/sh", ["-c", command], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let complaints = "";
@@ -139,9 +139,11 @@ function hook(command: string, payload: object, cwd: string, env: Record<string,
     child.stderr.on("data", (chunk) => {
       complaints += chunk;
     });
-    child.on("close", (code) =>
-      code === 0 ? done(out) : fail(new Error(`${command} ended with ${code}: ${complaints}`)),
-    );
+    child.on("close", (code) => {
+      if (complaints !== "") say(`    the hook said: ${complaints.trim()}`);
+      if (code === 0) done({ out, complaints });
+      else fail(new Error(`${command} ended with ${code}: ${complaints}`));
+    });
     child.stdin.end(JSON.stringify(payload));
   });
 }
@@ -281,6 +283,10 @@ export async function driven(
     say(`    Claude Code's hook got: ${answer}`);
     ok("that is Deny", JSON.parse(answer).hookSpecificOutput.decision.behavior === "deny");
 
+    // Put the answered card away, as a person would: on a small window it lies over the list.
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByTestId("action-card").waitFor({ state: "hidden" });
+
     // Codex has no `http` hook: the installed forwarder is a program that prints the answer.
     const codexBase = { session_id: CODEX_SESSION, cwd: project, model: "synthetic-model" };
     await hook(
@@ -293,7 +299,10 @@ export async function driven(
     await page.getByTestId("agent-list").locator(`[data-agent-id="${second}"]`).waitFor();
     // A Codex request waits five seconds, and only for a window that shows its project alone
     // while there is more than one: choose it in the header, as a person would.
-    await page.locator('[aria-label="Projects"] [aria-pressed]', { hasText: "synthetic" }).click();
+    // A wide header has a chip for each project, a small window a menu.
+    const chip = page.locator('[aria-label="Projects"] [aria-pressed]', { hasText: "synthetic" });
+    if (await chip.isVisible()) await chip.click();
+    else await page.getByRole("combobox", { name: "Project" }).selectOption("synthetic-project");
     await sleep(500);
     const forwarded = hook(
       handler(codex, "PermissionRequest").command as string,
@@ -302,7 +311,7 @@ export async function driven(
       who.env,
     );
     await denyInWindow(page, second);
-    const printed = await forwarded;
+    const { out: printed } = await forwarded;
     say(`    Codex's forwarder printed: ${printed}`);
     ok("that is Deny", JSON.parse(printed).hookSpecificOutput.decision.behavior === "deny");
 
