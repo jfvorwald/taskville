@@ -4,5 +4,12 @@
     "paths": { "electron": ["./electron/node_modules/electron/electron.d.ts"] },
     "lib": ["ES2025", "DOM"]
   },
-  "include": ["src/**/*.ts", "e2e/**/*.ts", "scripts/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "e2e/**/*.ts",
+    "scripts/**/*.ts",
+    "packaged/**/*.ts",
+    "build-test/**/*.ts",
+    "test/pack/windows.test.ts"
+  ]
 }

@@ -25,7 +25,7 @@ async function listen(server: ReturnType<typeof createTls>) {
  */
 export async function tlsListener(pair: Pair, options: TlsOptions = {}) {
   const sockets = new Set<TLSSocket>();
-  const seen = { connections: 0, open: 0, bytes: "" };
+  const seen = { connections: 0, open: 0, bytes: "", refused: [] as string[] };
   const server = createTls({ ...pair, ...options }, (socket) => {
     sockets.add(socket);
     socket.on("error", () => {});
@@ -40,7 +40,9 @@ export async function tlsListener(pair: Pair, options: TlsOptions = {}) {
     socket.on("error", () => {});
     socket.on("close", () => seen.open--);
   });
-  server.on("tlsClientError", () => {});
+  server.on("tlsClientError", (error: NodeJS.ErrnoException) => {
+    seen.refused.push(error.code ?? error.message);
+  });
   const port = await listen(server);
   return {
     seen,
