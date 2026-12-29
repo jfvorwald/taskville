@@ -543,6 +543,8 @@ base64url characters>`, with any credential or none, is answered as it would be 
 "\n" + challenge))`. The key is the 32 bytes that `proof` in `<home>/engine.json` decodes to, made
 at each start; the address is the engine's own, whatever the Host header says. A header of any
 other form is ignored. The Host and Origin checks come first. It tells a caller nothing else.
+From the moment the engine lets its port go, whatever still asks on an old connection is answered
+503 with no proof (M13.13): whoever took the port could pass a proof on as their own.
 
 ## Later routes (ARCHITECTURE.md section 10, not in this feature)
 

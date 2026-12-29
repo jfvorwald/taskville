@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { request } from "node:http";
 import { connect, createServer, type Socket } from "node:net";
 import { Hono } from "hono";
@@ -84,7 +85,13 @@ describe("closing", () => {
       socket.once("close", () => resolve(got));
       socket.on("error", () => {});
     });
-    return { open, ended, got: () => got, over: () => socket.destroyed };
+    return {
+      open,
+      ended,
+      got: () => got,
+      over: () => socket.destroyed,
+      write: (more: string) => socket.write(more),
+    };
   }
 
   const get = (path: string) => `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`;
@@ -129,5 +136,44 @@ describe("closing", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await closed();
     expect(await asker.ended).toContain("here it is");
+  });
+
+  // Its port is free by then, and whoever has taken it could ask here what a hook asks there: the
+  // engine would vouch for a stranger, who then gets the hook's token.
+  it("proves nothing on an old connection once its port is free", async () => {
+    const challenge = randomBytes(32).toString("base64url");
+    const port = await freePort();
+    const app = createApp({
+      port,
+      cliToken: CLI_TOKEN,
+      bridgeToken: BRIDGE_TOKEN,
+      pairing: new PairingStore(),
+      logger: pino({ level: "silent" }),
+      proof: randomBytes(32).toString("base64url"),
+    });
+    const server = await startServer({ app, port });
+    const begun = `GET /health HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`;
+    const rest = `Taskville-Challenge: ${challenge}\r\n\r\n`;
+    const before = client(port, begun + rest);
+    await expect.poll(before.got).toMatch(/taskville-proof: /i);
+
+    const old = client(port, begun);
+    await old.open;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const closed = server.close();
+    const taken = createServer();
+    await new Promise<void>((resolve, reject) => {
+      taken.once("error", reject);
+      taken.listen(port, "127.0.0.1", resolve);
+    });
+    try {
+      old.write(rest);
+      const got = await old.ended;
+      expect(got).toMatch(/^HTTP\/1\.1 503 /);
+      expect(got).not.toMatch(/taskville-proof/i);
+      await closed;
+    } finally {
+      await new Promise((resolve) => taken.close(resolve));
+    }
   });
 });
