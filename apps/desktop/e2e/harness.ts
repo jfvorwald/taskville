@@ -2,6 +2,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -118,6 +119,17 @@ function environment(env: Record<string, string> = {}): Record<string, string> {
   const named = new Set(Object.keys(more).map((name) => name.toUpperCase()));
   for (const name of Object.keys(all)) if (named.has(name.toUpperCase())) delete all[name];
   return { ...all, ...more };
+}
+
+const system32 = (program: string) =>
+  join(process.env.SystemRoot ?? "C:\\Windows", "System32", program);
+
+/** Takes back what `letOthersRead` gave. */
+export function shutOthersOut(path: string): void {
+  if (!WINDOWS) chmodSync(path, 0o700);
+  else {
+    execFileSync(system32("icacls.exe"), [path, "/remove:g", "*S-1-1-0"], { stdio: "ignore" });
+  }
 }
 
 export const answering = async (origin: string): Promise<boolean> =>
@@ -334,6 +346,61 @@ function standIn(profile: string): string {
   return dir;
 }
 
+/** On Windows no script can stand for Electron: the app is told its profile as it starts. */
+function profileSetter(profile: string): string {
+  const file = join(folder("preload"), "profile.cjs");
+  // `electron` is not to be had until the preload is done.
+  writeFileSync(
+    file,
+    `if (process.type === "browser") {\n  setImmediate(() => require("electron").app.setPath("userData", ${JSON.stringify(profile)}));\n}\n`,
+  );
+  return `--require=${JSON.stringify(file.replaceAll("\\", "/"))}`;
+}
+
+const CONSOLE_CALLS = ["FreeConsole()", "AttachConsole(uint pid)"]
+  .concat("SetConsoleCtrlHandler(System.IntPtr handler, bool add)")
+  .concat("GenerateConsoleCtrlEvent(uint type, uint group)")
+  .map((call) => `[DllImport("kernel32.dll")] public static extern bool ${call};`)
+  .join(" ");
+
+/** `startFromTerminal` on Windows: a console of its own, and the Ctrl-C that its keys would give. */
+function inConsole(args: string[], profile: string, where: { cwd?: string; env?: object }) {
+  const pid = Number(
+    powershell(
+      "$p = Start-Process -FilePath $env:TV_NODE -ArgumentList $env:TV_ARGS " +
+        "-WorkingDirectory $env:TV_CWD -WindowStyle Hidden -PassThru; [Console]::Out.Write($p.Id)",
+      {
+        ...where.env,
+        NODE_OPTIONS: profileSetter(profile),
+        TV_NODE: process.execPath,
+        TV_ARGS: args.map((one) => `"${one}"`).join(" "),
+        TV_CWD: where.cwd ?? process.cwd(),
+      },
+    ),
+  );
+  const running = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  cleanups.push(() => {
+    if (running()) execFileSync(system32("taskkill.exe"), ["/T", "/F", "/PID", String(pid)]);
+  });
+  const ctrlC = async () => {
+    powershell(
+      "$k = Add-Type -Namespace Tv -Name K -PassThru -MemberDefinition $env:TV_MEMBER; " +
+        `$k::FreeConsole(); if (-not $k::AttachConsole(${pid})) { exit 1 }; ` +
+        "$k::SetConsoleCtrlHandler([IntPtr]::Zero, $true); " +
+        "$sent = $k::GenerateConsoleCtrlEvent(0, 0); Start-Sleep 1; if (-not $sent) { exit 1 }",
+      { TV_MEMBER: CONSOLE_CALLS },
+    );
+    await until("the command to end", () => !running());
+  };
+  return { ctrlC };
+}
+
 /**
  * `pnpm desktop` in a terminal of its own, with `more` on its command line; `--home` only where one
  * is given. `ctrlC` signals its whole process group, as a terminal does, and resolves when the
@@ -345,7 +412,9 @@ export function startFromTerminal(
   where: { cwd?: string; env?: Record<string, string> } = {},
 ) {
   const named = home === undefined ? [] : ["--home", home];
-  const child = spawn(process.execPath, [LAUNCHER, ...named, "--port", String(port), ...more], {
+  const args = [LAUNCHER, ...named, "--port", String(port), ...more];
+  if (WINDOWS) return inConsole(args, profile, where);
+  const child = spawn(process.execPath, args, {
     detached: true,
     stdio: "ignore",
     cwd: where.cwd,
@@ -476,15 +545,28 @@ export async function startApp(launch: Launch) {
   return { app, seen, city, ownPage, shownAddress, storeOf, close, kill, output: () => output };
 }
 
-/** Where `secret` was written: in any file below `dirs`, as bytes or as UTF-16. */
-export function filesHolding(secret: string, ...dirs: string[]): string[] {
+/**
+ * Where `secret` was written: in any file below `dirs`, as bytes or as UTF-16. While a program
+ * runs, Windows lets no other read some of its files: with `running` those are passed over, and a
+ * test looks again once the program has ended.
+ */
+export function filesHolding(secret: string, dirs: string[], running = false): string[] {
   const forms = [Buffer.from(secret, "latin1"), Buffer.from(secret, "utf16le")];
+  const read = (path: string): Buffer => {
+    try {
+      return readFileSync(path);
+    } catch (error) {
+      const held = WINDOWS && running && (error as NodeJS.ErrnoException).code === "EBUSY";
+      if (!held) throw error;
+      return Buffer.alloc(0);
+    }
+  };
   return dirs.flatMap((dir) =>
     readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => join(entry.parentPath, entry.name))
       .filter((path) => {
-        const bytes = readFileSync(path);
+        const bytes = read(path);
         return forms.some((form) => bytes.includes(form));
       }),
   );

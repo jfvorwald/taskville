@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
-import { resolveHome } from "@taskville/engine/src/config/home.ts";
+import { givenHome, HomeError, resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
 import { BY_LINK, hasOwnProject, NO_CITY, NOT_PROVEN } from "../rules/connect.ts";
 import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
@@ -40,7 +40,20 @@ const { values: flags } = parseArgs({
   options: { home: { type: "string" }, port: { type: "string" } },
 });
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-const home = resolveHome({ flag: text(flags.home), env: process.env, cwd: process.cwd() });
+const asked = { flag: text(flags.home), env: process.env, cwd: process.cwd() };
+/** Why Windows' door to the home is shut (`resolveHome`), if it is: nothing is read from it then. */
+let shut: string | undefined;
+function enterHome(): string {
+  try {
+    return resolveHome(asked);
+  } catch (error) {
+    // Thrown from here it would be a dialog of Electron's, with the app stuck behind it.
+    if (!(error instanceof HomeError)) throw error;
+    shut = error.message;
+    return givenHome(asked);
+  }
+}
+const home = enterHome();
 const portFlag = text(flags.port);
 const HOME_STORE = homeStore(home);
 
@@ -317,6 +330,7 @@ const decide = (again = 0): Promise<void> => orSay(() => choose(again));
 
 /** Which engine to show, and shows it. */
 async function choose(again: number): Promise<void> {
+  if (shut !== undefined) return showPage({ state: "problem", message: shut });
   await stopOwn();
   await dropLink(homeAddress());
   for (const at of turnedAway) await dropLink(at);
