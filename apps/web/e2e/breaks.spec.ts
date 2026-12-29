@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { CALM, type ProducerOptions, runProducer } from "../../../packages/demo/src/index.ts";
-import { EngineClient, readToken } from "../../cli/src/client.ts";
+import { EngineClient } from "../../cli/src/client.ts";
 import { CODES_FILE } from "./codes.ts";
 
 // M9.07: break time over the `breaks` demo scenario, against a real engine and the built client.
@@ -169,7 +169,7 @@ test("breaks start, chat, end on work, and give way to needs-you; idle fps on br
   await expect(page.getByTestId("scene-root")).toBeVisible();
 
   const stop = new AbortController();
-  const client = new EngineClient({ url: `http://127.0.0.1:${port}`, token: readToken(home) });
+  const client = new EngineClient({ url: `http://127.0.0.1:${port}`, home });
   const t0 = Date.now();
   const log = (msg: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s] ${msg}`);
   const producer = runProducer({

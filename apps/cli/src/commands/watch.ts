@@ -13,10 +13,10 @@ import {
   wayProblem,
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
-import { LiveEngineClient } from "../city-stream.ts";
-import { isAbort } from "../client.ts";
+import { EngineClient, isAbort, NoToken } from "../client.ts";
 import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { direct, oneConnection } from "../runtime-info.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
@@ -103,7 +103,7 @@ const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp
  * `/health` answers 503 where the engine cannot read its database, with the same body otherwise:
  * it says the same about sharing.
  */
-class HealthClient extends LiveEngineClient {
+class HealthClient extends EngineClient {
   protected override async fetch(url: string, init: RequestInit): Promise<Response> {
     const response = await super.fetch(url, init);
     return response.status === 503 ? new Response(response.body, { status: 200 }) : response;
@@ -120,7 +120,7 @@ async function shownByEngine(
   const url = discoverUrl(io, home);
   if (url === undefined) return false;
   const signal = AbortSignal.any([stop, AbortSignal.timeout(HEALTH_MS)]);
-  const client = new HealthClient({ url, home, signal });
+  const client = new HealthClient({ url, home, signal, io });
   const health = await client.json<{ sharing?: { run?: unknown } }>("GET", "/health");
   return health?.sharing?.run === run;
 }
@@ -130,7 +130,7 @@ async function shownByEngine(
  * none of that is repeated.
  */
 async function projects(io: Io, home: string): Promise<ProjectsResponse["projects"]> {
-  const client = new LiveEngineClient({ url: engineUrl(io, home), home, signal: io.signal });
+  const client = new EngineClient({ url: engineUrl(io, home), home, signal: io.signal, io });
   try {
     const { projects: list } = await client.json<ProjectsResponse>("GET", "/v1/projects");
     // By what is read of it here, and no more: a newer engine may say more.
@@ -140,9 +140,8 @@ async function projects(io: Io, home: string): Promise<ProjectsResponse["project
     return list;
   } catch (error) {
     // The client's own words, and nothing from over there.
-    if (isAbort(error) || (error instanceof CliError && error.code === EXIT.unreachable)) {
-      throw error;
-    }
+    const unreachable = error instanceof CliError && error.code === EXIT.unreachable;
+    if (isAbort(error) || unreachable || error instanceof NoToken) throw error;
     return fail(
       "The program at the engine's address gave no usable answer; restart the engine with `taskville start`",
       error instanceof CliError ? error.code : EXIT.failure,
@@ -152,11 +151,10 @@ async function projects(io: Io, home: string): Promise<ProjectsResponse["project
 
 /** Whether the engine serves the web client. Where that cannot be told, it is taken to. */
 async function servesPage(url: string): Promise<boolean> {
-  const answer = await fetch(`${url}/`, { signal: AbortSignal.timeout(PAGE_MS) }).catch(
-    () => undefined,
-  );
-  await answer?.body?.cancel().catch(() => {});
-  return answer?.status !== 404;
+  const signal = AbortSignal.timeout(PAGE_MS);
+  const answer = await direct(`${url}/`, { signal }, oneConnection()).catch(() => undefined);
+  answer?.destroy();
+  return answer?.statusCode !== 404;
 }
 
 const alreadyOn = (record: WatchRecord): never =>
@@ -189,8 +187,9 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   if (refusal !== undefined) fail(refusal, EXIT.auth);
   const running = sharing(context.home);
   if (running !== undefined) alreadyOn(running);
-  // Before anything is read or made in the home: there may be no such home.
-  engineUrl(io, context.home);
+  // Before anything is read or made in the home: there may be no such home. What the record alone
+  // rules out is said now, as asking again for 15 s would not change it.
+  new EngineClient({ url: engineUrl(io, context.home), home: context.home, io }).check();
   // Held from here on, whatever the path as given leads to later.
   const home = realpathSync.native(context.home);
   // Before the yes or no question, which reads the input too.
