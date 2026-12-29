@@ -51,7 +51,8 @@ const state = replay("p", [
     { agentId: "asker", sourceId: BRIDGE_SOURCE_ID },
   ),
 ]);
-const project = [{ projectId: "p", state, attention: [] }];
+// Known until a set time, so that no minute of the wait passes while the work is counted.
+const project = [{ projectId: "p", state, attention: [], knownAt: Date.now() }];
 const projects = () => project;
 
 const row = (id: string, status = "Working"): MovementLabel => ({
