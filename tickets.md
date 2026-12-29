@@ -102,3 +102,4 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.14 | [The filter's speed test compares two sizes](https://github.com/jfvorwald/taskville/issues/769) | done | lead | none | 731379b3 | A quadratic stand-in fails all seven cases. Merged #770 at 81bb866e |
 | M13.15 | [On a Mac an access list can open a file to another account](https://github.com/jfvorwald/taskville/issues/773) | open | - | M12.10, M13.02 | - | See the ticket. To be done before any release |
 | M13.16 | [Once, the app showed no city after it had started its engine](https://github.com/jfvorwald/taskville/issues/779) | open | - | - | - | Not explained. More than 100 repeats passed; a failing test now says what the app was doing |
+| M13.17 | [An empty city fills the small window](https://github.com/jfvorwald/taskville/issues/780) | open | - | M13.06 | - | See the ticket |
