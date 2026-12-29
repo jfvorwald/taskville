@@ -35,7 +35,9 @@ export async function openedToNobody(
   step: () => Promise<void>,
   { run = icacls, stops = process }: Options = {},
 ): Promise<void> {
-  const back = () => run([folder, "/remove:g", `*${NOBODY}`]);
+  // The folder is the proof's own and newly made, so the grant is all it lists of its own: resetting
+  // it takes exactly that away. `/remove` ends with 1332 for an account that has no name.
+  const back = () => run([folder, "/reset"]);
   const stopped = () => {
     back();
     stops.exit(130);

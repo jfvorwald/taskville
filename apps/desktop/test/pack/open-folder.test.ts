@@ -2,7 +2,14 @@
 // while the step runs, also when it is stopped halfway.
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -23,7 +30,8 @@ function fake() {
   return { calls, stops, options: { run: (args: string[]) => void calls.push(args), stops } };
 }
 const GRANT = ["F", "/grant", `*${NOBODY}:(OI)(CI)M`];
-const BACK = ["F", "/remove:g", `*${NOBODY}`];
+// Not `/remove`: icacls ends with 1332 there, for an account that has no name (seen on Windows).
+const BACK = ["F", "/reset"];
 
 describe("a folder opened for the proof", () => {
   it("is open only while the step runs, and to an account of no computer", async () => {
@@ -79,7 +87,7 @@ describe("a folder opened for the proof", () => {
     await once(child.stdout, "data");
     child.kill("SIGINT");
     expect((await once(child, "exit"))[0]).toBe(130);
-    expect(readFileSync(log, "utf8")).toBe("/grant\n/remove:g\n");
+    expect(readFileSync(log, "utf8")).toBe("/grant\n/reset\n");
   });
 });
 
@@ -115,10 +123,17 @@ describe.runIf(windows)("on Windows", () => {
   it("Ctrl-C while the folder is open closes it", { timeout: 180_000 }, async () => {
     const folder = folderWith("stopped-");
     const ready = join(scratch, "ready");
+    // The child has no window that anybody sees: what becomes of it is written down.
+    const log = join(scratch, "stopped.log");
     const script = join(scratch, "stopped.mjs");
     writeFileSync(
       script,
-      `import { writeFileSync } from "node:fs";
+      `import { appendFileSync, writeFileSync } from "node:fs";
+       process.on("uncaughtException", (error) => {
+         appendFileSync(${JSON.stringify(log)}, String(error.stack));
+         process.exit(1);
+       });
+       appendFileSync(${JSON.stringify(log)}, "started\\n");
        const { openedToNobody } = await import(${JSON.stringify(source)});
        await openedToNobody(${JSON.stringify(folder)}, () => new Promise(() => {
          setInterval(() => {}, 1000);
@@ -136,12 +151,13 @@ describe.runIf(windows)("on Windows", () => {
       "Start-Process -WindowStyle Hidden -FilePath $env:TV_NODE -ArgumentList ('\"' + $env:TV_SCRIPT + '\"')",
       { TV_NODE: process.execPath, TV_SCRIPT: script },
     );
-    const pid = Number(
-      await vi.waitFor(() => readFileSync(ready, "utf8") || Promise.reject(new Error("empty")), {
-        timeout: 60_000,
-        interval: 200,
-      }),
-    );
+    const written = () => {
+      const pid = existsSync(ready) ? readFileSync(ready, "utf8") : "";
+      if (pid !== "") return pid;
+      const said = existsSync(log) ? readFileSync(log, "utf8") : "nothing";
+      throw new Error(`The child has not opened the folder. It wrote: ${said}`);
+    };
+    const pid = Number(await vi.waitFor(written, { timeout: 60_000, interval: 200 }));
     try {
       expect(privateHomeProblem(folder, { fresh: true })).toContain(NOBODY);
       powershell(
