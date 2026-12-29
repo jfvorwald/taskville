@@ -48,7 +48,8 @@ export interface Written {
 /** A task as the scheduler holds it, in the parts that are looked at. */
 export interface Task {
   enabled: boolean;
-  atLogon: boolean;
+  /** Whose logon each enabled logon trigger waits for: a SID, or empty for any account's. */
+  logons: string[];
   user: string;
   logon: string;
   level: string;
@@ -65,16 +66,20 @@ $service = [Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Servi
 $service.Connect()
 $out = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
 $say = { param($name, $value) $out.WriteLine($name + [char]9 + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$value))) }
+$sid = {
+  param($account)
+  $account = [string]$account
+  if ($account -and $account -notlike 'S-1-*') {
+    try { $account = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+  }
+  $account
+}
 foreach ($task in $service.GetFolder('\\').GetTasks(1)) {
   if ($task.Name -ne $env:TASKVILLE_TASK) { continue }
   $definition = $task.Definition
   & $say 'enabled' $task.Enabled
   $principal = $definition.Principal
-  $account = [string]$principal.UserId
-  if ($account -and $account -notlike 'S-1-*') {
-    try { $account = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
-  }
-  & $say 'user' $account
+  & $say 'user' (& $sid $principal.UserId)
   & $say 'logon' $principal.LogonType
   & $say 'level' $principal.RunLevel
   foreach ($action in $definition.Actions) {
@@ -84,7 +89,7 @@ foreach ($task in $service.GetFolder('\\').GetTasks(1)) {
     & $say 'folder' $action.WorkingDirectory
   }
   foreach ($trigger in $definition.Triggers) {
-    & $say 'trigger' ([string]$trigger.Type + ' ' + $trigger.Enabled)
+    if ($trigger.Type -eq 9 -and $trigger.Enabled) { & $say 'logonOf' (& $sid $trigger.UserId) }
   }
 }
 $out.WriteLine('end')
@@ -101,7 +106,7 @@ export function readTask(
   if (lines.length === 0) return "none";
   const task: Task = {
     enabled: false,
-    atLogon: false,
+    logons: [],
     user: "",
     logon: "",
     level: "",
@@ -117,8 +122,7 @@ export function readTask(
       task.actions.push({ type: value, path: "", arguments: "", folder: "" });
     } else if (action && (key === "path" || key === "arguments" || key === "folder")) {
       action[key] = value;
-      // 9 is the trigger at logon.
-    } else if (key === "trigger") task.atLogon ||= value === "9 True";
+    } else if (key === "logonOf") task.logons.push(value);
     else return undefined;
   }
   return task;

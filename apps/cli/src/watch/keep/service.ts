@@ -326,7 +326,8 @@ export function planKeep(
     return "SystemRoot is not set, so the `schtasks.exe` of Windows cannot be found.";
   }
   const account = recorded?.user ?? input.user ?? "";
-  const file = earlier ?? join(home, "watch-task.xml");
+  // This home's own, whatever a record names: no other file is deleted or said to be deleted.
+  const file = join(home, "watch-task.xml");
   return {
     kind,
     name,
@@ -357,8 +358,12 @@ export const shownCommand = (plan: Plan, argv: string[]): string =>
   argv.map(plan.kind === "schtasks" ? windowsShown : shellWord).join(" ");
 
 /** The command that removes a file by hand. */
-const deletion = (plan: Plan, path: string): string =>
-  plan.kind === "schtasks" ? `del ${windowsShown(path)}` : `rm ${shellWord(path)}`;
+const deletion = (plan: Plan, path: string): string => {
+  if (plan.kind !== "schtasks") return `rm ${shellWord(path)}`;
+  // PowerShell's `del` reads brackets and a backtick in a path as a pattern.
+  const remove = /[[\]`]/.test(path) ? "Remove-Item -LiteralPath" : "del";
+  return `${remove} ${windowsShown(path)}`;
+};
 
 /** The file's bytes as written. Task Scheduler reads UTF-16. */
 const content = (plan: Plan): Buffer =>
@@ -606,5 +611,7 @@ export function taskProblems({ name, task: written }: Plan, task: Task | "none")
     return [`The task ${name} is not what \`--keep\` writes: it was changed since.`];
   }
   if (!task.enabled) return [`The task ${name} is disabled in the Task Scheduler.`];
-  return task.atLogon ? [] : [`The task ${name} does not start at logon.`];
+  return task.logons.some((of) => of === "" || of === written.user)
+    ? []
+    : [`The task ${name} does not start when you log on.`];
 }

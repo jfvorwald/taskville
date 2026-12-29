@@ -384,7 +384,9 @@ where it is this account's, in its logon session, with no raised rights, and run
 and nothing else. `--keep` reads it back after `/Create` and fails where it is not. Paths are escaped for the file's format. A path with a line break or another character
 that cannot be seen is refused, as is a Node whose own path holds a quote, backslash, `$`, `*`,
 `?` or `[` (systemd), and a path with `%`, `$(` or a quote on Windows. A home that another account
-may write to is refused. Where the service manager does not answer, nothing is written.
+may write to is refused. Where the service manager does not answer, nothing is written. On Windows
+that holds at every look before the first write: where the scheduler cannot tell whether a task is
+there, no key is stored and nothing is written.
 
 `--keep` is for a home where nothing is kept. It refuses where `<home>/watch-keep.json` is there,
 whether or not it can be read (`watch off` comes first, also for the same relay), and where this
@@ -444,9 +446,16 @@ On Windows the task is what brings the sharing back, so `off` asks the scheduler
 account's SID); then it removes `watch-task.xml` where that is byte for byte what was written.
 There is nothing to end first: the publisher ends once its record and lock are gone. A task of this
 name that was changed, one of a home that was moved or copied, and one that cannot be read are left
-and named with the commands that remove them (`schtasks /Delete`, `del`); a task that was only
-disabled is this home's and is removed. Without a record, and without the file, the scheduler is
-not asked.
+and named with the commands that remove them: `schtasks /Delete`, and `del` (`Remove-Item
+-LiteralPath` where the path holds a bracket or a backtick); a task that was only disabled is this
+home's and is removed. Without a record, and without the file, the scheduler is not asked. The only
+file `off` deletes or prints a deletion for is this home's own `watch-task.xml`, whatever a record
+names. A recorded home is resolved only where the way to it stays on this computer's drives.
+
+Where the home fails its check, `off` takes nothing from the record but that there is one: it says
+that sharing is off, prints the commands for the task under this home's own name and for this
+home's own file, resolves and prints no path the record names, and leaves both for the person to
+look at. A home that was moved has its task under its earlier name.
 
 The service file is this home's only where the record names this home, by the path it was given or
 another that leads to the same folder, and the file is byte for byte what the record says was
@@ -460,7 +469,8 @@ where there is a record or a file of this home's name; that service shares nothi
 not where it looks. A link that points at nothing is removed.
 
 On Windows `status` also asks the scheduler, where a record is kept: it names the task, and says
-where it is gone, was changed, is disabled or has no logon trigger that is on. Where the scheduler
+where it is gone, was changed, is disabled or has no logon trigger that is on for this account or
+for any. Where the scheduler
 does not answer and nothing else is wrong, it says that it cannot tell whether the sharing comes
 back (`comesBack` is then absent).
 

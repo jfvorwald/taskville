@@ -44,7 +44,9 @@ Node, Taskville and the Taskville home must be closed to other accounts. `--keep
 
 A console window may show for a moment when the task starts. It does not stay open. The task only starts Taskville and ends. So the Task Scheduler shows it as *Ready* while sharing is on, and *End* there does not stop the sharing. `taskville watch off` does.
 
-`status` asks the Task Scheduler. It says when the task is gone, disabled or changed. `off` removes the task and `watch-task.xml`. It leaves a task that was changed, and prints the commands that remove it.
+`status` asks the Task Scheduler. It says when the task is gone, disabled or changed, or no longer starts when you log on. `off` removes the task and `watch-task.xml`. It leaves a task that was changed, and prints the commands that remove it.
+
+If another account may write to your Taskville home, `off` still stops the sharing. It does not act on what the home says. It names the task and leaves it for you to look at.
 
 Tried on a Windows test machine at GitHub: turn it on, end the publisher, start the task by hand and see it share again, then turn it off. No one has restarted or logged on to a Windows computer with it yet.
 

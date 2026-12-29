@@ -576,11 +576,15 @@ function refuseUnsafe(io: WatchIo, services: Services, home: string): string | u
   if (open !== undefined) fail(`Nothing is kept, as the service runs it unattended: ${open}.`);
 }
 
-/** Whether the service manager runs or holds a job of this name. */
+/**
+ * Whether the service manager runs or holds a job of this name. A Task Scheduler that cannot tell
+ * stops `--keep` here: nothing is stored or written on a guess.
+ */
 async function holds(io: WatchIo, services: Services, plan: Plan): Promise<boolean> {
   if (plan.task === undefined) return (await services.run(plan.loaded)).ok;
   const task = readTask(plan.name, io.checkWindows);
-  return task !== undefined && task !== "none";
+  if (task === undefined) fail("The Task Scheduler does not answer, so nothing was written.");
+  return task !== "none";
 }
 
 /** And so have the folders it is started from. On Windows that is the home, which was checked. */
@@ -606,11 +610,8 @@ async function keeping(io: WatchIo, home: string, relay: string): Promise<Keepin
   const user = refuseUnsafe(io, services, home);
   const plan = planFor(io, home, undefined, user);
   if (typeof plan === "string") return fail(plan);
-  if (plan.task !== undefined) {
-    if (readTask(plan.name, io.checkWindows) === undefined) {
-      fail("The Task Scheduler does not answer, so nothing was written.");
-    }
-  } else if (!(await services.run(plan.check)).ok) {
+  // On Windows the scheduler is asked with the last look below.
+  if (plan.task === undefined && !(await services.run(plan.check)).ok) {
     fail(
       `The service manager of your account does not answer (\`${shownCommand(plan, plan.check)}\` failed), so nothing was written.${
         plan.kind === "systemd" ? " In WSL2, systemd has to be turned on." : ""
@@ -1113,11 +1114,12 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   if (refusal !== undefined) {
     // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
     io.stdout("Sharing is off.\n");
-    // The task is left to the person: what a home that does not pass says of it is not acted on.
-    const left = windows && kept !== undefined ? keptHere(io, home, kept) : undefined;
-    if (left !== undefined) {
+    // The task is left to the person, and named by this home's own name and file alone: what a
+    // home that does not pass says is neither acted on, printed nor looked up.
+    const own = windows && kept !== undefined ? planFor(io, home) : undefined;
+    if (own !== undefined && typeof own !== "string") {
       io.stdout(
-        `The task ${left.plan.name} may still be in the Task Scheduler. It shares nothing without its record. To remove it yourself:\n  ${removal(left.plan, true).map(visible).join("\n  ")}\n`,
+        `The task ${own.name} may still be in the Task Scheduler. It shares nothing without its record. This home cannot be trusted, so look at the task yourself before you remove it:\n  ${removal(own, true).map(visible).join("\n  ")}\n`,
       );
     }
     io.stderr(`${refusal}\n`);
@@ -1281,7 +1283,7 @@ async function takeTask(
 function keptHere(io: WatchIo, home: string, kept: Kept | undefined) {
   // The record's own path for this folder, which its file is written with: a linked parent gives
   // a home two.
-  const named = kept !== undefined && sameFolder(kept.home, home) ? kept.home : home;
+  const named = kept !== undefined && sameFolder(io, kept.home, home) ? kept.home : home;
   const plan = planFor(io, named, kept);
   if (typeof plan === "string") return undefined;
   const linked = plan.link !== undefined && thereIs(plan.link);
@@ -1291,9 +1293,12 @@ function keptHere(io: WatchIo, home: string, kept: Kept | undefined) {
   return { kept, plan, home: named, ours: kept?.home === named && unchanged };
 }
 
-function sameFolder(one: string, other: string): boolean {
+/** On Windows a recorded path that leads off this computer's drives is not looked along. */
+function sameFolder(io: Io, recorded: string, home: string): boolean {
+  if (recorded === home) return true;
+  if (onWindows(io) && wayProblem(recorded, io.checkWindows) !== undefined) return false;
   try {
-    return realpathSync.native(one) === realpathSync.native(other);
+    return realpathSync.native(recorded) === realpathSync.native(home);
   } catch {
     return false;
   }
