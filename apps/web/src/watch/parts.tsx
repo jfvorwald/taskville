@@ -170,12 +170,19 @@ export function Trouble() {
 
 export function Foot() {
   const { rigs } = useStatus();
+  // Written on the page by the Worker of a test version (M12.09). A live one writes nothing.
+  const { stage, release } = document.documentElement.dataset;
   return (
     <p className={headerStyles.recent} data-testid="watch-foot">
       <svg className={headerStyles.icon} viewBox="0 0 24 24" aria-hidden="true">
         <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />
       </svg>
       <span>{rigs.length === 0 ? "Watch only" : `Watch only · ${rigCount(rigs.length)}`}</span>
+      {stage === "test" && (
+        <span className={styles.stage} data-testid="watch-stage">
+          {release === undefined ? "Test" : `Test ${release}`}
+        </span>
+      )}
     </p>
   );
 }

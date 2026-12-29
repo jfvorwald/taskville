@@ -22,6 +22,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { extname, join, sep } from "node:path";
+import { PAGE_CSP } from "../../../apps/relay/src/worker/policy.ts";
 import { WATCH_MAX_BYTES } from "../../../packages/protocol/src/watch.ts";
 
 /** What the front bounds on the rigs' path, on top of the relay's own bounds for each key. */
@@ -36,23 +37,6 @@ export interface FrontOptions {
   page: string;
   log?: (code: string) => void;
 }
-
-/**
- * What the page's files may do: nothing, but for scripts, styles, pictures and connections of its
- * own origin. The browser test opens the built page under this and sees no violation.
- */
-export const PAGE_POLICY = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "connect-src 'self'",
-  // React Aria writes one rule into the page, the same every time: by its hash and no other.
-  "style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='",
-  // The page's icons are pictures written into its own script and styles.
-  "img-src 'self' data:",
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
 
 /** The file that `/` is: a build of the watch page calls its entry `watch.html`. */
 export const entryOf = (page: string): string | undefined =>
@@ -246,7 +230,7 @@ export async function startFront(options: FrontOptions) {
       "content-type": TYPES[extname(found)] ?? "application/octet-stream",
       "content-length": body.length,
       "cache-control": "no-store",
-      "content-security-policy": PAGE_POLICY,
+      "content-security-policy": PAGE_CSP,
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
     });

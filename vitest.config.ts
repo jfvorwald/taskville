@@ -33,6 +33,9 @@ export default defineConfig({
         root: dir,
         include: ["test/**/*.test.ts"],
         exclude: [...configDefaults.exclude, ...((windows && notOnWindows[dir]) || [])],
+        // GitHub's machines take two to three times as long as a developer's, and some tests walk
+        // every way through the town. The limit is there to end a test that hangs, not to time one.
+        testTimeout: 20_000,
       },
     })),
   },
