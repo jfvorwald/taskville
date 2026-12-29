@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-317. A test driver can start a program in a way no person does
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** Playwright starts Electron on Linux with `--no-sandbox`. So nearly every test of the app passed on Ubuntu 24.04, where the app does not start for a person: that system lets no ordinary program make Chromium's sandbox. Only the three tests that start Electron themselves failed.
+- **Lesson** For each system, start the program once exactly as a person does, without the test driver.
+- **Action** The test builds (#718) are proven that way too, and say in one sentence what Ubuntu needs.
+
+### L-316. A proof has to end with the thing it speaks for
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #765 · **Recorded by** lead
+- **What happened** A stopping engine freed its port and answered on old connections for another half a second, with its proof. A stranger on the port could pass that on and got a hook's token in 6 of 15 stops.
+- **Lesson** Look at the order in which a program lets go of its record, its port and its open connections, and end the proof before the first of them is anybody's.
+- **Action** Nothing is answered on an old connection once the server closes (#766).
+
 ### L-315. On Windows a process number says nothing about whose process it is
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #713 · **Recorded by** lead
 - **What happened** The hook took a process that it may signal for the owner's engine. On Linux and macOS another account's process always answers EPERM. On Windows the process's own access list decides, and its owner can open it to everyone. Another account could have received the hook's tokens and answered "allow". A review that asked what the rule rests on found it before the merge.
