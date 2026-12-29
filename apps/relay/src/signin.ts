@@ -7,8 +7,8 @@ export interface AccessOptions {
   /** `<team>.cloudflareaccess.com`, and the Access application's audience tag. */
   teamDomain?: string | undefined;
   audience?: string | undefined;
-  /** Where the signing keys come from. It has to be given: the verifier's own default goes out to
-   * Cloudflare, which this relay must not do before G10. */
+  /** Where the signing keys come from. It has to be given, so that no host goes out by accident:
+   * on Node a file, in the Worker Cloudflare. */
   fetch: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
 }
 
@@ -17,6 +17,22 @@ export interface SignedIn {
   /** When the sign-in's time is over, in milliseconds. */
   until: number;
 }
+
+// Addresses are compared whole and only in ASCII: lowering the case turns some other letters into
+// ASCII ones, the Kelvin sign into k.
+const ASCII = /^\p{ASCII}*$/u;
+
+/** A list of addresses as a setting writes it, with commas. */
+export const addresses = (list: string | undefined): string[] =>
+  (list ?? "")
+    .split(",")
+    .map((address) => address.trim())
+    .filter((address) => address !== "");
+
+/** Whether the address is one of them. No list is nobody. */
+export const isListed = (email: string, list: readonly string[]): boolean =>
+  ASCII.test(email) &&
+  list.some((one) => ASCII.test(one) && one.trim().toLowerCase() === email.toLowerCase());
 
 export function createSignIn(access: AccessOptions, now: () => number) {
   const verify = createAccessVerifier({ now, fetch: access.fetch });
