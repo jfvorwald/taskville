@@ -374,11 +374,13 @@ its name that the service manager holds is there without one: it prints the comm
 what is there. It replaces no file and no link; a key stored for another relay gives way only to the
 line you give when it asks, as with `watch on`. That is looked at before the question and again
 after the yes, before the first write; and each of the two files is created only where there is
-none. Where a command then fails or the service does not share within 15 s, all that the attempt
-made is taken away again. Only a publisher that says in its state file that a service started it
-counts as that service's (`kept`, a field that stays on this computer): a `watch on` that comes in
-between does not. Once it shares, an engine that cannot be asked about its page changes nothing: the
-command says that it is kept and that the engine does not answer just now.
+none. The home, what the service runs and the folders it is started from are looked at again after
+the yes, and once more after a key was asked for, before it is stored. Where a command then fails or
+the service does not share within 15 s, all that the attempt made is taken away again. Only a
+publisher that says in its state file that a service started it counts as that service's (`kept`, a
+field that stays on this computer): a `watch on` that comes in between does not. Once it shares, an
+engine that cannot be asked about its page changes nothing: the command says that it is kept and
+that the engine does not answer just now.
 
 One `--keep` at a time writes: `<home>/watch-keep.lock` is held from the yes until the service
 shares, and by `watch off` while it takes away. A second `--keep` changes nothing and says so.
@@ -387,15 +389,16 @@ is touched, looked at again under the publisher's lock: `watch off` comes first.
 
 `watch run` publishes as `watch on` does, under the same lock and state, so the page and `status`
 show it the same way. It shares only while `<home>/watch-keep.json` names this home and its own
-relay, which it reads again before each send: a record that is gone, cannot be read or names
-another ends it. It does not start where the home was moved, the home or what it runs could be
-replaced by another account, or the key is missing or for another relay: `status` gives the same
-reasons. It asks
-nothing, starts no engine, and without one waits without a word. It reads the key file, under the
-same checks and only for the recorded relay. At a refused key (401) it marks the record and ends;
-it tries that key no more, also after a restart, until `watch off` and then `watch on --keep`
-write it anew. Where sharing is kept, the sentences for a refused key or a refused computer name
-`watch off` first and then `watch on --keep`.
+relay, which it reads again before each send: a record that is gone, cannot be read or names another
+ends it. It does not start where the home was moved, the home or what it runs could be replaced by
+another account, or the key is missing or for another relay: `status` gives the same reasons. It
+asks nothing, starts no engine, and without one waits without a word. It reads the key file, under
+the same checks and only for the recorded relay. At a refused key (401) it marks the record and ends
+(it marks nothing while a `--keep` or a `watch off` holds the keep lock, so that a record taken away
+stays away; the `--keep` that started it reads the refusal from its state); it tries that key no
+more, also after a restart, until `watch off` and then `watch on --keep` write it anew. Where
+sharing is kept, the sentences for a refused key or a refused computer name `watch off` first and
+then `watch on --keep`.
 
 A systemd user service starts when the user logs in, or at boot where lingering is on. `watch on
 --keep` says which holds here and what `loginctl enable-linger` would do; it never runs it. Under
@@ -404,11 +407,13 @@ WSL2 it says that the service starts when WSL does.
 `watch off` removes the record and the lock, each on its own: one that cannot be removed is named
 and does not keep the other. Where a `--keep` is still at work, `off` waits for it and removes both
 again, so that a service it started meanwhile sends nothing more. It then has the service manager
-stop and forget the service and removes the file (and the link that `enable` made), also where the
-manager, the engine or the relay does not answer. What it could not take away is printed as the
-commands that do it; so is anything else than a link where the link was. Where another `--keep` or
-`off` is still at work after 25 s, `off` exits 1 and says that sharing has stopped and does not come
-back, that what keeps it may still be installed, and to run it again.
+stop and forget the service and removes the file, also where the manager, the engine or the relay
+does not answer. The link that `enable` made is removed only where it leads to that file or to
+nothing; anything else there is left and named, and the service is then stopped without `disable`,
+which takes the link wherever it points. What it could not take away is printed as the commands that
+do it. Where another `--keep` or `off` is still at work after 25 s, `off` exits 1 and says that
+sharing has stopped and does not come back, that what keeps it may still be installed, and to run it
+again.
 
 The service file is this home's only where the record names this home and the file is byte for byte
 what the record says was written, or is gone. That is looked at when `off` has finished waiting,
@@ -424,9 +429,10 @@ not where it looks. A link that points at nothing is removed.
 will not: the reasons of `watch run` above, the file gone or changed, the link that enables it not
 leading to that file, a folder of these open to other accounts, or Node or Taskville gone from where
 the record says. Where the record names another Node or Taskville than the command runs on, both
-still there, it says which would start. Where the record names a file but what the system needs to
-find the rest is not known (no `HOME` and a file of another name), it names that file and says that
-it cannot tell whether the sharing comes back; `comesBack` is then absent.
+still there, it says which would start. Where the record names a file that is not one `--keep`
+writes, no other is taken in its place: `status` names it, says so and that it cannot tell whether
+the sharing comes back (`comesBack` is then absent); `off` takes the yes back, removes no file of
+the system's, names that one and the commands for any under this home's own name, and exits 1.
 
 ## `events follow --all` output
 

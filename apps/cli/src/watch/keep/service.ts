@@ -206,8 +206,12 @@ export function planKeep(input: PlanInput, at?: string): Plan | string {
   if (kind === undefined) return "Sharing cannot be kept on this system: use `watch on` alone.";
   const user = env.HOME;
   const extension = EXTENSION[kind];
-  // Only a file of our own name is ever taken for ours.
-  const earlier = at?.endsWith(extension) && NAME.test(basename(at, extension)) ? at : undefined;
+  // Only a file of our own name is ever taken for ours, and no other is put in place of the one
+  // a record names.
+  if (at !== undefined && !(at.endsWith(extension) && NAME.test(basename(at, extension)))) {
+    return `The record names ${at}, which is not a file that \`--keep\` writes.`;
+  }
+  const earlier = at;
   // A file that is there already needs no HOME to be found.
   if (kind !== "schtasks" && earlier === undefined && !(user && isAbsolute(user))) {
     return "HOME is not set, so there is nowhere to write what keeps the sharing.";
@@ -357,13 +361,30 @@ export function fileState(plan: Plan): "gone" | "ours" | "other" {
 const halt = (plan: Plan): string[][] =>
   plan.kind === "systemd" ? [["systemctl", "--user", "stop", plan.name]] : plan.stop;
 
+const leadsTo = (link: string, file: string): boolean => {
+  try {
+    return realpathSync(link) === realpathSync(file);
+  } catch {
+    return false;
+  }
+};
+
+/** Whether what lies where the link goes is not ours: no link to our file, and none to nothing. */
+const linkIsAnothers = ({ link, file }: Plan): boolean =>
+  link !== undefined &&
+  thereIs(link) &&
+  !(lstatSync(link).isSymbolicLink() && (!existsSync(link) || leadsTo(link, file)));
+
+/** What ends it. Beside another's link only a stop: `disable` takes a link wherever it points. */
+const ending = (plan: Plan): string[][] => (linkIsAnothers(plan) ? halt(plan) : plan.stop);
+
 /**
  * The commands that remove by hand what is there under the plan's name: the file, and what enables
  * it; without a file, a job the manager holds and a link. None where nothing is there.
  */
 export function removal(plan: Plan, held = false): string[] {
   const shown = (argv: string[]) => shownCommand(plan, argv);
-  if (thereIs(plan.file)) return [...plan.stop.map(shown), `rm ${shellWord(plan.file)}`];
+  if (thereIs(plan.file)) return [...ending(plan).map(shown), `rm ${shellWord(plan.file)}`];
   return [
     ...(held ? halt(plan).map(shown) : []),
     ...(plan.link !== undefined && thereIs(plan.link) ? [`rm ${shellWord(plan.link)}`] : []),
@@ -391,16 +412,17 @@ export async function takeAway(
   remove(join(home, KEEP_FILE));
   // Looked at right before the stop, and again before the removal: a changed one is not ours.
   if (fileState(plan) === "other") return [...byHand, ...removal(plan)];
-  for (const argv of plan.stop) await run(argv);
+  // Looked at before the manager is asked, which would remove it.
+  const anothers = linkIsAnothers(plan);
+  for (const argv of ending(plan)) await run(argv);
   // By what it says now, not by how the commands ended: there may have been nothing to stop.
   if (!(await run(plan.check)) || (await run(plan.loaded))) {
     // Without `--now`'s second half there is nothing left to do but stop it.
     for (const argv of halt(plan)) byHand.push(shownCommand(plan, argv));
   }
-  // Only a link is ours to remove: anything else there was put by somebody.
   if (plan.link !== undefined && thereIs(plan.link)) {
-    if (lstatSync(plan.link).isSymbolicLink()) remove(plan.link);
-    else byHand.push(`rm ${shellWord(plan.link)}`);
+    if (anothers) byHand.push(`rm ${shellWord(plan.link)}`);
+    else remove(plan.link);
   }
   if (fileState(plan) === "other") byHand.push(`rm ${shellWord(plan.file)}`);
   else remove(plan.file);
@@ -462,14 +484,6 @@ export function keptProblems(
   }
   return { why, auth };
 }
-
-const leadsTo = (link: string, file: string): boolean => {
-  try {
-    return realpathSync(link) === realpathSync(file);
-  } catch {
-    return false;
-  }
-};
 
 /** Why the system would not start it: its file, what enables it, and the folders they are in. */
 export function startProblems(expected: Plan, view?: ParentView): string[] {

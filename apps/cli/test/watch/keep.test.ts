@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -73,8 +74,10 @@ async function rig({ key = true } = {}) {
   if (key) putKey(engine.home, rigsKey, relay.url);
   // The user's own folder, for the service manager's files, and a Node and a checkout that the
   // test can take away.
-  const user = tempDir("taskville-keep-");
-  cleanup.push(() => user.remove());
+  const made = tempDir("taskville-keep-");
+  cleanup.push(() => made.remove());
+  // What is refused is named by its real path, and on a Mac the temporary folder lies behind a link.
+  const user = { path: realpathSync.native(made.path) };
   const node = join(user.path, "node", "bin", "node");
   const script = join(user.path, "checkout", "main.ts");
   // Modes said outright: under a umask of 002 they would be open to the group, and refused.
@@ -197,7 +200,11 @@ async function rig({ key = true } = {}) {
         manager.started = name;
         manager.service = watch(["run"], {}, manager.home);
       }
-      if (verb === "disable" && name === manager.started) await manager.service?.stop();
+      // As `systemctl`, which takes the link by its name, wherever it points.
+      if (verb === "disable" && there(link) && lstatSync(link).isSymbolicLink()) rmSync(link);
+      if ((verb === "disable" || verb === "stop") && name === manager.started) {
+        await manager.service?.stop();
+      }
       if (verb === "is-active") return { ok: running || manager.holding, out: "" };
       return { ok: true, out: "" };
     },
@@ -1225,7 +1232,9 @@ describe("watch off, where sharing is kept", { timeout: 60_000 }, () => {
     writeFileSync(join(at.engine.home, "watch-keep.json"), JSON.stringify({ ...at.kept(), file }));
     const off = at.watch(["off"], { env: {} });
     expect(await off.done).toBe(1);
-    expect(off.said.out).toContain(`  rm ${file}\n`);
+    // Named, and no command to remove what may be anybody's.
+    expect(off.said.out).toContain(file);
+    expect(off.said.out).not.toContain(`rm ${file}`);
     expect(at.kept()).toBeUndefined();
   });
 
@@ -1618,7 +1627,8 @@ describe("watch status, where sharing is kept", { timeout: 60_000 }, () => {
     const json = at.watch(["status", "--json"], { env: {} });
     expect(await json.done).toBe(0);
     const { kept } = JSON.parse(json.said.out);
-    expect(kept).toMatchObject({ file, problems: [expect.stringMatching(/HOME/)] });
+    const why = expect.stringMatching(/not a file that `--keep` writes/);
+    expect(kept).toMatchObject({ file, problems: [why] });
     expect(kept).not.toHaveProperty("comesBack");
   });
 
@@ -1770,31 +1780,32 @@ describe("watch off and status on Windows, with a record that came from elsewher
   });
 });
 
-/** Stops the engine right after its answer to the command that the service shares. */
-function stopsOnceItSaysShared(at: Rig) {
+/** Puts `around` about the command's own question to the engine, whether the service shares. */
+function aroundItsQuestion(around: (ask: () => Promise<Response>) => Promise<Response>) {
   type Fetch = (url: string, init: RequestInit) => Promise<Response>;
   const client = EngineClient.prototype as unknown as { fetch: Fetch };
   const real = client.fetch;
   const limit = Error.stackTraceLimit;
   Error.stackTraceLimit = 50;
-  const spy = vi.spyOn(client, "fetch").mockImplementation(async function (
-    this: unknown,
-    url,
-    init,
-  ) {
+  const spy = vi.spyOn(client, "fetch").mockImplementation(function (this: unknown, url, init) {
+    const ask = () => real.call(this, url, init);
     // The service asks the same: only the command's own question counts.
-    const command = new Error().stack?.includes("sharingKept") === true;
-    const response = await real.call(this, url, init);
-    if (!command) return response;
-    const text = await response.text();
-    if ((JSON.parse(text) as { sharing?: unknown }).sharing !== undefined) await at.engine.stop();
-    return new Response(text, { status: response.status });
+    return new Error().stack?.includes("sharingKept") === true ? around(ask) : ask();
   });
   cleanup.push(() => {
     spy.mockRestore();
     Error.stackTraceLimit = limit;
   });
 }
+
+/** Stops the engine right after its answer to the command that the service shares. */
+const stopsOnceItSaysShared = (at: Rig) =>
+  aroundItsQuestion(async (ask) => {
+    const response = await ask();
+    const text = await response.text();
+    if ((JSON.parse(text) as { sharing?: unknown }).sharing !== undefined) await at.engine.stop();
+    return new Response(text, { status: response.status });
+  });
 
 /** Leaves the engine as it is, and cuts off whoever asks for its page. */
 function pageDoesNotAnswer(at: Rig) {
@@ -1857,5 +1868,187 @@ describe("what --keep and off leave, and what they say of it", { timeout: 60_000
     expect(off.said.err).toContain("may still be installed: run `taskville watch off` again");
     expect(off.said.err).not.toContain("nothing was changed");
     expect(at.unitNames()).toHaveLength(1);
+  });
+});
+
+describe("what is looked at again after the last prompt", { timeout: 60_000 }, () => {
+  const openScript = (at: Rig) => chmodSync(at.script, 0o666);
+  const changes: [string, (at: Rig) => void, RegExp][] = [
+    ["Taskville", openScript, /the service runs it unattended: .*main\.ts is writable/],
+    [
+      "Node",
+      (at) => chmodSync(at.node, 0o777),
+      /the service runs it unattended: .*node is writable/,
+    ],
+    ["the home", (at) => chmodSync(at.engine.home, 0o777), /writable by group or other/],
+    [
+      "the folder of the unit",
+      (at) => {
+        mkdirSync(at.units, { recursive: true });
+        chmodSync(at.units, 0o777);
+      },
+      /the service is started from there: /,
+    ],
+  ];
+
+  it.each(changes)(
+    "keeps nothing and stores no key where %s was opened while the key was asked for",
+    async (_, open, said) => {
+      const at = await rig({ key: false });
+      cleanup.push(() => chmodSync(at.engine.home, 0o700));
+
+      const command = at.keep({
+        readSecret: async () => {
+          open(at);
+          return at.key;
+        },
+      });
+
+      expect(await command.done).toBe(1);
+      expect(command.said.err).toMatch(said);
+      expect(existsSync(join(at.engine.home, "watch-key"))).toBe(false);
+      expect(at.kept()).toBeUndefined();
+      expect(at.unitNames()).toEqual([]);
+      expect(at.manager.service).toBeUndefined();
+    },
+  );
+
+  it.each(changes)(
+    "keeps nothing where %s was opened while the question stood",
+    async (_, open, said) => {
+      const at = await rig();
+      cleanup.push(() => chmodSync(at.engine.home, 0o700));
+
+      const command = at.keep({
+        confirm: async () => {
+          open(at);
+          return true;
+        },
+      });
+
+      expect(await command.done).toBe(1);
+      expect(command.said.err).toMatch(said);
+      expect(at.kept()).toBeUndefined();
+      expect(at.unitNames()).toEqual([]);
+      expect(at.manager.service).toBeUndefined();
+    },
+  );
+});
+
+it("takes no other file for its own where the record names one that --keep does not write", async () => {
+  const at = await rig();
+  expect(await at.keep().done).toBe(0);
+  const unit = at.unit();
+  const link = at.wants();
+  const named = join(at.units, "mine.service");
+  writeFileSync(named, "mine\n");
+  const record = join(at.engine.home, "watch-keep.json");
+  writeFileSync(record, JSON.stringify({ ...at.kept(), file: named }), { mode: 0o600 });
+  at.manager.calls.length = 0;
+
+  const status = await at.status();
+  const off = at.watch(["off"]);
+
+  expect(await off.done).toBe(1);
+  for (const text of [status, off.said.out]) {
+    expect(text).toContain(named);
+    expect(text).toContain("which is not a file that `--keep` writes");
+  }
+  // The yes is taken back, and the files stay: the one under this home's name is named too.
+  expect(at.kept()).toBeUndefined();
+  expect(readFileSync(named, "utf8")).toBe("mine\n");
+  expect([there(unit), there(link)]).toEqual([true, true]);
+  expect(off.said.out).toContain(unit);
+  expect(at.manager.calls.filter((c) => c[2] === "disable" || c[2] === "stop")).toEqual([]);
+});
+
+describe("the link that enables it, pointed elsewhere by hand", { timeout: 60_000 }, () => {
+  /** Kept, and then the link made to lead to `name` beside the unit. */
+  async function repointed(name: string) {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    const unit = at.unit();
+    const link = at.wants();
+    const target = join(at.units, name);
+    rmSync(link);
+    symlinkSync(target, link);
+    at.manager.calls.length = 0;
+    return { at, unit, link, target };
+  }
+
+  it("leaves a link to another unit, and names it", async () => {
+    const { at, unit, link, target } = await repointed("other.service");
+    writeFileSync(target, "[Service]\n");
+
+    const off = at.watch(["off"]);
+
+    expect(await off.done).toBe(1);
+    expect(readlinkSync(link)).toBe(target);
+    expect(there(unit)).toBe(false);
+    expect(off.said.out).toMatch(/To finish by hand:\n {2}rm .*default\.target\.wants/);
+    // Stopped, not disabled: `disable` would have taken the link.
+    expect(at.manager.calls.map((c) => c[2])).not.toContain("disable");
+    expect(await at.manager.service?.done).toBe(0);
+  });
+
+  it("removes a link that leads nowhere", async () => {
+    const { at, link } = await repointed("gone.service");
+
+    const off = at.watch(["off"]);
+
+    expect(await off.done).toBe(0);
+    expect(there(link)).toBe(false);
+  });
+
+  it("prints no command that would take the link, where the unit is left too", async () => {
+    const { at, unit, link, target } = await repointed("other.service");
+    writeFileSync(target, "[Service]\n");
+    writeFileSync(unit, "# mine\n", { flag: "a" });
+
+    const off = at.watch(["off"]);
+    await off.done;
+
+    expect(off.said.out).toContain("systemctl --user stop ");
+    expect(off.said.out).not.toContain("disable");
+    expect(readlinkSync(link)).toBe(target);
+  });
+});
+
+describe("a refused key, while another writes or takes away", { timeout: 60_000 }, () => {
+  it("is not marked in the record: what was taken away stays away", async () => {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    await at.manager.service?.stop();
+    cleanup.push(await acquireLock(at.engine.home, { file: "watch-keep.lock" }));
+    at.relay.reply((): Reply => ({ status: 401 }));
+
+    const service = at.watch(["run"]);
+
+    expect(await service.done).toBe(5);
+    expect(at.kept().ended).toBeUndefined();
+  });
+
+  it("is said by the --keep that started the service, which holds that lock", async () => {
+    const at = await rig();
+    at.relay.reply((): Reply => ({ status: 401 }));
+    // The engine answers the command only once the service has had the relay's no.
+    let refusing = true;
+    aroundItsQuestion(async (ask) => {
+      if (refusing) await at.manager.service?.done;
+      return ask();
+    });
+
+    const command = at.keep();
+
+    expect(await command.done, command.said.out).toBe(5);
+    expect(command.said.err).toContain("The relay refused this computer's key");
+    expect(at.kept()).toBeUndefined();
+    expect(at.unitNames()).toEqual([]);
+
+    // What that publisher left says nothing about the next one.
+    refusing = false;
+    at.relay.reply((): Reply => ({ status: 204 }));
+    const again = at.keep();
+    expect(await again.done, again.said.err).toBe(0);
   });
 });

@@ -19,7 +19,7 @@ import { discover, discoverUrl, type Io, parseCommand, printJson } from "../cont
 import { CliError, EXIT } from "../errors.ts";
 import { direct, oneConnection } from "../runtime-info.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
-import { pathProblem, shellWord } from "../watch/keep/format.ts";
+import { pathProblem } from "../watch/keep/format.ts";
 import {
   fileState,
   foldersProblem,
@@ -270,6 +270,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
           "Another `taskville watch on --keep` or `watch off` is at work on this home, so nothing was changed: try again.",
         );
         // Again, before the first write: the question may have been answered much later.
+        refuseUnsafe(keep.services, keep.name);
         await refuseToWrite(keep.services, home, keep.plan);
       }
       // Before the key is stored, so that two who ask at once cannot replace each other's.
@@ -277,7 +278,14 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       await lastOneEnded(io, home);
       // Again, under the lock: one may have been kept while the question stood.
       keptElsewhere();
-      if (!(await keepKey(io, home, relay, at.moved))) return strayed();
+      // The pasting of the key can stand as long as the question.
+      const again =
+        keep &&
+        (() => {
+          refuseUnsafe(keep.services, keep.name);
+          refuseOpenFolders(keep.services, keep.plan);
+        });
+      if (!(await keepKey(io, home, relay, at.moved, again))) return strayed();
       // Told to stop, or turned off, while it asked: whatever was answered counts no more.
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
     } catch (error) {
@@ -415,6 +423,8 @@ async function keepKey(
   home: string,
   relay: string,
   moved: () => boolean,
+  /** Throws where nothing may be stored after all; asked once the key is there. */
+  again?: () => void,
 ): Promise<boolean> {
   // The preview has refused every address that is none.
   const address = relayAddress(relay) as RelayAddress;
@@ -440,6 +450,7 @@ async function keepKey(
   if (rigLine(line)?.pass !== undefined && !address.tls) {
     throw passInTheClear("give the rig key alone");
   }
+  again?.();
   storeRigKey(home, line, address, { replace });
   return true;
 }
@@ -511,6 +522,20 @@ const planFor = (io: WatchIo, home: string, kept?: Kept): Plan | string =>
     kept?.file,
   );
 
+/** What the service would run and read has to be out of other accounts' reach. */
+function refuseUnsafe(services: Services, home: string): void {
+  const problem = homeProblem(home, services.view);
+  if (problem !== undefined) fail(problem);
+  const open = startsProblem(services.node, services.script, services.view);
+  if (open !== undefined) fail(`Nothing is kept, as the service runs it unattended: ${open}.`);
+}
+
+/** And so have the folders it is started from. */
+function refuseOpenFolders(services: Services, plan: Plan): void {
+  const open = foldersProblem(plan, services.view);
+  if (open !== undefined) fail(`Nothing is kept, as the service is started from there: ${open}.`);
+}
+
 /** Everything that says whether it can be kept, before anything is asked. Writes nothing. */
 async function keeping(io: WatchIo, home: string, relay: string): Promise<Keeping> {
   if (relayAddress(relay)?.tls === false) {
@@ -522,10 +547,9 @@ async function keeping(io: WatchIo, home: string, relay: string): Promise<Keepin
   if (services === undefined) return fail("Sharing cannot be kept from here.");
   const platform = io.platform ?? process.platform;
   const paths = { node: services.node, script: services.script, home };
-  const problem = pathProblem(platform, paths) ?? homeProblem(home, services.view);
-  if (problem !== undefined) fail(problem);
-  const open = startsProblem(services.node, services.script, services.view);
-  if (open !== undefined) fail(`Nothing is kept, as the service runs it unattended: ${open}.`);
+  const odd = pathProblem(platform, paths);
+  if (odd !== undefined) fail(odd);
+  refuseUnsafe(services, home);
   const plan = planFor(io, home);
   if (typeof plan === "string") return fail(plan);
   if (!(await services.run(plan.check)).ok) {
@@ -551,8 +575,7 @@ async function refuseToWrite(services: Services, home: string, plan: Plan): Prom
       `This home is kept already (${record} is there), so nothing was changed: run \`taskville watch off\` first.`,
     );
   }
-  const open = foldersProblem(plan, services.view);
-  if (open !== undefined) fail(`Nothing is kept, as the service is started from there: ${open}.`);
+  refuseOpenFolders(services, plan);
   const left = removal(plan, (await services.run(plan.loaded)).ok);
   if (left.length === 0) return;
   fail(
@@ -625,6 +648,8 @@ async function keepOn(
   let since: string;
   let written = false;
   try {
+    // What an earlier publisher left says nothing about the one that is started now.
+    const earlier = readRecord(home)?.run;
     writeFiles(home, plan, keptFor(relay, keep));
     written = true;
     unlock();
@@ -632,7 +657,7 @@ async function keepOn(
       const { ok, out } = await services.run(argv);
       if (!ok) fail(`\`${shownCommand(plan, argv)}\` failed (${visible(out.trim())})`);
     }
-    const found = await sharingKept(io, home, at);
+    const found = await sharingKept(io, home, at, earlier);
     if (found === undefined) {
       const rest = await undo();
       if (rest !== "") io.stderr(`${rest.trim()}\n`);
@@ -662,13 +687,22 @@ async function keepOn(
  * Since when the service shares, or undefined where this command or another ended it first, or the
  * home's path as given leads elsewhere.
  */
-async function sharingKept(io: WatchIo, home: string, at: Movement): Promise<string | undefined> {
+async function sharingKept(
+  io: WatchIo,
+  home: string,
+  at: Movement,
+  earlier: string | undefined,
+): Promise<string | undefined> {
   const stop = io.signal ?? new AbortController().signal;
   const deadline = performance.now() + START_MS;
   while (!stop.aborted && !at.moved()) {
     const kept = readKept(home);
     if (kept === undefined) return undefined;
-    if (kept.ended === "bad_key") fail("The relay refused this computer's key", EXIT.auth);
+    // Read from its state: the record is not marked while this command holds the keep lock.
+    const last = readRecord(home);
+    if (last?.kept === true && last.run !== earlier && last.problems.includes("bad_key")) {
+      fail("The relay refused this computer's key", EXIT.auth);
+    }
     const running = sharing(home);
     // Not a `watch on` that came in between.
     if (running?.kept === true) {
@@ -729,11 +763,31 @@ async function runKept(io: WatchIo, args: string[]): Promise<number> {
     if (at.moved() || readKept(home) === undefined) return EXIT.ok;
     await lastOneEnded(io, home);
     const code = await share(io, home, context.given, kept.relay, at, true);
-    const now = code === EXIT.auth && !at.lost() ? readKept(home) : undefined;
-    if (now !== undefined) writeKept(home, { ...now, ended: "bad_key" });
+    if (code === EXIT.auth && !at.lost()) await markRefused(home);
     return code;
   } finally {
     if (!at.lost()) release();
+  }
+}
+
+/**
+ * Writes into the record that the relay refused the key, so that no restart tries it again. Under
+ * the lock of whoever writes or takes away a record, or one taken away could come back; and not
+ * waited for, as `watch off` holds it while it waits for this publisher to end.
+ */
+async function markRefused(home: string): Promise<void> {
+  let release: () => void;
+  try {
+    release = await acquireLock(home, { file: KEEP_LOCK_FILE, waitMs: 0 });
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return;
+  }
+  try {
+    const kept = readKept(home);
+    if (kept !== undefined) writeKept(home, { ...kept, ended: "bad_key" });
+  } finally {
+    release();
   }
 }
 
@@ -1021,8 +1075,15 @@ async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Prom
   const keep = keptHere(io, home, kept);
   if (keep === undefined) {
     if (kept === undefined) return EXIT.ok;
+    // The yes is taken back; no file is touched that could not be told to be ours.
+    const why = planFor(io, home, kept) as string;
+    const own = keptHere(io, home, undefined);
+    const also =
+      own === undefined
+        ? ""
+        : ` A service under this home's own name is there too; see that it is yours, then remove it:\n  ${removal(own.plan).map(visible).join("\n  ")}`;
     io.stdout(
-      `It no longer comes back by itself, but the system's file could not be looked for. Remove it by hand:\n  rm ${shellWord(kept.file)}\n`,
+      `It no longer comes back by itself. ${visible(why)} Nothing of the system's was removed.${also}\n`,
     );
     return EXIT.failure;
   }
@@ -1084,7 +1145,7 @@ function comingBack(io: WatchIo, home: string, on: boolean) {
     if (read === undefined) return { text: "" };
     const why = planFor(io, home, read) as string;
     return {
-      text: `It is kept, as written in ${visible(read.file)}, and it cannot tell whether it comes back: ${why}\n`,
+      text: `It is kept, as written in ${visible(read.file)}, and it cannot tell whether it comes back: ${visible(why)}\n`,
       json: { file: read.file, problems: [why] },
     };
   }
