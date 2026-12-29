@@ -61,6 +61,8 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.53 | [The camera's test waits for the camera](https://github.com/jfvorwald/taskville/issues/771) | done | lead | none | 81bb866e | Its old form fails here with the numbers of GitHub's failure once frames are slow. Merged #772 at 2929af1b |
 | M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | done | builder | none | 0122e6ec | All ten GitHub checks. A real engine that hangs is noticed after 42 s; before, not in 62 s. Merged #781 at 7b77f4d3 |
 | M11.55 | [The README, the guide and the pictures show the new city](https://github.com/jfvorwald/taskville/issues/786) | open | builder | none | 87798197 | On `m11/readme` |
+| M11.56 | [Installing the hooks keeps the settings file and its way back](https://github.com/jfvorwald/taskville/issues/787) | open | builder | M12.10 | 4aaebbd8 | On `m11/install-keeps` |
+| M11.57 | [The commands say what is so, and name a next step that works](https://github.com/jfvorwald/taskville/issues/788) | open | builder | M12.10 | - | Next |
 
 ## Watch-only live view, local half (M12)
 

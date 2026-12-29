@@ -20,6 +20,24 @@ Entry format:
 
 ## Entries
 
+### L-330. A fresh tester with other habits finds what the reviews did not
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #787, #788 · **Recorded by** lead
+- **What happened** The installer's code had been through many reviews of links, owners and access lists. A tester who had never seen it put a large number and a leftover marker into a settings file: the number came back rounded, and uninstall deleted the file.
+- **Lesson** Reviews look where the last review looked. Before something is called finished, give it to somebody new, with the rule "report only what you saw twice".
+- **Action** Two testers in the last stage, one for the interface and one for the commands; their findings became #787 and #788.
+
+### L-329. A test that waits a fixed time judges the slowest machine's drawing
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #780 · **Recorded by** lead
+- **What happened** In the small window the first request takes room from the city, and the drawing gets its new size some frames later. A layout test waited 50 ms and then judged; on a slow runner it saw the new card over the old drawing.
+- **Lesson** Wait for the state that is to be judged, in every look, and not for a time after the event that starts it.
+- **Action** `Layout.browser.test.tsx` waits until the drawing is as high as its room (#785).
+
+### L-328. Two green pull requests can make a red main
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717, #718 · **Recorded by** lead
+- **What happened** One pull request added checks on Windows, another a test that expects a Unix mode. Each was green against a main without the other, and main failed after both.
+- **Lesson** After a pull request that adds a check is merged, whatever was merged beside it has not been checked. When a new check goes in, take main into it once more just before the merge.
+- **Action** The test asks for a mode only where folders have one (#785).
+
 ### L-327. Measure the box before the drawing in it
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #780 · **Recorded by** lead
 - **What happened** The city was a strip in the small window, and the ticket blamed the camera. The camera fitted the city to its box exactly; the page kept 148 of 360 pixels for requests that nobody had made.
