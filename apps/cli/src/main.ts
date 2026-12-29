@@ -26,6 +26,7 @@ import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { piped } from "./piped.ts";
 import { askHidden, askYes, firstLine } from "./watch/ask.ts";
+import { runSystem } from "./watch/keep/service.ts";
 
 // Before anything is started by name: `git` in `init`, the browser, `pnpm`.
 searchPathOnly();
@@ -69,7 +70,8 @@ Commands:
   import git|transcripts [--project <id>] [--root <path>]   Import history into an archive timeline
       (you start it; transcripts are read for the root from CLAUDE_CONFIG_DIR or ~/.claude and stored redacted)
   unpair                                      Revoke every paired browser
-  watch on [--relay <url>] [--yes]            Show what would be shared with others, ask, and share it
+  watch on [--relay <url>] [--keep] [--yes]   Show what would be shared with others, ask, and share it
+                                              (--keep: again after a restart; shows what it writes)
   watch off | watch status                    End the sharing; what is shared now
   watch name [(--project <id> | --sessions) --name <name>]   The names the others see
   install claude-code|codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run]
@@ -195,6 +197,13 @@ if (import.meta.main) {
         : firstLine(process.stdin, signal),
     stdoutIsTTY: process.stdout.isTTY === true,
     openUrl: (url: string) => openUrl(url),
+    // What `watch on --keep` writes into the service: this Node and this entry, wherever they are.
+    services: {
+      node: process.execPath,
+      script: fileURLToPath(import.meta.url),
+      uid: process.getuid?.(),
+      run: runSystem,
+    },
     scheduleCleanup: (cleanup, delayMs) => {
       setTimeout(cleanup, delayMs).unref();
     },
