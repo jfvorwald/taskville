@@ -1,12 +1,12 @@
 import { _roots } from "@react-three/fiber";
 import { act } from "react";
 import { Vector3 } from "three";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
 import { eventLog } from "../../test/data/fake-city-engine.ts";
 import { CITY_LAYOUT } from "../city/layout/index.ts";
-import { themeController } from "../themes/core/index.ts";
+import { getSettingsStore } from "../overlays/settings/store.ts";
 import "../styles/tokens.css";
 import { appEngine, crew, livingPage, mount, WAIT } from "./livingMiniature.fixture.tsx";
 
@@ -30,6 +30,7 @@ vi.mock("../pairing/session.tsx", async (original) =>
 );
 
 livingPage();
+afterEach(() => getSettingsStore().set("dayNight", "auto"));
 
 const canvas = () => document.querySelector("canvas") as HTMLCanvasElement;
 
@@ -76,10 +77,11 @@ describe.each(["night", "day"] as const)("the small window, by %s", (mode) => {
     ["six people", six, 6],
   ] as const)("is filled by a city with %s in it", async (_, engine, people) => {
     await page.viewport(480, 360);
-    act(() => themeController.setMode(mode));
+    act(() => getSettingsStore().set("dayNight", mode));
     await mount(engine(), { list: false });
     const count = page.getByRole("button", { name: `Agents ${people}`, exact: true });
     await expect.element(count, WAIT).toBeVisible();
+    await expect.poll(() => document.documentElement.dataset.mode, WAIT).toBe(mode);
     await expect.poll(height, WAIT).toBe(WHOLE);
     await expect.poll(covered, WAIT).toBeGreaterThan(0.5);
 
