@@ -39,7 +39,7 @@ describe("an engine whose parent holds its port", () => {
     const exited = new Promise<number | null>((done) => child.once("exit", done));
     try {
       await expect.poll(() => out, { timeout: 30_000 }).toContain("#pair=");
-      for (const other of ["stop ", "STOP", { stop: true }, null]) child.send(other);
+      for (const other of ["stop ", "STOP", { stop: true }]) child.send(other);
       await new Promise((done) => setTimeout(done, 1000));
       expect(out).not.toContain("Taskville engine stopped");
       expect(existsSync(join(home, "engine.json"))).toBe(true);

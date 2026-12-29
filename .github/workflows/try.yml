@@ -14,9 +14,10 @@ jobs:
       matrix:
         include:
           - { part: diag, run: "pnpm test:desktop zz-diag --reporter=verbose --disableConsoleIntercept" }
+          - { part: whole, run: "pnpm test:desktop app.test connect.test --reporter=verbose" }
     name: ${{ matrix.part }}
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       # Windows would turn line ends into its own, and fixtures are compared byte for byte.
       - run: git config --global core.autocrlf false

@@ -1,44 +1,47 @@
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
+import { resolve } from "node:path";
 import { afterAll, it } from "vitest";
-import { cleanUp, folder, freePort, record } from "./harness.ts";
+import { runPowerShell } from "../../engine/src/config/private-files.ts";
+import { answering, cleanUp, folder, freePort, processList, record, until } from "./harness.ts";
 
 afterAll(cleanUp);
 const t0 = Date.now();
 const log = (...a: unknown[]) => process.stdout.write(`DIAG ${((Date.now() - t0) / 1000).toFixed(1)}s ${a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`);
-const APP = fileURLToPath(new URL("../", import.meta.url));
+const APP = resolve(fileURLToPath(new URL("../", import.meta.url)));
+const LAUNCHER = fileURLToPath(new URL("../scripts/desktop.ts", import.meta.url));
 const ELECTRON = process.env.TASKVILLE_ELECTRON as string;
-const args = async (more: string[]) => [APP, "--home", folder("home"), "--port", String(await freePort()), `--user-data-dir=${folder("profile")}`, ...more];
 
-for (const [name, more, env] of [
-  ["bare", [], {}],
-  ["switch", ["--enable-logging"], {}],
-  ["env", [], { ELECTRON_ENABLE_LOGGING: "1" }],
-] as const) {
-  it(`plain ${name}`, async () => {
-    const child = spawn(ELECTRON, ["--remote-debugging-port=0", ...(await args([...more]))], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
-    let out = "";
-    child.stdout.on("data", (c) => { out += c; });
-    child.stderr.on("data", (c) => { out += c; });
-    await new Promise((d) => setTimeout(d, 8_000));
-    log(name, "DevTools line:", String(out.includes("DevTools listening")), out.split("\n").slice(0, 6).join(" | ").slice(0, 900));
-    child.kill("SIGKILL");
-  }, 60_000);
+it("appdata", async () => {
+  const appdata = folder("appdata");
+  const app = await _electron.launch({ executablePath: ELECTRON, args: [APP, "--home", folder("home"), "--port", String(await freePort())], env: { ...(process.env as Record<string, string>), APPDATA: appdata } });
+  log("userData", await app.evaluate(({ app: a }) => a.getPath("userData")), "wanted below", appdata);
+  await app.close();
+}, 90_000);
 
-  it(`playwright ${name}`, async () => {
-    const home = folder("home");
-    const port = await freePort();
-    try {
-      const app = await _electron.launch({ executablePath: ELECTRON, args: [APP, "--home", home, "--port", String(port), `--user-data-dir=${folder("profile")}`, ...more], env: { ...(process.env as Record<string, string>), ...env }, timeout: 20_000 });
-      log(name, "launched");
-      await new Promise((d) => setTimeout(d, 8_000));
-      log(name, "windows", app.windows().map((p) => p.url()), "userData", await app.evaluate(({ app: a }) => a.getPath("userData")));
-      const pid = record(home)?.pid;
-      await app.close();
-      log(name, "closed; record", record(home) ? "left" : "gone", "pid", String(pid));
-    } catch (error) {
-      log(name, String(error).slice(0, 300));
-    }
-  }, 100_000);
-}
+it("ctrl-c", async () => {
+  const home = folder("home");
+  const port = await freePort();
+  const appdata = folder("appdata");
+  const origin = `http://127.0.0.1:${port}`;
+  const started = runPowerShell(
+    "$p = Start-Process -FilePath $env:TV_NODE -ArgumentList $env:TV_ARGS -WindowStyle Hidden -PassThru; [Console]::Out.Write($p.Id)",
+    { APPDATA: appdata, TV_NODE: process.execPath, TV_ARGS: `"${LAUNCHER}" --home "${home}" --port ${port}` },
+  );
+  log("launcher", String(started));
+  const pid = Number(started);
+  await until("the engine", () => record(home), 60_000).catch((e) => log(String(e)));
+  await new Promise((d) => setTimeout(d, 6000));
+  log("before", "record", record(home) ? "there" : "none", "answers", await answering(origin));
+  log(processList().split("\n").filter((l) => l.includes(home)).join(" || ").slice(0, 1500));
+  const sent = runPowerShell(
+    "$k = Add-Type -Namespace Tv -Name K -PassThru -MemberDefinition $env:TV_MEMBER; $k::FreeConsole() | Out-Null; if (-not $k::AttachConsole(" + pid + ")) { exit 1 }; $k::SetConsoleCtrlHandler([IntPtr]::Zero, $true) | Out-Null; $ok = $k::GenerateConsoleCtrlEvent(0, 0); Start-Sleep 1; $k::FreeConsole() | Out-Null; [Console]::Out.Write($ok)",
+    { TV_MEMBER: '[DllImport("kernel32.dll")] public static extern bool FreeConsole(); [DllImport("kernel32.dll")] public static extern bool AttachConsole(uint p); [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add); [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint g);' },
+  );
+  log("ctrl-c sent", String(sent));
+  await new Promise((d) => setTimeout(d, 10_000));
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  log("after", "launcher", alive(), "record", record(home) ? "there" : "none", "answers", await answering(origin));
+  log(processList().split("\n").filter((l) => l.includes(home)).join(" || ").slice(0, 1500));
+  runPowerShell(`taskkill /T /F /PID ${pid}; exit 0`, {});
+}, 180_000);
