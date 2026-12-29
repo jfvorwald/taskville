@@ -994,6 +994,22 @@ const wordsOf = (selector: string) => {
   const element = document.querySelector<HTMLElement>(selector);
   return element === null ? undefined : Number.parseFloat(getComputedStyle(element).fontSize);
 };
+// The foot of the smallest window keeps a change on one line; what to do first is read whole.
+it("shows the whole of what to do first in an empty city, 480 x 360 (M11.59)", async () => {
+  const engine = new FakeCityEngine();
+  engine.add("p", []);
+  await appOn(engine, "p", COMPACT);
+  const words = () => document.querySelector<HTMLElement>('[data-testid="recent-what"]');
+  await vi.waitFor(() => expect(words()?.textContent).toContain("in a project."), WAIT);
+  const range = document.createRange();
+  range.selectNodeContents(words() as HTMLElement);
+  const cut = (words() as HTMLElement).parentElement?.getBoundingClientRect() as DOMRect;
+  for (const line of range.getClientRects()) {
+    expect(line.right).toBeLessThanOrEqual(Math.min(cut.right, COMPACT.width) + 1);
+    expect(line.bottom).toBeLessThanOrEqual(COMPACT.height);
+  }
+});
+
 const REVIEW = '[data-testid="action-card"]';
 const CITY = '[data-testid="agent-label"]';
 

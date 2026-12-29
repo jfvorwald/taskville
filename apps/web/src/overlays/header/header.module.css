@@ -600,6 +600,12 @@
   }
 }
 
+/* What to do first is read whole, on a second line where one is too short (M11.59). */
+.recent .words[data-first],
+.recent .words[data-first] .what {
+  white-space: normal;
+}
+
 /* A page fed by another source (M12.06) has no History: no room is kept for it, and its list of
    computers stands where the list of projects does. */
 .bar[data-fed] {
