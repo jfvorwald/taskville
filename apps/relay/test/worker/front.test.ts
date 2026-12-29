@@ -42,10 +42,12 @@ const PATHS = [
   "/..%2f..%2fetc%2fpasswd",
 ];
 
+// Written out: a change of the policy has to be made here too. The browser test of the rehearsal
+// lives through the built page under this same policy.
 const PAGE_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
-  "font-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; " +
-  "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; connect-src 'self'; " +
+  "style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='; " +
+  "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const headersOf = (response: Response) => Object.fromEntries(response.headers);
 

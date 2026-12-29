@@ -10,8 +10,8 @@ export const LIMITS = {
   viewMs: 10 * 60_000,
   /** Requests of one rig in flight. A publisher needs one, and one more for its goodbye. */
   atOnce: 2,
-  /** Requests one rig may send in one go, and how many per second after that. A publisher sends
-   * at most four a second. */
+  /** States one rig may send in one go, and how many per second after that; as many goodbyes,
+   * counted apart. A publisher sends at most four a second. */
   burst: 20,
   perSecond: 5,
   /** A request has to be whole within this long, its body too. Node's listener holds to it; the

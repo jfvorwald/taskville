@@ -8,6 +8,7 @@ import { SECURITY_HEADERS } from "../relay.ts";
 import { type AccessOptions, addresses, createSignIn, isListed } from "../signin.ts";
 import { type Env, isOwnAddress, REACHED, refusal } from "./env.ts";
 import { parseRigs, publicKeys } from "./object.ts";
+import { PAGE_CSP } from "./policy.ts";
 
 interface Route {
   /** `/*` at the end is every file under the folder. */
@@ -32,22 +33,6 @@ const routeOf = (method: string, path: string): Route | undefined =>
         ? path.length >= route.path.length && path.startsWith(route.path.slice(0, -1))
         : path === route.path),
   );
-
-/** The page loads its own files and nothing else, and nobody frames it. */
-const PAGE_CSP = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data: blob:",
-  "font-src 'self'",
-  "media-src 'self' blob:",
-  "worker-src 'self' blob:",
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
 
 /** How long somebody over the rate is asked to wait: the limit's period. */
 const RETRY_SECONDS = "10";

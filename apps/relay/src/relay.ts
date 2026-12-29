@@ -61,6 +61,12 @@ export interface RelayOptions {
 }
 
 /** What is held of one rig in memory. The state goes with the process. */
+/** Requests that may still be sent, and when that was last counted. */
+interface Allowance {
+  tokens: number;
+  refilled: number;
+}
+
 interface Live {
   state?: WatchState | undefined;
   /** When it was last heard, what of that is written down, and when writing was last tried. */
@@ -73,9 +79,9 @@ interface Live {
    * state of its millisecond, and then by arrival here. */
   reached: number;
   order: number;
-  /** Requests it may still send, and when that was last counted. */
-  tokens: number;
-  refilled: number;
+  /** What it may still send. Goodbyes have their own, so that states never cost it the last word. */
+  states: Allowance;
+  goodbyes: Allowance;
 }
 
 interface Viewer extends SignedIn {
@@ -161,20 +167,21 @@ export function createRelay(options: RelayOptions) {
   function liveOf(rig: string): Live {
     let found = live.get(rig);
     if (found === undefined) {
-      found = { reached: 0, order: 0, tokens: LIMITS.burst, refilled: clock.now(), busy: 0 };
+      const full = (): Allowance => ({ tokens: LIMITS.burst, refilled: clock.now() });
+      found = { reached: 0, order: 0, states: full(), goodbyes: full(), busy: 0 };
       live.set(rig, found);
     }
     return found;
   }
 
-  /** Takes one request from the rig's allowance, or says how many seconds it has to wait. */
-  function spend(rig: Live): number | undefined {
+  /** Takes one request from an allowance, or says how many seconds it has to wait. */
+  function spend(from: Allowance): number | undefined {
     const now = clock.now();
-    const gained = (Math.max(0, now - rig.refilled) / 1000) * LIMITS.perSecond;
-    rig.tokens = Math.min(LIMITS.burst, rig.tokens + gained);
-    rig.refilled = now;
-    if (rig.tokens < 1) return Math.max(1, Math.ceil((1 - rig.tokens) / LIMITS.perSecond));
-    rig.tokens -= 1;
+    const gained = (Math.max(0, now - from.refilled) / 1000) * LIMITS.perSecond;
+    from.tokens = Math.min(LIMITS.burst, from.tokens + gained);
+    from.refilled = now;
+    if (from.tokens < 1) return Math.max(1, Math.ceil((1 - from.tokens) / LIMITS.perSecond));
+    from.tokens -= 1;
     return undefined;
   }
 
@@ -209,7 +216,7 @@ export function createRelay(options: RelayOptions) {
     }
     if (rig === undefined) return refuse(401, "bad_key");
     const held = liveOf(rig.rig);
-    const wait = spend(held);
+    const wait = spend(goodbye ? held.goodbyes : held.states);
     if (wait !== undefined) return tooFast(wait);
     // Without this, one key could hold every connection with bodies it never ends.
     if (held.busy >= LIMITS.atOnce) return tooFast(1);
