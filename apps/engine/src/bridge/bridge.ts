@@ -19,7 +19,7 @@ import {
 } from "../sources/claude-code/index.ts";
 import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
 import type { HookIngested } from "../sources/claude-code/source.ts";
-import type { Storage } from "../storage/index.ts";
+import type { ProjectRecord, Storage } from "../storage/index.ts";
 import type { AgentRuntime } from "../stream/hub.ts";
 import type { StreamHub } from "../stream/index.ts";
 import { commitEngineEvent, type EngineCommitOptions } from "./commit.ts";
@@ -249,6 +249,16 @@ function correlationKey(
   }
 }
 
+/**
+ * The only project there is, if there is only one. The built-in one is none while the only event it
+ * has is its own creation, as in the project buttons (apps/web project-picker/filtered.ts).
+ */
+function soleProject(projects: readonly ProjectRecord[]): string | undefined {
+  const used = projects.filter((project) => !project.builtin || project.head > 1);
+  const [only, second] = used.length > 0 ? used : projects;
+  return second === undefined ? only?.id : undefined;
+}
+
 /** Who sent a Codex hook, as the Codex telemetry mapper names them (`codex:<session>[:<agent>]`). */
 function codexSubject(
   raw: Record<string, unknown>,
@@ -434,7 +444,7 @@ export class PermissionBridge {
     const projects = this.#options.storage.projects();
     // Taken as the hook arrives, before anything yields: a window that connects or changes its
     // filter afterwards starts no hold (#589 D1).
-    const viewedBy = this.#options.hub.captureViewers(spec.runtime, projects.length === 1);
+    const viewedBy = this.#options.hub.captureViewers(spec.runtime, soleProject(projects));
     const projectId = await resolveProjectId(spec.rawCwd, projects);
     if (this.#closed) return fallThrough();
     // With no paired window that can answer (hub.ts), the request is still recorded (the agent
