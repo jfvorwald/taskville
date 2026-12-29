@@ -10,7 +10,7 @@ import { MAX_BATCH_BYTES, type StoredEnvelope } from "@taskville/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drained, type Io } from "../src/context.ts";
 import { run } from "../src/main.ts";
-import { cli, freePort, startServe, tempDir } from "./helpers.ts";
+import { cli, freePort, proving, recordEngine, startServe, tempDir } from "./helpers.ts";
 
 // M11.11 (#579): `taskville events follow --all`, every project on one connection. A scripted
 // engine stands in where the order of drops and gaps matters; the last test uses the real one.
@@ -58,41 +58,43 @@ function fakeEngine(connections: Connection[]) {
   const requests: string[] = [];
   const open = new Set<ServerResponse>();
   let next = 0;
-  const server: Server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    requests.push(`${url.pathname}${url.search}`);
-    if (url.pathname === "/v1/attention/events") {
-      const script = connections[Math.min(next++, connections.length - 1)] as Connection;
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      for (const frame of script.frames) {
-        res.write(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+  const server: Server = createServer(
+    proving((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      requests.push(`${url.pathname}${url.search}`);
+      if (url.pathname === "/v1/attention/events") {
+        const script = connections[Math.min(next++, connections.length - 1)] as Connection;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        for (const frame of script.frames) {
+          res.write(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+        }
+        open.add(res);
+        res.on("close", () => open.delete(res));
+        if (script.ending === "end") res.end();
+        if (script.ending === "drop") setTimeout(() => res.destroy(), 30);
+        return;
       }
-      open.add(res);
-      res.on("close", () => open.delete(res));
-      if (script.ending === "end") res.end();
-      if (script.ending === "drop") setTimeout(() => res.destroy(), 30);
-      return;
-    }
-    const match = /^\/v1\/timelines\/live(?::|%3A)([a-z0-9-]+)\/events$/.exec(url.pathname);
-    if (match === null) {
-      res.writeHead(404).end();
-      return;
-    }
-    const to = Number(url.searchParams.get("to"));
-    const from = Number(url.searchParams.get("cursor") ?? url.searchParams.get("from"));
-    const last = Math.min(to, from + 1);
-    const events = Array.from({ length: Math.max(0, last - from + 1) }, (_, i) =>
-      envelope(match[1] as string, from + i),
-    );
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        timelineId: `live:${match[1]}`,
-        events,
-        nextCursor: last < to ? String(last + 1) : null,
-      }),
-    );
-  });
+      const match = /^\/v1\/timelines\/live(?::|%3A)([a-z0-9-]+)\/events$/.exec(url.pathname);
+      if (match === null) {
+        res.writeHead(404).end();
+        return;
+      }
+      const to = Number(url.searchParams.get("to"));
+      const from = Number(url.searchParams.get("cursor") ?? url.searchParams.get("from"));
+      const last = Math.min(to, from + 1);
+      const events = Array.from({ length: Math.max(0, last - from + 1) }, (_, i) =>
+        envelope(match[1] as string, from + i),
+      );
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          timelineId: `live:${match[1]}`,
+          events,
+          nextCursor: last < to ? String(last + 1) : null,
+        }),
+      );
+    }),
+  );
   return {
     requests,
     /** City connections whose response is still open. */
@@ -173,13 +175,8 @@ async function scripted(connections: Connection[], flags?: string[], io?: Partia
   const engine = fakeEngine(connections);
   const url = await engine.listen();
   cleanup.push(() => engine.close());
-  recordEngine(url);
+  recordEngine(home.path, url);
   return { engine, ...follow(url, flags, home.path, io) };
-}
-
-/** Records a live engine in the home, as `serve` does. */
-function recordEngine(url: string): void {
-  writeFileSync(join(home.path, "engine.json"), JSON.stringify({ url, pid: process.pid }));
 }
 
 /** Waits long enough for anything wrongly repeated to show up. */
@@ -337,7 +334,7 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     const run_ = follow(url, ["--json"], home.path, { isAlive: () => alive });
     await vi.waitFor(() => expect(run_.out.stderr).toMatch(/Following 1 projects/));
     alive = false;
@@ -358,32 +355,53 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     let checks = 0;
     const run_ = follow(url, ["--json"], home.path, { isAlive: () => checks++ === 0 });
     expect(await run_.exited).toBe(3);
     expect(engine.requests).toHaveLength(1);
   });
 
-  it.each([
+  /** Every look at a process is answered with this error. */
+  function signalling(code: string): void {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error(code), { code });
+    });
+    cleanup.push(async () => kill.mockRestore());
+  }
+
+  const stale: [string, string | undefined][] = [
     ["no engine is recorded in the home", undefined],
-    ["the recorded pid is another user's", "EPERM"],
     ["the recorded pid is gone", "ESRCH"],
-  ])("sends the token nowhere when %s", async (_name, code) => {
+  ];
+  // On Windows the account's own engine, run as administrator, answers EPERM too.
+  if (process.platform !== "win32") stale.push(["the recorded pid is another user's", "EPERM"]);
+
+  it.each(stale)("sends the token nowhere when %s", async (_name, code) => {
     const engine = fakeEngine([{ frames: [registry(project("a", 4))], ending: "hold" }]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
     if (code !== undefined) {
-      recordEngine(url);
-      const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-        throw Object.assign(new Error(code), { code });
-      });
-      cleanup.push(async () => kill.mockRestore());
+      recordEngine(home.path, url);
+      signalling(code);
     }
     const run_ = follow(url);
     expect(await run_.exited).toBe(3);
     expect(engine.requests).toEqual([]);
   });
+
+  it.runIf(process.platform === "win32")(
+    "follows the recorded engine whose pid may not be signalled, on Windows",
+    async () => {
+      signalling("EPERM");
+      const run_ = await scripted([
+        { frames: [registry(project("a", 4)), event("a", 5)], ending: "hold" },
+      ]);
+      await run_.until(1);
+      expect(run_.printed()).toEqual(["a 5"]);
+      expect(await run_.stop()).toBe(0);
+    },
+  );
 
   it("takes localhost for the recorded 127.0.0.1, for the stream and for a gap", async () => {
     const engine = fakeEngine([
@@ -397,7 +415,7 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     const run_ = follow(url.replace("127.0.0.1", "LOCALHOST"));
     await run_.until(2);
     expect(run_.printed()).toEqual(["a 5", "a 6"]);
@@ -428,7 +446,7 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
     const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
     const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -568,7 +586,7 @@ describe("taskville events follow --all", () => {
       ]);
       const url = await engine.listen();
       cleanup.push(() => engine.close());
-      recordEngine(url);
+      recordEngine(home.path, url);
       const seen: string[] = [];
       const proxy = createServer((req, res) => {
         // A proxied request names its host. Tools on this machine ask new local ports for `/`.
@@ -628,7 +646,7 @@ describe("taskville events follow --all", () => {
       const engine = fakeEngine([{ frames: [registry(project("a", 1)), big], ending: "hold" }]);
       const url = await engine.listen();
       cleanup.push(() => engine.close());
-      recordEngine(url);
+      recordEngine(home.path, url);
       const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
       const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
       const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "ignore"] });
@@ -642,8 +660,12 @@ describe("taskville events follow --all", () => {
   );
 
   it("exits 3 when the engine is unreachable", async () => {
-    const run_ = follow(`http://127.0.0.1:${await freePort()}`);
+    // Recorded, so that it is asked there: and nothing answers.
+    const url = `http://127.0.0.1:${await freePort()}`;
+    recordEngine(home.path, url);
+    const run_ = follow(url);
     expect(await run_.exited).toBe(3);
+    expect(run_.out.stderr).toContain(`Engine unreachable at ${url}`);
   });
 
   it.each([

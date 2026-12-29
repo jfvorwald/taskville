@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { renderStatus, retiredNotes, statusJson } from "../src/status.ts";
-import { cli, tempDir } from "./helpers.ts";
+import { cli, proving, recordEngine, tempDir } from "./helpers.ts";
 
 // M2.19 (decision #202 D2): `status --all` and `requests --all` say how many older records
 // retention (M2.16) dropped from the projection but kept in the event log.
@@ -109,25 +109,28 @@ describe("requests --all", () => {
   beforeAll(async () => {
     mkdirSync(home.path, { recursive: true });
     writeFileSync(join(home.path, "token"), "tok\n", { mode: 0o600 });
-    server = createServer((req, res) => {
-      res.setHeader("content-type", "application/json");
-      const match = /^\/v1\/projects\/([^/]+)\/snapshot$/.exec(req.url ?? "");
-      if (req.url === "/v1/projects") {
-        res.end(
-          JSON.stringify({
-            projects: Object.keys(retiredByProject).map((id) => ({ id, name: id })),
-          }),
-        );
-      } else if (match?.[1] !== undefined && retiredByProject[match[1]] !== undefined) {
-        res.end(JSON.stringify({ ...snapshot(retiredByProject[match[1]]), projectId: match[1] }));
-      } else {
-        res.statusCode = 404;
-        res.end(JSON.stringify({ error: { code: "not_found", message: "no" } }));
-      }
-    });
+    server = createServer(
+      proving((req, res) => {
+        res.setHeader("content-type", "application/json");
+        const match = /^\/v1\/projects\/([^/]+)\/snapshot$/.exec(req.url ?? "");
+        if (req.url === "/v1/projects") {
+          res.end(
+            JSON.stringify({
+              projects: Object.keys(retiredByProject).map((id) => ({ id, name: id })),
+            }),
+          );
+        } else if (match?.[1] !== undefined && retiredByProject[match[1]] !== undefined) {
+          res.end(JSON.stringify({ ...snapshot(retiredByProject[match[1]]), projectId: match[1] }));
+        } else {
+          res.statusCode = 404;
+          res.end(JSON.stringify({ error: { code: "not_found", message: "no" } }));
+        }
+      }),
+    );
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     url = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+    recordEngine(home.path, url);
   });
 
   afterAll(async () => {

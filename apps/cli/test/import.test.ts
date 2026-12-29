@@ -5,10 +5,10 @@
 
 import { getEventListeners } from "node:events";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { cli, freePort, tempDir } from "./helpers.ts";
+import { cli, freePort, proving, recordEngine, tempDir } from "./helpers.ts";
 
 interface Seen {
   method: string;
@@ -84,7 +84,7 @@ function readBody(req: IncomingMessage): Promise<unknown> {
 
 beforeAll(async () => {
   const port = await freePort();
-  server = createServer(async (req, res) => {
+  const engine = async (req: IncomingMessage, res: ServerResponse) => {
     const path = req.url ?? "";
     const body = await readBody(req);
     seen.push({ method: req.method ?? "", path, auth: req.headers.authorization, body });
@@ -107,9 +107,11 @@ beforeAll(async () => {
       return send(200, next);
     }
     return send(404, { error: { code: "not_found", message: "no" } });
-  });
+  };
+  server = createServer(proving(engine));
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${port}`;
+  recordEngine(home.path, url);
 });
 
 afterAll(async () => {
@@ -308,10 +310,13 @@ describe("taskville import: engine errors", () => {
 
   it("engine not running gives the existing hint and exit 3", async () => {
     const dead = await freePort();
+    // A home with no record, as a stopped engine leaves it.
+    const stopped = tempDir();
+    writeFileSync(join(stopped.path, "token"), "cli-token\n");
     const result = await cli(
       [
         "--home",
-        home.path,
+        stopped.path,
         "--url",
         `http://127.0.0.1:${dead}`,
         "import",
@@ -324,7 +329,9 @@ describe("taskville import: engine errors", () => {
       { cwd: rootAlpha, importPollMs: 5 },
     );
     expect(result.code).toBe(3);
+    expect(result.stderr).toContain("No running engine is recorded");
     expect(result.stderr).toContain("taskville start");
+    stopped.remove();
   });
 });
 
