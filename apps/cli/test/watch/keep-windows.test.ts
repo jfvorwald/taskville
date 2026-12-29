@@ -11,6 +11,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -226,6 +227,7 @@ async function windows(options?: Parameters<typeof rig>[0]) {
     at,
     open,
     scheduler,
+    services,
     win,
     keep,
     record,
@@ -315,6 +317,22 @@ describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
     expect(await on.status()).toMatch(
       /It comes back by itself when you log in[\s\S]*Task Scheduler/,
     );
+  });
+
+  it("takes Node by its real path, where it is reached through a link", async () => {
+    const on = await windows();
+    // As a version manager has it: a folder that is a link to the version in use.
+    const linked = join(on.at.user.path, "current");
+    symlinkSync(join(on.at.user.path, "node"), linked, "junction");
+    const services = { ...on.services, node: join(linked, "bin", "node") };
+
+    const command = on.keep({ services });
+
+    expect(await command.done, command.said.err).toBe(0);
+    expect(on.scheduler.tasks.get(on.name())?.path).toBe(on.at.node);
+    const status = on.win(["status"], { services });
+    expect(await status.done).toBe(0);
+    expect(status.said.out).not.toContain("not the ones this command runs on");
   });
 
   it("puts the rig key into no argument, no file of the task and no output", async () => {
