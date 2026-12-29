@@ -18,7 +18,7 @@ If the engine runs somewhere the app cannot look, such as inside WSL2 while the 
 
 ## In the window
 
-- **Connect a project.** Pick a folder with "Connect a project..." in the menu (Ctrl+O, or Cmd+O on a Mac). The app shows every change to every file before anything is written, and writes only after your yes. On Linux and Windows, Alt shows the menu. This connects Claude Code. For Codex, run `taskville install codex --scope project` in the repository.
+- **Connect a project.** Pick a folder with "Connect a project..." in the menu (Ctrl+O, or Cmd+O on a Mac). The app shows every change to every file before anything is written, and writes only after your yes. On Linux and Windows, Alt shows the menu. This connects Claude Code. For Codex, run `taskville install codex --scope project` in the repository. Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks. With a build, [give the command its name first](#the-taskville-command-of-a-build).
 - **Small window.** 480 by 360 and on top of other windows, with Ctrl+Shift+M or Cmd+Shift+M. "Full window" brings the large one back.
 - **Closing** puts the app away into the tray or menu bar, and it goes on. **Quit** in the tray or in the menu ends it. If your desktop shows no tray icon, start the app again to bring the window back.
 - **The tray icon** shows how many need you. The system tells you when somebody needs you while you are not looking: only that, never a name, a command or anything an agent wrote. You cannot answer from there. A click opens the window.
@@ -46,16 +46,53 @@ What has been run: every step from the start to an answer, on Ubuntu, on Windows
 
 ### On Windows
 
-- **Unpack it in your own user folder**, such as `C:\Users\you\Taskville`. Do not unpack it straight under `C:\` or on another drive: other accounts of the computer may be able to change files there. The app still starts from such a folder, but it refuses to connect a project.
+- **Unpack it in your own user folder**, such as `C:\Users\you\Taskville-win32-x64`. Do not unpack it straight under `C:\` or on another drive: other accounts of the computer may be able to change files there. The app still starts from such a folder, but it refuses to connect a project.
 - **A downloaded build is not signed.** Microsoft says that Windows then shows "Windows protected your PC", and that you have to choose "Run anyway". An organisation can forbid that. [Microsoft's page](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
 - **Smart App Control may block it**, also a build that you made yourself. Microsoft says that it blocks a program that is not signed, unless it already knows the program as good, and that there is no way to let one app through. [Microsoft's questions and answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions).
 
 Neither of the two warnings has been seen here.
 
+### The `taskville` command of a build
+
+A build has no `taskville` on your `PATH`. It brings the command and its own Node. Paste the line for your system into a terminal, and the `taskville` commands below work in that terminal. If your folder is somewhere else, change the path at the start of the line. It is the folder with the program in it.
+
+Linux:
+
+```sh
+T="$HOME/Taskville-linux-x64"; taskville() { "$T/resources/node/bin/node" "$T/resources/app/engine/bin/taskville.js" "$@"; }
+```
+
+macOS:
+
+```sh
+T=/Applications/Taskville.app/Contents/Resources; taskville() { "$T/node/bin/node" "$T/app/engine/bin/taskville.js" "$@"; }
+```
+
+Windows, in PowerShell:
+
+```powershell
+$T = "$HOME\Taskville-win32-x64"; function taskville { & "$T\resources\node\node.exe" "$T\resources\app\engine\bin\taskville.js" @args }
+```
+
+Then go to the repository's folder. To connect Codex:
+
+```sh
+taskville install codex --scope project
+```
+
+Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks.
+
+To remove the hooks:
+
+```sh
+taskville uninstall claude-code --scope project
+taskville uninstall codex --scope project
+```
+
 ### Moving or deleting it
 
 - **Moved the folder?** Connect your projects again. On Linux and macOS, until then the start and the name of a new session are not recorded, but tool calls and requests still are. On Windows the other hooks use a program inside the folder too, so connect again before you rely on the city.
-- **Deleting it?** First run `taskville uninstall claude-code --scope project` in each repository that you connected, and the same with `codex` where you installed that.
+- **Deleting it?** First run `taskville uninstall claude-code --scope project` in each repository that you connected, and the same with `codex` where you installed that. With a build, do this [with its own command](#the-taskville-command-of-a-build), before you delete the folder.
 
 ## If something is off
 

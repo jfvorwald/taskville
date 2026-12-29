@@ -22,6 +22,7 @@ import { listing } from "./pack/listing.ts";
 import { decodePng, encodePng, resize } from "./pack/png.ts";
 import { closed, startAndQuit } from "./proof/closed.ts";
 import { driven, fromOpenFolder, homes } from "./proof/driven.ts";
+import { guideCommands } from "./proof/guide.ts";
 import {
   groups,
   helperForEveryCopy,
@@ -215,6 +216,7 @@ async function main(): Promise<void> {
     sandbox(root);
     const build = layoutOf(root);
     await startAndQuit(build, work);
+    guideCommands(build, work);
     part("A copy that a driver can attach to");
     const open = variant(build, join(work, "driven"), {
       fuses: { runAsNode: true, nodeOptions: true, nodeCliInspect: true },

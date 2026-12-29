@@ -1,0 +1,42 @@
+// The lines of the guide that give a build's command line its name. The proof of a build runs them;
+// this holds them to what a build holds, on every system.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { GUIDE, guideLines, TRUST } from "../../scripts/proof/guide.ts";
+
+const guide = readFileSync(GUIDE, "utf8");
+const installer = readFileSync(
+  new URL("../../../cli/src/commands/install-codex.ts", import.meta.url),
+  "utf8",
+);
+
+describe("the guide's lines for the command of a build", () => {
+  it("run the Node and the command line that the build brings, on each system", () => {
+    const { define } = guideLines(guide);
+    const run = (root: string, node: string) =>
+      new RegExp(`"\\$T/${root}${node}" "\\$T/${root}app/engine/bin/taskville\\.js" "\\$@"`);
+    expect(define.Linux).toMatch(run("resources/", "node/bin/node"));
+    expect(define.macOS).toContain("T=/Applications/Taskville.app/Contents/Resources;");
+    expect(define.macOS).toMatch(run("", "node/bin/node"));
+    expect(define.Windows).toContain(
+      '& "$T\\resources\\node\\node.exe" "$T\\resources\\app\\engine\\bin\\taskville.js" @args',
+    );
+  });
+
+  it("connect Codex and remove the hooks of both tools", () => {
+    expect(guideLines(guide).commands).toEqual([
+      "taskville install codex --scope project",
+      "taskville uninstall claude-code --scope project",
+      "taskville uninstall codex --scope project",
+    ]);
+  });
+
+  it("say what the installer says once it has written Codex's hooks", () => {
+    expect(installer).toContain(TRUST);
+    expect(guide.replaceAll("`", "")).toContain(TRUST);
+  });
+
+  it("are asked for by name where one is missing", () => {
+    expect(() => guideLines("# The desktop app\n")).toThrow("no line for Linux");
+  });
+});
