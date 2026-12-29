@@ -61,7 +61,11 @@ it("real CityRoot lights follow recorded local midnight/noon seeks and return to
   const sun = () => scene?.getObjectByName("lighting-sun") as DirectionalLight | undefined;
   const ambient = () =>
     scene?.getObjectByName("lighting-hemisphere") as HemisphereLight | undefined;
-  await expect.poll(() => sun()?.intensity).toBeCloseTo(wall.sunIntensity, 3);
+  // The lights keep following the clock while we wait, and at dawn and dusk each minute is another
+  // strength, so each look compares with the clock's own state at that moment.
+  const offTheClock = () =>
+    Math.abs((sun()?.intensity ?? Number.NaN) - lightingController.state().sunIntensity);
+  await expect.poll(offTheClock).toBeLessThan(0.0005);
   async function recorded(at: number) {
     await view.rerender(frame("history", at));
     await expect.poll(() => sun()?.intensity).toBeCloseTo(at === noon ? DAY_SUN : NIGHT_SUN, 3);
@@ -72,7 +76,7 @@ it("real CityRoot lights follow recorded local midnight/noon seeks and return to
   await recorded(second);
   await view.rerender(frame("live", null));
   await expect.poll(() => lightingController.getTime()).toBeNull();
-  await expect.poll(() => sun()?.intensity).toBeCloseTo(lightingController.state().sunIntensity, 3);
+  await expect.poll(offTheClock).toBeLessThan(0.0005);
   await recorded(first);
   cleanups.pop();
   await view.unmount();
