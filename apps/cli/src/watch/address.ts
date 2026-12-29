@@ -14,7 +14,10 @@ const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
 const MAX_NAME = 253;
 
 export interface RelayAddress {
-  /** The address as it is shown and kept: what was typed, over https in lower case. */
+  /**
+   * The one spelling of the relay, as it is shown, kept and compared: what was typed, over https
+   * in lower case and without the port 443.
+   */
   url: string;
   host: string;
   port: number;
@@ -41,5 +44,5 @@ export function relayAddress(raw: string): RelayAddress | undefined {
   if (labels.some((label) => label.startsWith("xn--")) || labels.at(-1) === "localhost") {
     return undefined;
   }
-  return { url, host, port, tls: true };
+  return { url: port === 443 ? `https://${host}` : url, host, port, tls: true };
 }

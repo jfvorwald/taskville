@@ -17,7 +17,6 @@ describe("the relay's address", () => {
   it.each([
     ["https://relay.example", "relay.example", 443],
     ["https://relay.example:8443", "relay.example", 8443],
-    ["https://relay.example:443", "relay.example", 443],
     ["https://a.b-2.c9.example:65535", "a.b-2.c9.example", 65535],
     // A label of digits is a name where the last one is not.
     ["https://0x7f.1.example", "0x7f.1.example", 443],
@@ -26,10 +25,13 @@ describe("the relay's address", () => {
     expect(relayAddress(raw)).toEqual({ url: raw, tls: true, host, port });
   });
 
+  // One relay has one spelling: what is kept, shown and compared.
   it.each([
+    ["https://relay.example:443", "https://relay.example"],
+    ["HTTPS://Relay.Example:443", "https://relay.example"],
     ["HTTPS://RELAY.EXAMPLE", "https://relay.example"],
     ["https://Relay.Example:8443", "https://relay.example:8443"],
-  ])("takes %s and shows it lowered, as %s", (raw, url) => {
+  ])("takes %s and shows it as %s", (raw, url) => {
     expect(relayAddress(raw)?.url).toBe(url);
     expect(relayAddress(raw)?.host).toBe("relay.example");
   });

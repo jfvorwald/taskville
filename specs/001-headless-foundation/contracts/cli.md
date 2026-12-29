@@ -87,7 +87,8 @@ is refused in one sentence that does not repeat it: any other `http` or scheme; 
 (a single trailing slash too), a query or a fragment; over `https` an IP address in any spelling,
 `localhost` or a name under it, a name of one label or ending in a dot, anything that is not
 printable ASCII and a punycode (`xn--`) label. Upper case in an `https` address is taken and
-lowered, and only the lowered form is shown, kept and sent to. The engine's own address is refused.
+lowered, and the port 443 is left out: only that form is shown, kept, compared and sent to. The
+engine's own address is refused.
 
 Over `https` the relay's certificate and name are checked against Node's authorities, with TLS 1.2
 or newer, before the first byte of each request; no session is taken up again. Neither
