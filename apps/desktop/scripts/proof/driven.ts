@@ -1,7 +1,7 @@
 // The window, the hooks and the answer, on the copy of the build that a driver can attach to; and
 // the same home used by this copy and by a checkout. Every session and request here is made up.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
@@ -155,7 +155,14 @@ async function connectInWindow(app: ElectronApplication, project: string): Promi
   await until("the window to say it is connected", async () =>
     (await page.getByRole("status").textContent())?.includes("show up in Taskville"),
   );
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // The window may be gone before its click is reported as done.
+  await page
+    .getByRole("button", { name: "Close", exact: true })
+    .click()
+    .catch((error: Error) => {
+      if (!/has been closed/.test(String(error))) throw error;
+    });
+  await until("that window to be gone", () => page.isClosed());
 }
 
 /** Runs an installed hook command as the coding tool does: in a shell, the hook's JSON on stdin. */
@@ -243,19 +250,9 @@ export async function driven(
     const project = join(who.dir, "synthetic-project");
     mkdirSync(project, { mode: 0o700 });
     execFileSync("git", ["init", "-q"], { cwd: project, env: who.env });
-    if (existsSync(join(build.app, "apps/desktop/src/shell/page/connect.html"))) {
-      await connectInWindow(app, project);
-      ok("the project was connected in the app's own window", true);
-    } else {
-      // A build from before that window: what a person with no Node of their own can type.
-      execFileSync(
-        build.node,
-        [join(build.app, "engine/bin/taskville.js"), "init", "--yes", "--home", who.home],
-        { cwd: project, env: who.env, stdio: "pipe" },
-      );
-      ok("`init` ran on the Node and the command line that the build brings", true);
-    }
-    // And what a screen of the app would do.
+    await connectInWindow(app, project);
+    ok("the project was connected in the app's own window", true);
+    // Codex has no window yet: what one would do.
     const url = `http://127.0.0.1:${port}`;
     const install = ["install", "codex", "--scope", "project", "--yes", "--home", who.home];
     install.push("--url", url);
