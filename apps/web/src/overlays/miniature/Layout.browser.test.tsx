@@ -6,6 +6,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { loadMoment } from "../../../../../fixtures/moments/index.ts";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
+import { clickRow } from "../../../test/clickRow.ts";
 import {
   eventLog,
   FakeCityEngine,
@@ -1099,7 +1100,7 @@ it("keeps the card that was clicked where it is while its panel opens", async ()
   await halfWay();
   const before = cornerOf(numbered("1"));
   expect(before).toBeDefined();
-  await userEvent.click(numbered("1") as HTMLElement);
+  await clickRow(() => numbered("1"));
   await vi.waitFor(() => expect(cardText()).toContain("pnpm test -- canopy"), WAIT);
   await frame();
   await frame();
