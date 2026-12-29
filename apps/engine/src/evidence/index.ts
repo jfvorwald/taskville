@@ -5,6 +5,7 @@ export {
   type BodyPart,
   DEFAULT_CAP_BYTES,
   EVICTED_MESSAGE,
+  EVIDENCE_SCHEMA,
   type EvidenceBody,
   EvidenceStore,
   type EvidenceStoreOptions,

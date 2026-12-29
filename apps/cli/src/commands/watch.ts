@@ -15,7 +15,15 @@ import {
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { EngineClient, isAbort, NoToken } from "../client.ts";
-import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
+import {
+  discover,
+  discoverUrl,
+  homeUnusable,
+  type Io,
+  parseCommand,
+  printJson,
+  visible,
+} from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { direct, oneConnection } from "../runtime-info.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
@@ -50,10 +58,11 @@ import {
   writeKept,
 } from "../watch/keep/service.ts";
 import { isWritten, programsCheck, readTask, startDetached } from "../watch/keep/windows.ts";
-import { type Names, readNames, setName } from "../watch/names.ts";
+import { NAMES_FILE, type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
   type Publisher,
+  type PublisherProblem,
   preview,
   problemSentence,
   start,
@@ -68,13 +77,17 @@ import {
 } from "../watch/secrets.ts";
 import {
   asFound,
+  isAhead,
   isFresh,
   lockHolder,
+  lookForSharing,
   ownProcessAlive,
   readRecord,
   removeRecord,
   sharing,
+  type Unread,
   WATCH_LOCK_FILE,
+  WATCH_STATE_FILE,
   type WatchRecord,
   writeRecord,
 } from "../watch/state.ts";
@@ -140,8 +153,33 @@ const fail = (message: string, code: number = EXIT.failure): never => {
 /** A home the door turns away, as a `watch` command says it. */
 const turnedAway = (why: string) => new CliError(EXIT.auth, why);
 
-/** An engine's own text on the terminal, with nothing in it that acts on the terminal. */
-const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");
+/** A failure of the Taskville folder as a `watch` command says it; any other as it was. */
+const ofHome = (home: string, error: unknown): unknown => {
+  const unusable = homeUnusable(home, error);
+  return unusable === undefined ? error : new CliError(EXIT.failure, unusable);
+};
+
+/** A failed write of `file` in the home. A write to an open file names no path. */
+const unwritten = (home: string, file: string, error: unknown): unknown => {
+  const { code, path = join(home, file) } = error as NodeJS.ErrnoException;
+  const unusable = code === undefined ? undefined : homeUnusable(home, { code, path });
+  return unusable === undefined ? error : new CliError(EXIT.failure, unusable);
+};
+
+/** Why a file of the home could not be read. */
+const unreadable = (home: string, unread: Unread): string => {
+  const why = unread.code === undefined ? "" : ` (${unread.code})`;
+  return homeUnusable(home, unread) ?? `${visible(unread.path)} cannot be read${why}`;
+};
+
+/** The chosen names; a folder that cannot be looked into is said so. */
+function namesOf(home: string): Names {
+  try {
+    return readNames(home);
+  } catch (error) {
+    throw ofHome(home, error);
+  }
+}
 
 /**
  * `/health` answers 503 where the engine cannot read its database, with the same body otherwise:
@@ -231,6 +269,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   // Before a preview made without the names that could not be read.
   const refusal = failedHome(io, context.home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
+  // Said of the folder, before what is in it is taken for a record that is not read.
+  lockHolder(context.home, (error) => fail(unreadable(context.home, error)));
   // Whether it can be kept is said first: nothing is asked where it cannot.
   const keep = values.keep === true ? await keeping(io, context.home, relay) : undefined;
   const running = sharing(context.home);
@@ -300,7 +340,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
     } catch (error) {
       if (io.signal?.aborted || isAbort(error)) return notShared(io);
-      throw error;
+      throw ofHome(home, error);
     }
     if (keep === undefined) return await share(io, home, context.given, relay, at);
     // The service takes the lock itself.
@@ -333,7 +373,8 @@ async function takeKeepLock(
   try {
     return await acquireLock(home, { file: KEEP_LOCK_FILE, waitMs, attempt: before });
   } catch (error) {
-    if (ended || !(error instanceof CliError)) throw error;
+    if (ended) throw error;
+    if (!(error instanceof CliError)) throw ofHome(home, error);
     return fail(busy);
   }
 }
@@ -412,7 +453,7 @@ function hasKeyFile(home: string): boolean {
     lstatSync(join(home, RIG_KEY_FILE));
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw ofHome(home, error);
     return false;
   }
 }
@@ -483,7 +524,11 @@ async function keepKey(
     if (moved()) return false;
     stillOn();
   }
-  storeRigKey(home, line, address, { replace });
+  try {
+    storeRigKey(home, line, address, { replace });
+  } catch (error) {
+    throw unwritten(home, RIG_KEY_FILE, error);
+  }
   return true;
 }
 
@@ -502,7 +547,7 @@ async function takeLock(home: string): Promise<() => void> {
   } catch (error) {
     const running = sharing(home);
     if (running !== undefined) alreadyOn(running);
-    if (!(error instanceof CliError)) throw error;
+    if (!(error instanceof CliError)) throw ofHome(home, error);
     return fail(
       `Another \`taskville watch on\` holds ${join(home, WATCH_LOCK_FILE)}; end it, or try again.`,
     );
@@ -1032,7 +1077,15 @@ async function share(
         ...(keptRun ? { kept: true as const } : {}),
       };
     };
-    writeRecord(home, record());
+    // A state that cannot be written ends the sharing: nothing would say that it runs.
+    const write = () => {
+      try {
+        writeRecord(home, record());
+      } catch (error) {
+        throw unwritten(home, WATCH_STATE_FILE, error);
+      }
+    };
+    write();
 
     // Ctrl-C, or the lock gone or another's (`watch off`), or the folder no longer at its path.
     // For a service, its record gone too.
@@ -1067,12 +1120,12 @@ async function share(
       await pause(BEAT_MS);
       if (gone()) break;
       void publisher.look();
-      writeRecord(home, record());
+      write();
     }
     await publisher.stop();
     if (publisher.status().state === "bad_key") {
       // Kept, so that `status` can say why it ended.
-      if (!lost() && readRecord(home)?.run === run) writeRecord(home, record());
+      if (!lost() && readRecord(home)?.run === run) write();
       return EXIT.auth;
     }
     removeOwn();
@@ -1109,10 +1162,12 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   const found = asFound(home);
   const { holder } = found;
   let { record } = found;
+  // A live process that holds the state: not "already off", however old its state looks.
+  const held = record !== undefined && holder === record.pid && ownProcessAlive(holder);
+  // One dated ahead of the clock says nothing of its age, so it is taken for a running one.
+  const beats = (at: number) => isFresh(at) || isAhead(at);
   let running: WatchRecord | undefined =
-    record !== undefined && isFresh(record.at) && holder === record.pid && ownProcessAlive(holder)
-      ? record
-      : undefined;
+    held && record !== undefined && beats(record.at) ? record : undefined;
   // On Windows the record is renamed, not removed: nothing starts from that name, and the check of
   // the home sees the file with its own access list. It is read only after that. Elsewhere each
   // file's owner and mode are checked as it is read.
@@ -1279,16 +1334,17 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
 
     const there = () =>
       record !== undefined && readRecord(home)?.run === record.run && ownProcessAlive(record.pid);
-    const fresh = record !== undefined && isFresh(record.at);
-    if (fresh) {
-      const deadline = Date.now() + OFF_WAIT_MS;
-      while (there() && Date.now() < deadline) await sleep(100);
+    const beating = record !== undefined && beats(record.at);
+    if (beating) {
+      // By the clock that no setting moves.
+      const deadline = performance.now() + OFF_WAIT_MS;
+      while (there() && performance.now() < deadline) await sleep(100);
       refuseElsewhere();
     }
-    const left = fresh && there();
+    const left = beating && there();
     const now = readRecord(home);
     if (!left && (now === undefined || now.run === record?.run)) removeRecord(home);
-    io.stdout(running === undefined ? "Sharing is already off.\n" : "Sharing is off.\n");
+    io.stdout(running === undefined && !held ? "Sharing is already off.\n" : "Sharing is off.\n");
     if (left) {
       io.stdout(
         `The \`taskville watch on\` process (number ${record?.pid}) has not ended yet. It sends nothing more, and ends by itself when it runs again.\n`,
@@ -1546,9 +1602,20 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const { home } = context;
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
-  const running = sharing(home);
-  const last = running === undefined ? readRecord(home) : undefined;
-  const record = running ?? last;
+  // A state dated ahead when first looked at may no longer seem so after the wait for its beat.
+  const looked = Date.now();
+  const { on, record, unread } = await lookForSharing(home, io.signal);
+  // Only a lock that is not there says that there is none.
+  if (unread !== undefined) {
+    fail(`Cannot tell whether this computer is shared: ${unreadable(home, unread)}`);
+  }
+  // Where the date is why it cannot be told more, that is said in one sentence.
+  // The 10 s are for one that runs. Of one that has ended, no time after now is its end.
+  const ahead =
+    record !== undefined &&
+    (on === false
+      ? Math.floor(record.at) > Date.now()
+      : on === undefined && isAhead(record.at, looked));
   // A kept publisher waits for the engine; that no page shows it then says nothing more.
   const waiting =
     readKept(home) !== undefined && record?.problems.includes("engine_unreachable") === true;
@@ -1558,6 +1625,11 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
     code,
     message: problemSentence(code, { home, relay: record?.relay ?? "", keep }),
   }));
+  const unsure =
+    on === undefined && record !== undefined
+      ? `Sharing may be on: process ${record.pid} holds it and has not renewed its state while this looked.`
+      : undefined;
+  const dated = "Its state is dated ahead of this computer's clock.";
   // What was sent is bytes of the safe list; a file written by another hand is made harmless.
   const sent =
     record?.sent === undefined
@@ -1565,10 +1637,15 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
       : { at: record.sent.at, body: visible(record.sent.body) };
 
   // A `watch on` in a terminal is not the service.
-  const back = comingBack(io, home, running?.kept === true);
+  const back = comingBack(io, home, on !== false && record?.kept === true);
   if (context.json) {
+    if (unsure !== undefined) {
+      const message = `${unsure} \`taskville watch off\` ends it for certain.${ahead ? ` ${dated}` : ""}`;
+      problems.push({ code: "not_renewed" as PublisherProblem, message });
+    }
     printJson(io, {
-      sharing: running !== undefined,
+      // Not `false` where that cannot be told: something may still be sending.
+      sharing: on ?? null,
       ...(record === undefined ? {} : { since: record.since, relay: record.relay }),
       ...(record?.answer === undefined ? {} : { answer: record.answer }),
       ...(record?.refusedSince === undefined ? {} : { refusedSince: record.refusedSince }),
@@ -1578,20 +1655,30 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
     });
     return EXIT.ok;
   }
-  if (running !== undefined) {
-    io.stdout(`Sharing is on since ${running.since}, to ${running.relay}.\n`);
-    if (relayAddress(running.relay)?.tls === true) {
-      io.stdout(`This leaves your computer: it is sent to ${running.relay}.\n`);
-    }
-    io.stdout(`${taking(running)}\n`);
+  const leaves = record !== undefined && relayAddress(record.relay)?.tls === true;
+  if (on === true && record !== undefined) {
+    io.stdout(`Sharing is on since ${record.since}, to ${record.relay}.\n`);
+    if (leaves) io.stdout(`This leaves your computer: it is sent to ${record.relay}.\n`);
+    io.stdout(`${taking(record)}\n`);
+  } else if (unsure !== undefined && record !== undefined) {
+    io.stdout(
+      `${unsure}\nIt was on since ${record.since}, to ${record.relay}. \`taskville watch off\` ends it for certain.\n`,
+    );
+    if (leaves) io.stdout(`This leaves your computer: what it sends goes to ${record.relay}.\n`);
+    if (ahead) io.stdout(`${dated}\n`);
   } else {
     io.stdout("Sharing is off.\n");
-    if (last === undefined) {
+    if (record === undefined) {
       io.stdout(back.text);
       return EXIT.ok;
     }
-    const until = new Date(last.at).toISOString();
-    io.stdout(`It last ran from ${last.since} to about ${until}, to ${last.relay}.\n`);
+    const until = ahead ? "" : ` to about ${new Date(record.at).toISOString()}`;
+    io.stdout(`It last ran from ${record.since}${until}, to ${record.relay}.\n`);
+    if (ahead) {
+      io.stdout(
+        "When it ended cannot be told: its state is dated ahead of this computer's clock.\n",
+      );
+    }
   }
   if (record?.refusedSince !== undefined) {
     io.stdout(`The relay's front has refused this computer since ${record.refusedSince}.\n`);
@@ -1626,13 +1713,15 @@ async function saveName(
   try {
     release = await acquireLock(home, { file: NAMES_LOCK_FILE, waitMs: NAMES_WAIT_MS });
   } catch (error) {
-    if (!(error instanceof CliError)) throw error;
+    if (!(error instanceof CliError)) throw ofHome(home, error);
     return fail(
       `Another \`taskville watch name\` holds ${join(home, NAMES_LOCK_FILE)}; try again.`,
     );
   }
   try {
     setName(home, of, chosen);
+  } catch (error) {
+    throw unwritten(home, NAMES_FILE, error);
   } finally {
     release();
   }
@@ -1659,7 +1748,7 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
 
   if (chosen === undefined) {
-    const names = readNames(home);
+    const names = namesOf(home);
     const known = await projects(io, home);
     io.stdout(
       `Main sessions: ${JSON.stringify(names.session ?? "Session")}${

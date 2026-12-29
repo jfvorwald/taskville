@@ -56,7 +56,7 @@ export interface Engine {
   maxStreams: number;
   drainTimeoutMs: number;
   attentionTickMs: number;
-  /** For `createApp({ health })`: database readable and in WAL mode. */
+  /** For `createApp({ health })`: every table of the database readable, and WAL mode. */
   health(): { db: "ok" | "error"; walMode: boolean };
   /** Ends every open stream, then closes the database. Call before closing the HTTP server. */
   close(): void;
@@ -157,6 +157,7 @@ export function bootEngine(options: BootOptions): Engine {
         if (closed) return { db: "error", walMode: false };
         try {
           const wal = storage.journalMode() === "wal";
+          storage.readEveryTable();
           return { db: "ok", walMode: wal };
         } catch {
           return { db: "error", walMode: false };

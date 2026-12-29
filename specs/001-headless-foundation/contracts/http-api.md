@@ -542,7 +542,10 @@ a loopback origin plus the bridge route.
 ### `GET /health`
 
 `200 { "status": "ok", "db": "ok", "walMode": true, "uptimeSeconds", "version" }`;
-`503` with `db: "error"` when the database cannot be read.
+`503` with `db: "error"` when the database cannot be read: each asking reads one row of every table
+of `taskville.db`, so a table that is gone or whose first pages are damaged is noticed. It is not a
+check of the whole file, and it does not look at `evidence.db`. The body names no path and repeats
+no message of the database.
 While `taskville watch on` shares this computer, both also carry `"sharing": { "since", "run" }`: since when, and which run.
 
 **The engine's proof (M13.04).** A `GET /health` with the header `Taskville-Challenge: <43

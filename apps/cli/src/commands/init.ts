@@ -46,7 +46,7 @@ function gitTopLevel(io: Io): Promise<string | undefined> {
 }
 
 /** `base`, or `base-2`, `base-3`, ... when a project already has that ID. */
-function freeId(base: string, taken: Set<string>): string {
+export function freeId(base: string, taken: Set<string>): string {
   const root = base === "" ? "project" : base.slice(0, 55);
   let id = root;
   for (let n = 2; taken.has(id); n += 1) id = `${root}-${n}`;

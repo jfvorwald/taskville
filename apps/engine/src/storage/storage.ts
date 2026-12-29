@@ -6,7 +6,7 @@ import { SqliteArchives } from "./archives.ts";
 import { SqliteCheckpoints } from "./checkpoints.ts";
 import { StorageError } from "./errors.ts";
 import { secureDatabaseFiles } from "./file-mode.ts";
-import { currentSchemaVersion, migrate } from "./migrations.ts";
+import { currentSchemaVersion, migrate, schemaTables } from "./migrations.ts";
 import { SqliteOtlpCost } from "./otlp-cost.ts";
 import { SqlitePairingRecords } from "./pairings.ts";
 import { Database, type Statement } from "./sqlite.ts";
@@ -259,6 +259,7 @@ export class Storage implements StorageReads {
   readonly #db: Database;
   readonly #now: () => Date;
   readonly #stmt: Statements;
+  #everyTable: Statement | undefined;
   #pairings: SqlitePairingRecords | undefined;
   #checkpoints: SqliteCheckpoints | undefined;
   #otlpCost: SqliteOtlpCost | undefined;
@@ -273,6 +274,23 @@ export class Storage implements StorageReads {
   /** The SQLite journal mode; "wal" once opened. */
   journalMode(): string {
     return String(this.#db.prepare("PRAGMA journal_mode").get()?.journal_mode);
+  }
+
+  /**
+   * Reads one row of every table, in one statement, and throws where a table is gone or its
+   * pages cannot be read. Cheap enough to ask for every /health: a few microseconds.
+   */
+  readEveryTable(): void {
+    this.#everyTable ??= this.#db.prepare(
+      `SELECT ${schemaTables()
+        // agent_events has no rowid, and an index of it would answer in its place.
+        .map(
+          (table) =>
+            `EXISTS (SELECT ${table === "agent_events" ? "*" : "1"} FROM ${table} NOT INDEXED)`,
+        )
+        .join(", ")}`,
+    );
+    this.#everyTable.get();
   }
 
   foreignKeys(): boolean {

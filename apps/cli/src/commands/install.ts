@@ -72,9 +72,9 @@ import { checkReplaceable, prepareReplace, windowsHooks } from "./install-window
 // may change, and the diff shows it before anything is written. No write goes ahead that would
 // change anything else (`keepsTheRest`).
 
-const INSTALL_USAGE =
+export const INSTALL_USAGE =
   "taskville install claude-code --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>] [--otel] [--prompt-line]";
-const UNINSTALL_USAGE =
+export const UNINSTALL_USAGE =
   "taskville uninstall claude-code --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>]";
 
 /** The options both installers take; `--otel` is Claude Code's alone. */
