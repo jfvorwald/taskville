@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --max-semi-space-size=8
 // `taskville`: the command-line client and the engine launcher (contracts/cli.md).
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +35,11 @@ searchPathOnly();
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 export type { Io } from "./context.ts";
+
+/** As much of `process.parentPort` as is used here: plain Node has none. */
+interface ParentPort {
+  on(event: "message", listener: (message: { data: unknown }) => void): void;
+}
 
 function readField(file: string, field: string): string | undefined {
   try {
@@ -173,6 +178,12 @@ if (import.meta.main) {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.once(signal, () => controller.abort());
+  // The desktop app's engine is a utility process of Electron's, with a port that only the process
+  // that started it holds. Windows has no signal to ask it to stop with (contracts/desktop.md).
+  const { parentPort } = process as { parentPort?: ParentPort };
+  parentPort?.on("message", ({ data }) => {
+    if (data === "stop") controller.abort();
+  });
   // The reader of a pipe left (`| head`): nobody is there for more output, so stop as for SIGINT.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") throw error;
@@ -335,25 +346,52 @@ export function openerCommand(
 /** How much of the build's stderr is kept: the last 8 KB. */
 const BUILD_STDERR_BYTES = 8192;
 
-/** Builds the web client from the repository root (source checkout only). */
-function buildWeb(): Promise<void> {
+/** Ends a build and everything it started: `pnpm` alone would leave the bundler running. */
+function endBuild(pid: number): void {
+  if (process.platform === "win32") {
+    const root = process.env.SystemRoot ?? "C:\\Windows";
+    spawnSync(`${root}\\System32\\taskkill.exe`, ["/T", "/F", "/PID", String(pid)], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Already ended.
+  }
+}
+
+/** Builds the web client from the repository root (source checkout only); `signal` ends it. */
+function buildWeb(signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("The build was not started"));
+      return;
+    }
     const pnpm = pnpmStart(["--filter", "@taskville/web", "build"]);
     const child = spawn(pnpm.command, pnpm.args, {
       cwd: REPO_ROOT,
       shell: pnpm.shell,
       stdio: ["ignore", "ignore", "pipe"],
+      // A process group of its own, which can be ended as a whole. Windows ends the tree instead.
+      detached: process.platform !== "win32",
     });
+    const end = () => {
+      if (child.pid !== undefined) endBuild(child.pid);
+    };
+    signal?.addEventListener("abort", end, { once: true });
     let stderr = "";
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-BUILD_STDERR_BYTES);
     });
     child.once("error", reject);
-    child.once("close", (code) =>
-      code === 0
-        ? resolve()
-        : reject(Object.assign(new Error(`pnpm build exited with code ${code}`), { stderr })),
-    );
+    child.once("close", (code) => {
+      signal?.removeEventListener("abort", end);
+      if (code === 0) resolve();
+      else reject(Object.assign(new Error(`pnpm build exited with code ${code}`), { stderr }));
+    });
   });
 }
