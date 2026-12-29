@@ -501,6 +501,15 @@ describe("reaching the review card", () => {
   });
 
   it.each([
+    ["1 line", `echo ${"long-word-".repeat(400)}`],
+    ["80 lines", Array.from({ length: 80 }, (_, i) => `echo ${i}`).join("\n")],
+  ])("counts an input that is to be scrolled as %s", async (count, command) => {
+    await mount({ input: () => json(200, held({ toolInput: { command } })) });
+    await vi.waitFor(() => expect(card().textContent).toContain("Scroll to the end"), SETTLE);
+    expect(card().textContent).toContain(`Input: ${count}. Scroll to the end`);
+  });
+
+  it.each([
     [1440, 900, 360, 820],
     [1024, 768, 360, 688],
     [390, 844, 390, 480],

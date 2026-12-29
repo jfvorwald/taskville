@@ -1236,7 +1236,7 @@ function CardBody({
           )}
           {review.box.overflow && text !== null && (
             <p className={styles.hint}>
-              {`Input: ${lineCount} lines. Scroll to the end to enable Allow once.`}
+              {`Input: ${lineCount} ${lineCount === 1 ? "line" : "lines"}. Scroll to the end to enable Allow once.`}
             </p>
           )}
           {review.box.folderCut && text !== null && (
