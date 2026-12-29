@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { planKeep } from "../../src/watch/keep/service.ts";
+import { windowsShown } from "../../src/watch/keep/windows.ts";
 import { sharing } from "../../src/watch/state.ts";
 import { spellings } from "./helpers.ts";
 import { type Rig, rig, WAIT } from "./keep-rig.ts";
@@ -703,7 +704,7 @@ describe("a record that names another place, on Windows", { timeout: 60_000 }, (
     expect(off.said.out + off.said.err).not.toContain("elsewhere");
     // By this home's own name and file, and for the person to judge.
     expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
-    expect(off.said.out).toContain(`del ${join(home, "watch-task.xml")}\n`);
+    expect(off.said.out).toContain(`del ${windowsShown(join(home, "watch-task.xml"))}\n`);
     expect(off.said.out).toContain("look at the task yourself");
     expect(on.scheduler.calls).toEqual([]);
   });
@@ -715,8 +716,8 @@ describe("a record that names another place, on Windows", { timeout: 60_000 }, (
 
     expect(await off.done, off.said.err).toBe(0);
     expect(off.said.out).toContain("is left alone");
-    expect(off.said.out).toContain(`del ${join(home, "watch-task.xml")}\n`);
-    expect(off.said.out).not.toContain(`del ${join(other, "watch-task.xml")}`);
+    expect(off.said.out).toContain(`del ${windowsShown(join(home, "watch-task.xml"))}\n`);
+    expect(off.said.out).not.toContain(`del ${windowsShown(join(other, "watch-task.xml"))}`);
     expect(existsSync(join(other, "watch-task.xml"))).toBe(true);
   });
 
@@ -726,7 +727,7 @@ describe("a record that names another place, on Windows", { timeout: 60_000 }, (
       "leads to a share",
       (on) => {
         const link = join(on.at.user.path, "link");
-        symlinkSync("//other.invalid/share", link);
+        symlinkSync("//other.invalid/share", link, "dir");
         return link;
       },
     ],
