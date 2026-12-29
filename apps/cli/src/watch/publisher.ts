@@ -1,7 +1,7 @@
 // The publisher of the watch-only live view (M12.03): it reads the engine, keeps of it what the
-// safe list allows, and sends that to a relay on this computer. It takes no instruction from the
-// relay. `taskville watch` (M12.05) starts and stops it, and shows beforehand what it would send
-// (`preview`), made by the code that sends it.
+// safe list allows, and sends that to a relay, on this computer or over TLS. It takes no
+// instruction from the relay. `taskville watch` (M12.05) starts and stops it, and shows beforehand
+// what it would send (`preview`), made by the code that sends it.
 //
 // It reads its two secrets from the Taskville home itself (`secrets.ts`), so they are never
 // handed round. The key, the ID secret, what goes into a hash and the state reach no log and no
@@ -18,11 +18,17 @@ import { CliError, EXIT } from "../errors.ts";
 import { type RelayAddress, relayAddress } from "./address.ts";
 import type { Names } from "./names.ts";
 import { type EngineProblem, followEngine } from "./reader.ts";
-import { relayClient } from "./relay.ts";
-import { idSecret, RIG_KEY_FILE, readRigKey } from "./secrets.ts";
-import { type Answer, startSender } from "./sender.ts";
+import { type RelayTrust, relayClient } from "./relay.ts";
+import { idSecret, passInTheClear, RIG_KEY_FILE, readRigKey, rigLine } from "./secrets.ts";
+import { type Answer, ELSEWHERE_MS, startSender } from "./sender.ts";
 
-type RelayProblem = "relay_unreachable" | "relay_refused" | "relay_too_fast" | "bad_key";
+type RelayProblem =
+  | "relay_unreachable"
+  | "relay_unconfirmed"
+  | "relay_refused"
+  | "relay_too_fast"
+  | "bad_key"
+  | "front_refused";
 export type PublisherProblem = EngineProblem | "projection_failed" | "not_shown" | RelayProblem;
 
 /** How long a yes of the engine's holds. It is asked every second, so only a hanging one ends it. */
@@ -38,8 +44,10 @@ const PREVIEW_WAIT_MS = 15_000;
 export interface PublisherOptions {
   /** The Taskville home: the engine's record and token, and the publisher's secrets. */
   home: string;
-  /** `http://127.0.0.1:<port>` or `http://[::1]:<port>`. */
+  /** What `address.ts` allows. */
   relay: string;
+  /** For the tests of a relay over TLS; no command gives it. */
+  trust?: RelayTrust | undefined;
   /**
    * The names the owner chose. No other name is read. A function is asked again before each send,
    * so that a new name takes effect by itself; where it throws, the last names stay.
@@ -70,17 +78,25 @@ export interface PublisherStatus {
   sent?: { at: string; body: string };
   /** The status of the relay's latest answer; absent when none came. */
   answer?: number;
+  /** Since when the front of the relay has refused, with no other answer since. */
+  refusedSince?: string;
   problems: PublisherProblem[];
 }
 
-const relayProblem = (answer: Answer | undefined): RelayProblem =>
-  answer === undefined
-    ? "relay_unreachable"
-    : answer.status === 401
-      ? "bad_key"
-      : answer.status === 429
-        ? "relay_too_fast"
-        : "relay_refused";
+/**
+ * In front of a relay elsewhere stands an edge that lets a rig through with a pass only: it answers
+ * with 403, or sends to its sign-in page. The relay's Worker answers 403 itself where it is asked
+ * under another address than its own.
+ */
+const relayProblem = (answer: Answer | undefined, elsewhere: boolean): RelayProblem => {
+  if (answer === undefined) return "relay_unreachable";
+  const { status } = answer;
+  if (status === 0) return "relay_unconfirmed";
+  if (status === 401) return "bad_key";
+  if (status === 429) return "relay_too_fast";
+  const turnedAway = status === 403 || (status >= 300 && status < 400);
+  return elsewhere && turnedAway ? "front_refused" : "relay_refused";
+};
 
 /** Where to send, or an error: checked before anything is read, shown or sent. */
 function target(home: string, relay: string): RelayAddress {
@@ -89,7 +105,7 @@ function target(home: string, relay: string): RelayAddress {
     // The address is not repeated: what was typed may hold a password.
     throw new CliError(
       EXIT.failure,
-      "The relay must be http://127.0.0.1:<port> or http://[::1]:<port>",
+      "The relay must be https://<name> with a port if need be, or on this computer http://127.0.0.1:<port> or http://[::1]:<port>, with nothing after it",
     );
   }
   // The engine would be given the rig's key. Its record counts also when that engine is gone, as
@@ -188,18 +204,34 @@ export function problemSentence(
       "The engine is of another version than this command, so nothing is sent: restart it from the same checkout.",
     projection_failed:
       "What the engine holds could not be turned into what may be sent, so nothing is sent: update Taskville, and report it if it stays.",
-    relay_unreachable: `The relay does not answer: see that it runs at ${relay}; sharing tries again by itself.`,
+    relay_unreachable:
+      relayAddress(relay)?.tls === true
+        ? `The relay does not answer, or its certificate is not good, so nothing is sent: check the address ${relay} and the network; sharing tries again by itself.`
+        : `The relay does not answer: see that it runs at ${relay}; sharing tries again by itself.`,
+    relay_unconfirmed: `The relay gave no answer, so it could not be confirmed that it took what was sent: sharing tries again by itself. ${
+      relayAddress(relay)?.tls === true
+        ? `Check the address ${relay}, the network and the relay's certificate.`
+        : `See that the relay runs at ${relay}, and check the network.`
+    }`,
     relay_refused:
       "The relay does not take what is sent: it is probably of another version, so update both.",
     relay_too_fast: "The relay asks for fewer sends: sharing waits and goes on by itself.",
-    bad_key: `The relay refused this computer's key, so nothing more is sent: make a new one with the relay's \`add\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on\`.`,
+    bad_key: `The relay refused this computer's key, so nothing more is sent: make a new one with the relay's \`add\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on --relay ${relay}\`.`,
+    front_refused: `The relay's front refused this computer, so nothing new is taken, and what it took last is shown for 45 seconds at most: the pass for machines is missing, wrong or cancelled, or the relay is set up for another address than ${relay}. Sharing goes on trying, after 10 refusals once every 5 minutes. For a new line, run \`taskville watch off\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on --relay ${relay}\` with a new line.`,
   };
   return sentences[code];
 }
 
 /** Starts publishing. Throws, before anything is sent, on an address or a key it cannot use. */
-export function start({ home, relay, names, allowed, shows, leaves, log }: PublisherOptions) {
-  const client = relayClient(target(home, relay), readRigKey(home));
+export function start(options: PublisherOptions) {
+  const { home, relay, names, allowed, shows, leaves, log, trust } = options;
+  const address = target(home, relay);
+  // The stored line was checked as it was read.
+  const rig = rigLine(readRigKey(home, address)) as NonNullable<ReturnType<typeof rigLine>>;
+  if (!address.tls && rig.pass !== undefined) {
+    throw passInTheClear(`remove ${join(home, RIG_KEY_FILE)} and give the rig key alone`);
+  }
+  const client = relayClient(address, rig, trust);
   const project = projector(home);
   const chosen = typeof names === "function" ? names : () => names;
   let used: Names = { projects: {} };
@@ -218,6 +250,7 @@ export function start({ home, relay, names, allowed, shows, leaves, log }: Publi
   let phase: PublisherStatus["state"] = "running";
   let sent: PublisherStatus["sent"];
   let answered: number | undefined;
+  let refusedSince: string | undefined;
 
   const reading = new AbortController();
   let changed = true;
@@ -297,20 +330,29 @@ export function start({ home, relay, names, allowed, shows, leaves, log }: Publi
   let attempted = false;
   const sender = startSender({
     source,
+    changeMs: address.tls ? ELSEWHERE_MS : undefined,
+    turnedAway: (answer) => relayProblem(answer, address.tls) === "front_refused",
     send: (body) => {
       attempted = true;
       return client.put(body, giveUp.signal);
     },
     answered: (answer, body) => {
       // A send that `stop` cut off says nothing about the relay.
-      if (answer === undefined && giveUp.signal.aborted) return;
-      answered = answer?.status;
+      if (!answer?.status && giveUp.signal.aborted) return;
+      answered = answer?.status || undefined;
+      // A send without an answer leaves it as it was.
+      if (answered !== undefined) {
+        refusedSince =
+          relayProblem(answer, address.tls) === "front_refused"
+            ? (refusedSince ?? new Date().toISOString())
+            : undefined;
+      }
       if (answer?.status === 204) {
         sent = { at: new Date().toISOString(), body };
         problem("relay", undefined);
         return;
       }
-      problem("relay", relayProblem(answer));
+      problem("relay", relayProblem(answer, address.tls));
       if (answer?.status === 401) {
         phase = "bad_key";
         reading.abort();
@@ -357,12 +399,13 @@ export function start({ home, relay, names, allowed, shows, leaves, log }: Publi
       return ending;
     },
     status: (): PublisherStatus => ({
-      relay,
+      relay: address.url,
       since,
       state: phase,
       engine: phase === "running" && reader.whole() ? "following" : "not_following",
       ...(sent === undefined ? {} : { sent }),
       ...(answered === undefined ? {} : { answer: answered }),
+      ...(refusedSince === undefined ? {} : { refusedSince }),
       // An answer that is late holds the sends before it is given up, and that is said too.
       problems: [
         ...problems.values(),

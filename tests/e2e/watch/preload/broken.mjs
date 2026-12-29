@@ -15,18 +15,21 @@ const CHANGES = {
   ],
   // The key goes in a second header, and a route the plan does not have is asked.
   "apps/cli/src/watch/relay.ts": [
-    ["Authorization: `Bearer ${key}`,", (line) => `${line} "X-Debug": key,`],
+    [
+      'sent.setHeader("Authorization", `Bearer ${key}`);',
+      (line) => `${line} sent.setHeader("X-Debug", key);`,
+    ],
     [
       "sent.end(body);",
       (line) =>
-        `${line} if (method === "PUT") request({ host, port, path: "/v1/debug", agent }).on("error", () => {}).on("response", (r) => r.destroy()).end();`,
+        `${line} if (method === "PUT") open({ host, port, path: "/v1/debug" }).on("error", () => {}).on("response", (r) => r.destroy()).end();`,
     ],
   ],
   // The publisher prints what it sends, and its key.
   "apps/cli/src/watch/publisher.ts": [
     [
       "sent = { at: new Date().toISOString(), body };",
-      (line) => `${line} console.log(body, readRigKey(home));`,
+      (line) => `${line} console.log(body, rig.key);`,
     ],
   ],
   // The relay logs what it takes and the key it came with, and writes both into its folder.

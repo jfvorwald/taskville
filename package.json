@@ -15,6 +15,7 @@
     "perf": "node tests/perf/run.ts",
     "perf:unit": "node --test tests/perf/",
     "release": "node scripts/release/src/main.ts",
+    "release:watch": "node scripts/release/src/watch-main.ts",
     "test:release": "vitest run --root scripts/release",
     "test:release:install": "node tests/e2e/release/clean-install.ts",
     "rehearse:watch": "exec node tests/e2e/watch/main.ts",
