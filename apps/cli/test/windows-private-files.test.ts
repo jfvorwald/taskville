@@ -33,6 +33,7 @@ const temp = () => {
   return dir.path;
 };
 const SENTENCE = /does not start.*cannot check who may open/;
+const UNCONFIRMED = "cannot confirm that sharing stopped";
 
 describe.runIf(process.platform !== "win32")("on Windows without the tool that checks", () => {
   it("start and serve refuse before they write or build anything", async () => {
@@ -81,14 +82,15 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
       expect([result.code, result.stdout]).toEqual([5, ""]);
       expect(result.stderr).toMatch(SENTENCE);
     }
-    // Off still ends the sharing.
+    // Off still ends the sharing, and does not say "off" of a path it cannot check.
     const off = await cli(["watch", "off", "--home", home], { platform: "win32" });
-    expect([off.code, off.stdout, existsSync(lock)]).toEqual([0, "Sharing is off.\n", false]);
+    expect([off.code, off.stdout, existsSync(lock)]).toEqual([5, "", false]);
+    expect(off.stderr).toContain(UNCONFIRMED);
     expect(off.stderr).toMatch(SENTENCE);
-    // A home that is not there holds nothing.
+    // Nor of a place where nothing is: the way there is not checked either.
     const none = join(home, "none");
     const absent = await cli(["watch", "status", "--home", none], { platform: "win32" });
-    expect([absent.code, absent.stdout.split("\n")[0]]).toEqual([0, "Sharing is off."]);
+    expect([absent.code, absent.stdout]).toEqual([5, ""]);
   });
 
   it("`watch off` ends all the same where the state cannot be removed", async () => {
@@ -100,7 +102,8 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
 
     const off = await cli(["watch", "off", "--home", home], { platform: "win32" });
 
-    expect([off.code, off.stdout, existsSync(lock)]).toEqual([0, "Sharing is off.\n", false]);
+    expect([off.code, off.stdout, existsSync(lock)]).toEqual([5, "", false]);
+    expect(off.stderr).toContain(UNCONFIRMED);
     expect(off.stderr).toMatch(SENTENCE);
   });
 
@@ -172,6 +175,7 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
       const result = await off(home);
       expect([result.code, result.stdout], home).toEqual([5, ""]);
       expect(result.stderr, home).toContain("is a link that leads nowhere");
+      expect(result.stderr, home).toContain(UNCONFIRMED);
     }
     expect(existsSync(join(root, "moved", "home", "watch.lock"))).toBe(true);
   });
@@ -200,7 +204,7 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
 
     const result = await off(home);
 
-    expect([result.code, result.stdout]).toEqual([0, "Sharing is off.\n"]);
+    expect([result.code, result.stdout]).toEqual([5, ""]);
     expect(readdirSync(home)).toEqual(["watch-state.json"]);
   });
 

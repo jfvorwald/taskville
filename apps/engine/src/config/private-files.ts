@@ -12,15 +12,16 @@
 //
 // Access lists mean what they say only on a local drive that keeps them, so a home on a share or
 // on FAT is refused, as is a home that is itself a link. A link above the home is followed first,
-// and the real folder is judged and used. The folders above it, up to the drive, must not let
-// another account rename or replace what is on the way (adding to them is fine), and none may
-// still be a link or a mounted drive. Not checked:
-// what is added while Taskville runs (the next start or `watch` command sees it). Backup
-// Operators can read past any access list.
+// and the real folder is used. Judged are the folders above that one, up to the drive, and every
+// folder and link on the path as it was given: none may let another account rename or replace what
+// is on the way, or point a link elsewhere, and only a link of the path as given may be one. The
+// folder that holds the home must not let another account add folders either; further up that is
+// fine. Not checked: what is added while Taskville runs (the next start or `watch` command sees
+// it). Backup Operators can read past any access list.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { basename, dirname, join, parse, resolve, sep } from "node:path";
 
 /** Runs a script and returns what it printed, or undefined when it could not be run to its end. */
 export type RunPowerShell = (script: string, env: Record<string, string>) => string | undefined;
@@ -45,6 +46,12 @@ const INHERIT_ONLY = 0x08;
 const DELETE = 0x10000;
 /** Delete what is below, delete, change the list, take ownership, or everything. */
 const REPLACES = 0x40 | DELETE | 0x40000 | 0x80000 | 0x10000000;
+/** Write data or attributes, or the generic right to write: each can give a link another target. */
+const REPOINTS = 0x2 | 0x100 | 0x40000000;
+/** Make a folder in it, by its own right or the generic one. */
+const ADDS_FOLDERS = 0x4 | 0x40000000;
+/** A link may lead to a link: this many are followed. */
+const MAX_LINKS = 32;
 const TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
@@ -149,7 +156,7 @@ $out.Flush()
 `;
 
 /** The Windows PowerShell of the system folder, never one found on PATH. */
-const runPowerShell: RunPowerShell = (script, env) => {
+export const runPowerShell: RunPowerShell = (script, env) => {
   const root = process.env.SystemRoot;
   if (root === undefined || root === "") return undefined;
   const inherited = Object.entries(process.env).filter(
@@ -269,17 +276,40 @@ function driveProblem(home: string, drive: Report["drive"]): string | undefined 
   return `Taskville does not start: ${home} is on a drive formatted as ${drive.format}, which keeps no access lists, so anybody who reaches the drive can read it. Use a folder on a local NTFS drive.`;
 }
 
+/** Who else has one of `rights` on a folder itself; a folder with no list gives all to everybody. */
+function other(
+  entries: Entry[] | undefined,
+  trusted: ReadonlySet<string>,
+  rights: number,
+): string | undefined {
+  if (entries === undefined) return EVERYONE;
+  return entries.find(
+    (entry) =>
+      entry.kind !== "D" &&
+      (entry.flags & INHERIT_ONLY) === 0 &&
+      (entry.mask & rights) !== 0 &&
+      !trusted.has(entry.sid) &&
+      !PLACEHOLDERS.includes(entry.sid),
+  )?.sid;
+}
+
 /**
- * Why a folder above the home would let somebody else put another folder where the home is, or
- * undefined. Adding to it does not.
+ * Why a folder or link on the way to the home would let somebody else put another folder where the
+ * home is, or undefined. `links` are those of the path as it was given.
  */
-function aboveProblem(home: string, { me, above }: Report): string | undefined {
+function aboveProblem(
+  home: string,
+  { me, above }: Report,
+  links: ReadonlySet<string>,
+): string | undefined {
   const trusted = new Set([me, SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER]);
-  const elsewhere = `and the Taskville folder ${home} is below it. Use a folder in your own user profile, or a new folder directly below the drive.`;
+  const own = "Use a folder in your own user profile.";
+  const elsewhere = `and the Taskville folder ${home} is below it. ${own}`;
   for (const folder of above) {
     const no = `Taskville does not start: ${folder.path}`;
+    const link = links.has(folder.path);
     // Followed before the check, so one seen here turned into a link or a mounted drive since.
-    if (folder.link) {
+    if (folder.link && !link) {
       return `${no} is a link or a mounted drive, and what it leads to is not checked, ${elsewhere}`;
     }
     if (!trusted.has(folder.owner)) {
@@ -287,33 +317,28 @@ function aboveProblem(home: string, { me, above }: Report): string | undefined {
     }
     // The root of a drive cannot be deleted or renamed, whatever its list says.
     const root = dirname(folder.path) === folder.path;
-    const rights = root ? REPLACES & ~DELETE : REPLACES;
-    const other =
-      folder.entries === undefined
-        ? EVERYONE
-        : folder.entries.find(
-            (entry) =>
-              entry.kind !== "D" &&
-              (entry.flags & INHERIT_ONLY) === 0 &&
-              (entry.mask & rights) !== 0 &&
-              !trusted.has(entry.sid) &&
-              !PLACEHOLDERS.includes(entry.sid),
-          )?.sid;
-    if (other !== undefined) {
-      return `${no} lets another account (${other || "not named"}) rename or replace what is in it, ${elsewhere}`;
+    const rights = (root ? REPLACES & ~DELETE : REPLACES) | (link ? REPOINTS : 0);
+    const replaces = other(folder.entries, trusted, rights);
+    if (replaces !== undefined) {
+      const who = `another account (${replaces || "not named"})`;
+      return link
+        ? `${no} is a link that ${who} may point elsewhere, ${elsewhere}`
+        : `${no} lets ${who} rename or replace what is in it, ${elsewhere}`;
+    }
+    // Once the home was moved away, such an account makes it anew, and the hooks run what lies there.
+    const adds = folder.path === dirname(home) && other(folder.entries, trusted, ADDS_FOLDERS);
+    if (typeof adds === "string") {
+      return `${no} lets another account (${adds || "not named"}) add folders, so it could make the Taskville folder ${home} anew once that was moved away. ${own}`;
     }
   }
   return undefined;
 }
 
-/** Why the reported folder breaks the rule, as the sentence to show, or undefined. */
-function judge(home: string, report: Report): string | undefined {
-  const { me, drive, items } = report;
-  const unfit = driveProblem(home, drive) ?? aboveProblem(home, report);
-  if (unfit !== undefined) return unfit;
+/** Why the folder or what is in it breaks the rule, as the sentence to show, or undefined. */
+function judge(home: string, { me, items }: Report): string | undefined {
   const allowed = new Set([me, SYSTEM, ADMINISTRATORS]);
   // No command to close it: one that resets a list hands the tokens to whoever the parent lets in.
-  const anew = `Move ${home} away; Taskville makes a new one.`;
+  const anew = `Uninstall the hooks first (\`taskville uninstall claude-code\`, \`taskville uninstall codex\`), then move ${home} away; Taskville makes a new one.`;
   for (const item of items) {
     const at = `${home}${item.path}`;
     const no = `Taskville does not start: ${at}`;
@@ -351,6 +376,65 @@ function foldersAbove(folder: string): string[] {
 }
 
 const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/**
+ * Every folder and link that `path` passes through as it is written, and that what each link names
+ * passes through, as far as it is there. Resolving shows only where the links end: one of them that
+ * another account may point elsewhere would lead somewhere else later.
+ */
+function passedThrough(path: string): { passed: string[]; links: string[] } {
+  const passed: string[] = [];
+  const links: string[] = [];
+  let todo: string | undefined = path;
+  try {
+    // Nothing is looked up on a share.
+    for (let hops = 0; todo !== undefined && !SHARE.test(todo) && hops <= MAX_LINKS; hops++) {
+      let at = parse(todo).root;
+      const names: string[] = todo.slice(at.length).split(sep).filter(Boolean);
+      todo = undefined;
+      passed.push(at);
+      for (const [i, name] of names.entries()) {
+        const step = join(at, name);
+        const found = lstatSync(step, { throwIfNoEntry: false });
+        if (found === undefined) break;
+        passed.push(step);
+        if (found.isSymbolicLink()) {
+          links.push(step);
+          todo = join(resolve(at, readlinkSync(step)), ...names.slice(i + 1));
+          break;
+        }
+        at = step;
+      }
+    }
+  } catch {
+    // What cannot be looked at ends the way here; what was passed is still judged.
+  }
+  return { passed, links };
+}
+
+/** The paths as given that led to each folder in use: their folders and links are judged with it. */
+const givenAs = new Map<string, Set<string>>();
+
+function remember(folder: string, given: string): void {
+  if (folder !== given) givenAs.set(folder, (givenAs.get(folder) ?? new Set()).add(given));
+}
+
+/**
+ * What is judged above `folder`, and which of it may be a link. `make`: the run makes whatever is
+ * missing on the way first, so all of it is judged; without, what is there.
+ */
+function wayTo(folder: string, make: boolean): { above: string[]; links: Set<string> } {
+  const all = foldersAbove(folder);
+  const above = new Set(make || exists(folder) ? all : all.filter(exists));
+  const links = new Set<string>();
+  for (const given of givenAs.get(folder) ?? []) {
+    const way = passedThrough(dirname(given));
+    for (const path of way.passed) above.add(path);
+    for (const path of way.links) links.add(path);
+  }
+  above.delete(folder);
+  return { above: [...above], links };
+}
 
 /**
  * The folder as it is really reached: the nearest folder on the way that exists is resolved, so
@@ -403,8 +487,11 @@ const leadsNowhere = (link: string) =>
 /** The home as Taskville uses it: on Windows the real folder behind any link above it. */
 export function usedHome(home: string, platform: string = process.platform): string {
   if (platform !== "win32" || SHARE.test(home)) return home;
-  const at = reached(resolve(home));
-  return "folder" in at ? at.folder : home;
+  const given = resolve(home);
+  const at = reached(given);
+  if (!("folder" in at)) return home;
+  remember(at.folder, given);
+  return at.folder;
 }
 
 /** Where to check, or why nothing is checked: a share, by its name or behind a link. */
@@ -414,9 +501,12 @@ function whereToCheck(
 ): { folder: string } | { problem: string } {
   // Nothing is looked up or made on a share.
   if (SHARE.test(home)) return { problem: onNetwork(home) };
-  const at = reached(resolve(home), options.realpath);
+  const given = resolve(home);
+  const at = reached(given, options.realpath);
   if ("broken" in at) return { problem: leadsNowhere(at.broken) };
-  return SHARE.test(at.folder) ? { problem: onNetwork(at.folder) } : at;
+  if (SHARE.test(at.folder)) return { problem: onNetwork(at.folder) };
+  remember(at.folder, given);
+  return at;
 }
 
 interface Look {
@@ -439,20 +529,46 @@ function look(folder: string, { make, above }: Look, run: RunPowerShell): Report
   );
 }
 
-/** The whole rule for a folder that is there, or that is to be made. */
-function inspect(folder: string, make: boolean, run: RunPowerShell): string | undefined {
-  const report = look(folder, { make, above: foldersAbove(folder) }, run);
+const unanswered = (folder: string) =>
+  `Taskville does not start: it cannot check who may open ${folder}, because Windows PowerShell did not answer in full. It does not run with files it cannot check.`;
+
+/** Why a folder fails; `way` when it is the way to it, and not what is in it. */
+interface Verdict {
+  problem?: string | undefined;
+  way?: string | undefined;
+}
+
+/** The way to a folder: the report, or why it cannot be trusted. */
+function judgeWay(folder: string, make: boolean, run: RunPowerShell): Report | string {
+  const { above, links } = wayTo(folder, make);
+  const report = look(folder, { make, above }, run);
   if (typeof report === "string") return report;
+  return driveProblem(folder, report.drive) ?? aboveProblem(folder, report, links) ?? report;
+}
+
+/** The whole rule for a folder that is there, or that is to be made. */
+function inspect(folder: string, make: boolean, run: RunPowerShell): Verdict {
+  const report = judgeWay(folder, make, run);
+  if (typeof report === "string") return { problem: report, way: report };
   const problem = judge(folder, report);
   // The folder itself is the first item; without it nothing was checked.
   if (problem === undefined && report.items[0]?.path !== "") {
-    return `Taskville does not start: it cannot check who may open ${folder}, because Windows PowerShell did not answer in full. It does not run with files it cannot check.`;
+    return { problem: unanswered(folder), way: unanswered(folder) };
   }
-  return problem;
+  return { problem };
 }
 
 /** What this process found for each home, so that reading a file does not start PowerShell. */
-const found = new Map<string, string | undefined>();
+const found = new Map<string, Verdict>();
+
+function verdict(folder: string, options: PrivateOptions): Verdict {
+  let known = options.fresh === true ? undefined : found.get(folder);
+  if (known === undefined) {
+    known = inspect(folder, false, options.run ?? runPowerShell);
+    found.set(folder, known);
+  }
+  return known;
+}
 
 /**
  * Why the files in the home, which exists, cannot be kept private, or undefined. On Windows it is
@@ -461,23 +577,31 @@ const found = new Map<string, string | undefined>();
 export function privateHomeProblem(home: string, options: PrivateOptions = {}): string | undefined {
   if ((options.platform ?? process.platform) !== "win32") return undefined;
   const at = whereToCheck(home, options);
-  if ("problem" in at) return at.problem;
-  const { folder } = at;
-  if (options.fresh === true || !found.has(folder)) {
-    found.set(folder, inspect(folder, false, options.run ?? runPowerShell));
-  }
-  return found.get(folder);
+  return "problem" in at ? at.problem : verdict(at.folder, options).problem;
 }
 
 /**
- * As `privateHomeProblem`, and undefined where nothing is there at all. A link that leads nowhere,
- * at the home or above it, is something: its files would read as absent.
+ * On Windows, why the way to the home cannot be trusted, or undefined, whatever the home holds and
+ * also where nothing is there. Another account could have put another folder where the path leads.
+ */
+export function untrustedWay(home: string, options: PrivateOptions = {}): string | undefined {
+  if ((options.platform ?? process.platform) !== "win32") return undefined;
+  const at = whereToCheck(home, options);
+  if ("problem" in at) return at.problem;
+  if (exists(at.folder)) return verdict(at.folder, options).way;
+  const report = judgeWay(at.folder, false, options.run ?? runPowerShell);
+  return typeof report === "string" ? report : undefined;
+}
+
+/**
+ * As `privateHomeProblem`, and where nothing is there, the check of the way alone. A link that
+ * leads nowhere, at the home or above it, is something: its files would read as absent.
  */
 export function presentHomeProblem(home: string, options: PrivateOptions = {}): string | undefined {
   if ((options.platform ?? process.platform) !== "win32") return undefined;
   const at = whereToCheck(home, options);
   if ("problem" in at) return at.problem;
-  return exists(at.folder) ? privateHomeProblem(home, options) : undefined;
+  return exists(at.folder) ? privateHomeProblem(home, options) : untrustedWay(home, options);
 }
 
 /**
@@ -491,15 +615,10 @@ export function openPrivateHome(home: string, options: PrivateOptions = {}): str
   const { folder } = at;
   if (exists(folder)) return privateHomeProblem(home, options);
   const run = options.run ?? runPowerShell;
-  let nearest = dirname(folder);
-  while (!exists(nearest) && dirname(nearest) !== nearest) nearest = dirname(nearest);
-  // Before anything is made: the folder that will hold the home, and those above it.
-  const report = look(folder, { above: [nearest, ...foldersAbove(nearest)] }, run);
-  const before =
-    typeof report === "string"
-      ? report
-      : (driveProblem(folder, report.drive) ?? aboveProblem(folder, report));
-  if (before !== undefined) return before;
-  found.set(folder, inspect(folder, true, run));
-  return found.get(folder);
+  // Before anything is made: the folder that will hold the home, and the way to it.
+  const before = judgeWay(folder, false, run);
+  if (typeof before === "string") return before;
+  const made = inspect(folder, true, run);
+  found.set(folder, made);
+  return made.problem;
 }

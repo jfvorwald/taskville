@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
-import { resolveHome } from "@taskville/engine/src/config/home.ts";
+import { givenHome } from "@taskville/engine/src/config/home.ts";
+import { usedHome } from "@taskville/engine/src/config/private-files.ts";
 import { DEFAULT_URL, EngineClient, readToken } from "./client.ts";
 import { CliError, EXIT } from "./errors.ts";
 
@@ -129,7 +130,10 @@ export const GLOBAL: Options = {
 export interface Context {
   io: Io;
   home: string;
-  url: string;
+  /** The home's path as it was given, where `home` is the folder it led to. */
+  given: string;
+  /** The engine's address, looked for in the home when first asked for. */
+  readonly url: string;
   json: boolean;
   client(): EngineClient;
 }
@@ -168,12 +172,8 @@ export function parseCommand(io: Io, args: string[], options: Options, usage: st
   } catch (error) {
     throw new CliError(EXIT.failure, `${(error as Error).message}\nUsage: ${usage}`);
   }
-  const home = resolveHome({
-    flag: values.home as string | undefined,
-    env: io.env,
-    cwd: io.cwd,
-    platform: io.platform,
-  });
+  const given = givenHome({ flag: values.home as string | undefined, env: io.env, cwd: io.cwd });
+  const home = usedHome(given, io.platform);
   const explicit = (values.url as string | undefined) ?? io.env.TASKVILLE_URL;
   if (explicit !== undefined && !isLoopbackUrl(explicit)) {
     // The engine listens on loopback only; never send the CLI token anywhere else.
@@ -182,13 +182,21 @@ export function parseCommand(io: Io, args: string[], options: Options, usage: st
       `The engine URL must be http://127.0.0.1:<port> or http://localhost:<port>, got ${JSON.stringify(explicit)}.\nUsage: ${usage}`,
     );
   }
-  const url = explicit ?? discoverUrl(io, home) ?? DEFAULT_URL;
+  // Not part of parsing: finding it opens a file of the home, which may not have passed its check.
+  let address: string | undefined;
+  const url = () => {
+    address ??= explicit ?? discoverUrl(io, home) ?? DEFAULT_URL;
+    return address;
+  };
   const context: Context = {
     io,
     home,
-    url,
+    given,
+    get url() {
+      return url();
+    },
     json: values.json === true,
-    client: () => new EngineClient({ url, token: readToken(home), signal: io.signal }),
+    client: () => new EngineClient({ url: url(), token: readToken(home), signal: io.signal }),
   };
   return { values, context };
 }
