@@ -10,7 +10,7 @@ import { MAX_BATCH_BYTES, type StoredEnvelope } from "@taskville/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drained, type Io } from "../src/context.ts";
 import { run } from "../src/main.ts";
-import { cli, freePort, startServe, tempDir } from "./helpers.ts";
+import { cli, freePort, proving, recordEngine, startServe, tempDir } from "./helpers.ts";
 
 // M11.11 (#579): `taskville events follow --all`, every project on one connection. A scripted
 // engine stands in where the order of drops and gaps matters; the last test uses the real one.
@@ -58,7 +58,8 @@ function fakeEngine(connections: Connection[]) {
   const requests: string[] = [];
   const open = new Set<ServerResponse>();
   let next = 0;
-  const server: Server = createServer((req, res) => {
+  const server: Server = createServer(
+    proving((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     requests.push(`${url.pathname}${url.search}`);
     if (url.pathname === "/v1/attention/events") {
@@ -92,7 +93,8 @@ function fakeEngine(connections: Connection[]) {
         nextCursor: last < to ? String(last + 1) : null,
       }),
     );
-  });
+    }),
+  );
   return {
     requests,
     /** City connections whose response is still open. */
@@ -173,13 +175,8 @@ async function scripted(connections: Connection[], flags?: string[], io?: Partia
   const engine = fakeEngine(connections);
   const url = await engine.listen();
   cleanup.push(() => engine.close());
-  recordEngine(url);
+  recordEngine(home.path, url);
   return { engine, ...follow(url, flags, home.path, io) };
-}
-
-/** Records a live engine in the home, as `serve` does. */
-function recordEngine(url: string): void {
-  writeFileSync(join(home.path, "engine.json"), JSON.stringify({ url, pid: process.pid }));
 }
 
 /** Waits long enough for anything wrongly repeated to show up. */
@@ -337,7 +334,7 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     const run_ = follow(url, ["--json"], home.path, { isAlive: () => alive });
     await vi.waitFor(() => expect(run_.out.stderr).toMatch(/Following 1 projects/));
     alive = false;
@@ -358,7 +355,7 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     let checks = 0;
     const run_ = follow(url, ["--json"], home.path, { isAlive: () => checks++ === 0 });
     expect(await run_.exited).toBe(3);
@@ -374,7 +371,7 @@ describe("taskville events follow --all", () => {
     const url = await engine.listen();
     cleanup.push(() => engine.close());
     if (code !== undefined) {
-      recordEngine(url);
+      recordEngine(home.path, url);
       const kill = vi.spyOn(process, "kill").mockImplementation(() => {
         throw Object.assign(new Error(code), { code });
       });
@@ -397,7 +394,7 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     const run_ = follow(url.replace("127.0.0.1", "LOCALHOST"));
     await run_.until(2);
     expect(run_.printed()).toEqual(["a 5", "a 6"]);
@@ -428,7 +425,7 @@ describe("taskville events follow --all", () => {
     ]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
-    recordEngine(url);
+    recordEngine(home.path, url);
     const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
     const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
     const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -568,7 +565,7 @@ describe("taskville events follow --all", () => {
       ]);
       const url = await engine.listen();
       cleanup.push(() => engine.close());
-      recordEngine(url);
+      recordEngine(home.path, url);
       const seen: string[] = [];
       const proxy = createServer((req, res) => {
         // A proxied request names its host. Tools on this machine ask new local ports for `/`.
@@ -628,7 +625,7 @@ describe("taskville events follow --all", () => {
       const engine = fakeEngine([{ frames: [registry(project("a", 1)), big], ending: "hold" }]);
       const url = await engine.listen();
       cleanup.push(() => engine.close());
-      recordEngine(url);
+      recordEngine(home.path, url);
       const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
       const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
       const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "ignore"] });

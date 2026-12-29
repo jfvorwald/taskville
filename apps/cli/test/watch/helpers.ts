@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { REDUCER_VERSION, replay } from "@taskville/domain/reducer";
 import type { StoredEnvelope } from "@taskville/protocol";
 import { loadMoment } from "../../../../fixtures/moments/index.ts";
-import { freePort, startServe, tempDir } from "../helpers.ts";
+import { freePort, proving, recordEngine, startServe, tempDir } from "../helpers.ts";
 
 export const rigKey = (): string => `tvw_${randomBytes(32).toString("base64url")}`;
 
@@ -224,8 +224,10 @@ export async function between(engine: TestEngine, change: Change = {}) {
   const asked: { method: string; path: string; headers: IncomingHttpHeaders }[] = [];
   /** Answers the publisher still holds on to, of which the stream stays open. */
   const held = new Set<ServerResponse>();
-  const server = createServer((req, res) => {
-    asked.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers });
+  // It proves itself as the engine whose place it takes; what it notes is what came after.
+  const server = createServer(
+    proving((req, res) => {
+      asked.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers });
     held.add(res);
     const instead = change.answer?.(req.url ?? "");
     if (instead === "never") return;
@@ -257,12 +259,10 @@ export async function between(engine: TestEngine, change: Change = {}) {
       forward.destroy();
     });
     forward.end();
-  });
-  const port = await listen(server, 0, "127.0.0.1");
-  writeFileSync(
-    join(engine.home, "engine.json"),
-    JSON.stringify({ url: `http://127.0.0.1:${port}`, pid: process.pid }),
+    }),
   );
+  const port = await listen(server, 0, "127.0.0.1");
+  recordEngine(engine.home, `http://127.0.0.1:${port}`);
   return {
     asked,
     url: `http://127.0.0.1:${port}`,
@@ -307,7 +307,8 @@ export async function scriptedEngine(heads: Record<string, number>) {
   const streams = new Set<ServerResponse>();
   const frame = (res: ServerResponse, event: string, data: unknown) =>
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  const server = createServer((req, res) => {
+  const server = createServer(
+    proving((req, res) => {
     const path = req.url ?? "";
     script.asked.push(path);
     if (path.startsWith("/v1/attention/events")) {
@@ -343,7 +344,8 @@ export async function scriptedEngine(heads: Record<string, number>) {
     if (script.hold === true || (script.hold !== false && script.hold.has(id))) held.push(answer);
     else if (script.delayMs > 0) setTimeout(answer, script.delayMs);
     else answer();
-  });
+    }),
+  );
   const port = await listen(server, 0, "127.0.0.1");
   return {
     script,

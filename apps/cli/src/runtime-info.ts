@@ -1,8 +1,11 @@
 // The running engine's record, `<home>/engine.json`: who writes it is `serve`, who trusts it is
-// `taskville start` and the desktop app.
+// whatever asks that engine anything: the commands and the desktop app. Here too is how they reach
+// it: straight to 127.0.0.1.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { Agent, type IncomingMessage, request } from "node:http";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { engineProof, PROOF_BYTES } from "@taskville/engine/src/auth/proof.ts";
 import {
   privateHomeProblem,
@@ -91,13 +94,81 @@ async function askTwice(ask: () => Promise<boolean>): Promise<Answer> {
   }
 }
 
-/** `/health`, no redirect followed: an answer from elsewhere says nothing about this address. */
-const health = (origin: string, headers: Record<string, string> = {}) =>
-  fetch(`${origin}/health`, { headers, redirect: "manual", signal: AbortSignal.timeout(2000) });
+/** A connection that is gone takes no request: nothing of it left, and it is not made again. */
+export class ConnectionGone extends Error {}
+
+/**
+ * One connection and no second, so that what proved itself on it is what the token is then sent to.
+ * An agent of its own: the global one follows the proxy settings of the environment
+ * (`NODE_USE_ENV_PROXY`), and the proxy would be given what is sent.
+ */
+export function oneConnection(): Agent {
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const connect = agent.createConnection.bind(agent);
+  let made = false;
+  agent.createConnection = (options, done) => {
+    if (made) return void done?.(new ConnectionGone(), undefined as never);
+    made = true;
+    return connect(options, done);
+  };
+  return agent;
+}
+
+/** How long the head of an answer is waited for, as `fetch` waits. */
+const ANSWER_MS = 300_000;
+
+/**
+ * One request on `connection` to 127.0.0.1, whatever host `url` names. No redirect is followed: an
+ * answer from elsewhere says nothing about this address, and is sent nothing.
+ */
+export function direct(
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+  connection: Agent,
+): Promise<IncomingMessage> {
+  const { port, pathname, search } = new URL(url);
+  const { body, ...options } = init;
+  return new Promise((resolve, reject) => {
+    const to = { host: "127.0.0.1", port, path: `${pathname}${search}`, agent: connection };
+    const sent = request({ ...to, ...options }, resolve);
+    const limit = setTimeout(() => sent.destroy(), ANSWER_MS);
+    const failed = (error: Error) => reject(init.signal?.aborted ? init.signal.reason : error);
+    sent.on("response", () => clearTimeout(limit));
+    // On `close` too: a 101 ends a request with neither an answer nor an error.
+    sent.on("error", failed).on("close", () => {
+      clearTimeout(limit);
+      failed(new Error("The connection closed with no answer"));
+    });
+    sent.end(body);
+  });
+}
+
+/** What `direct` got, as `fetch` would give it. */
+export function asResponse(incoming: IncomingMessage): Response {
+  const { statusCode: status = 502, statusMessage: statusText = "" } = incoming;
+  const bare = status === 204 || status === 205 || status === 304;
+  if (bare) incoming.resume();
+  const body = bare ? null : (Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>);
+  const headers = new Headers();
+  const { rawHeaders: raw } = incoming;
+  for (let i = 0; i < raw.length; i += 2) headers.append(raw[i] as string, raw[i + 1] as string);
+  return new Response(body, { status, statusText, headers });
+}
+
+const health = async (
+  origin: string,
+  connection: Agent,
+  headers: Record<string, string> = {},
+  stop?: AbortSignal,
+): Promise<Response> => {
+  const limit = AbortSignal.timeout(2000);
+  const signal = stop === undefined ? limit : AbortSignal.any([stop, limit]);
+  return asResponse(await direct(`${origin}/health`, { headers, signal }, connection));
+};
 
 /** An engine refuses `/health` to a caller with no credential, in a shape of its own. */
 async function refusesAsEngine(origin: string): Promise<boolean> {
-  const response = await health(origin);
+  const response = await health(origin, oneConnection());
   const body = JSON.parse(await shortBody(response)) as { error?: { code?: unknown } } | null;
   return response.status === 401 && body?.error?.code === "unauthorized";
 }
@@ -192,8 +263,9 @@ function checkedText(home: string, path: string): string | Refused {
 export function readRecord(
   home: string,
   platform: NodeJS.Platform = process.platform,
+  run?: RunPowerShell,
 ): EngineRecord | Refused | undefined {
-  const text = recordText(home, platform);
+  const text = recordText(home, platform, run);
   if (typeof text !== "string") return text;
   let info: Partial<RuntimeInfo>;
   try {
@@ -222,17 +294,21 @@ export function readRecord(
 /**
  * Whether what listens at the record's address holds the record's key: asked with a new challenge
  * each time and nothing else, so a process that has merely got the port and the number is told
- * apart. No body is read. "wrong" for a record with no key.
+ * apart. "wrong" for a record with no key. Each asking takes a new `connection`; the last one made
+ * is the one that answered.
  */
-export async function proves({
-  origin,
-  proof,
-}: Pick<EngineRecord, "origin" | "proof">): Promise<Answer> {
+export async function proves(
+  { origin, proof }: Pick<EngineRecord, "origin" | "proof">,
+  connection: () => Agent = oneConnection,
+  stop?: AbortSignal,
+): Promise<Answer> {
   if (proof === undefined) return "wrong";
   return askTwice(async () => {
     const challenge = randomBytes(32).toString("base64url");
-    const response = await health(origin, { "Taskville-Challenge": challenge });
-    await response.body?.cancel();
+    const headers = { "Taskville-Challenge": challenge };
+    const response = await health(origin, connection(), headers, stop);
+    // Read to its end, which frees the connection for what follows; an engine's answer is short.
+    await shortBody(response);
     const given = Buffer.from(response.headers.get("taskville-proof") ?? "");
     const wanted = Buffer.from(engineProof(proof, origin, challenge));
     return given.length === wanted.length && timingSafeEqual(given, wanted);
@@ -282,11 +358,10 @@ export async function liveEngine(
   const { origin, pid, keyListener, proof } = record;
   const proven = proof !== undefined;
   const answer = await (proven ? proves(record) : askTwice(() => refusesAsEngine(origin)));
-  if (answer === "no answer") {
-    const file = join(home, RUNTIME_FILE);
-    return {
-      refused: `The engine recorded in ${file} does not answer. Try again; if it stays so and process ${pid} is Taskville's engine, end it.`,
-    };
-  }
+  if (answer === "no answer") return { refused: silent(home, pid) };
   return answer === "proved" ? { origin, keyListener, proven } : undefined;
 }
+
+/** What is said of a recorded engine whose process runs and that gives no answer. */
+export const silent = (home: string, pid: number): string =>
+  `The engine recorded in ${join(home, RUNTIME_FILE)} does not answer. Try again; if it stays so and process ${pid} is Taskville's engine, end it.`;

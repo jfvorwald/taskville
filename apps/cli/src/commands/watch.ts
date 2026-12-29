@@ -13,10 +13,10 @@ import {
   wayProblem,
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
-import { LiveEngineClient } from "../city-stream.ts";
-import { isAbort } from "../client.ts";
+import { EngineClient, isAbort, readToken } from "../client.ts";
 import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { direct, oneConnection } from "../runtime-info.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
@@ -103,7 +103,7 @@ const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp
  * `/health` answers 503 where the engine cannot read its database, with the same body otherwise:
  * it says the same about sharing.
  */
-class HealthClient extends LiveEngineClient {
+class HealthClient extends EngineClient {
   protected override async fetch(url: string, init: RequestInit): Promise<Response> {
     const response = await super.fetch(url, init);
     return response.status === 503 ? new Response(response.body, { status: 200 }) : response;
@@ -120,7 +120,7 @@ async function shownByEngine(
   const url = discoverUrl(io, home);
   if (url === undefined) return false;
   const signal = AbortSignal.any([stop, AbortSignal.timeout(HEALTH_MS)]);
-  const client = new HealthClient({ url, home, signal });
+  const client = new HealthClient({ url, home, signal, io });
   const health = await client.json<{ sharing?: { run?: unknown } }>("GET", "/health");
   return health?.sharing?.run === run;
 }
@@ -130,7 +130,9 @@ async function shownByEngine(
  * none of that is repeated.
  */
 async function projects(io: Io, home: string): Promise<ProjectsResponse["projects"]> {
-  const client = new LiveEngineClient({ url: engineUrl(io, home), home, signal: io.signal });
+  const client = new EngineClient({ url: engineUrl(io, home), home, signal: io.signal, io });
+  // Ahead of the client's own reading of it: what fails below is told as the engine's answer.
+  readToken(home);
   try {
     const { projects: list } = await client.json<ProjectsResponse>("GET", "/v1/projects");
     // By what is read of it here, and no more: a newer engine may say more.
@@ -152,11 +154,10 @@ async function projects(io: Io, home: string): Promise<ProjectsResponse["project
 
 /** Whether the engine serves the web client. Where that cannot be told, it is taken to. */
 async function servesPage(url: string): Promise<boolean> {
-  const answer = await fetch(`${url}/`, { signal: AbortSignal.timeout(PAGE_MS) }).catch(
-    () => undefined,
-  );
-  await answer?.body?.cancel().catch(() => {});
-  return answer?.status !== 404;
+  const signal = AbortSignal.timeout(PAGE_MS);
+  const answer = await direct(`${url}/`, { signal }, oneConnection()).catch(() => undefined);
+  answer?.destroy();
+  return answer?.statusCode !== 404;
 }
 
 const alreadyOn = (record: WatchRecord): never =>

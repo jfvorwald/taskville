@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { renderStatus, retiredNotes, statusJson } from "../src/status.ts";
-import { cli, tempDir } from "./helpers.ts";
+import { cli, proving, recordEngine, tempDir } from "./helpers.ts";
 
 // M2.19 (decision #202 D2): `status --all` and `requests --all` say how many older records
 // retention (M2.16) dropped from the projection but kept in the event log.
@@ -109,7 +109,8 @@ describe("requests --all", () => {
   beforeAll(async () => {
     mkdirSync(home.path, { recursive: true });
     writeFileSync(join(home.path, "token"), "tok\n", { mode: 0o600 });
-    server = createServer((req, res) => {
+    server = createServer(
+      proving((req, res) => {
       res.setHeader("content-type", "application/json");
       const match = /^\/v1\/projects\/([^/]+)\/snapshot$/.exec(req.url ?? "");
       if (req.url === "/v1/projects") {
@@ -124,10 +125,12 @@ describe("requests --all", () => {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: { code: "not_found", message: "no" } }));
       }
-    });
+      }),
+    );
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     url = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+    recordEngine(home.path, url);
   });
 
   afterAll(async () => {

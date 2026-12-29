@@ -5,10 +5,10 @@
 
 import { getEventListeners } from "node:events";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { cli, freePort, tempDir } from "./helpers.ts";
+import { cli, freePort, proving, recordEngine, tempDir } from "./helpers.ts";
 
 interface Seen {
   method: string;
@@ -84,7 +84,7 @@ function readBody(req: IncomingMessage): Promise<unknown> {
 
 beforeAll(async () => {
   const port = await freePort();
-  server = createServer(async (req, res) => {
+  const engine = async (req: IncomingMessage, res: ServerResponse) => {
     const path = req.url ?? "";
     const body = await readBody(req);
     seen.push({ method: req.method ?? "", path, auth: req.headers.authorization, body });
@@ -107,9 +107,11 @@ beforeAll(async () => {
       return send(200, next);
     }
     return send(404, { error: { code: "not_found", message: "no" } });
-  });
+  };
+  server = createServer(proving(engine));
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${port}`;
+  recordEngine(home.path, url);
 });
 
 afterAll(async () => {

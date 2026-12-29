@@ -11,7 +11,7 @@ import {
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { cli, freePort, startServe, tempDir } from "./helpers.ts";
+import { cli, freePort, proving, recordEngine, startServe, tempDir } from "./helpers.ts";
 
 // M7.10 (#382): `taskville doctor`. Red-phase tests.
 //
@@ -415,16 +415,19 @@ describe("taskville doctor real engine probe", () => {
   });
 
   it("a server that answers 401 is also a token failure", async () => {
-    const stub = createServer((_req, res) => {
-      res.statusCode = 401;
-      res.end("{}");
-    });
+    const stub = createServer(
+      proving((_req, res) => {
+        res.statusCode = 401;
+        res.end("{}");
+      }),
+    );
     await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
     try {
       const port = (stub.address() as { port: number }).port;
       const home = tempDir("taskville-doctor-stub-");
       dirs.push(home);
       writeFileSync(join(home.path, "token"), "t\n", { mode: 0o600 });
+      recordEngine(home.path, `http://127.0.0.1:${port}`);
       const r = await doctorOn(home.path, `http://127.0.0.1:${port}`);
       const engine = line(r.stdout, "engine") ?? "";
       expect(engine).toMatch(/^fail engine/);
@@ -435,15 +438,35 @@ describe("taskville doctor real engine probe", () => {
     }
   });
 
-  it("an unreachable URL still says no answer, with `taskville start`", async () => {
+  it("an engine that proves itself and cannot answer well is `no answer`", async () => {
+    const stub = createServer(
+      proving((_req, res) => {
+        res.writeHead(503).end("{}");
+      }),
+    );
+    await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(stub.address() as { port: number }).port}`;
+      const home = tempDir("taskville-doctor-unwell-");
+      dirs.push(home);
+      writeFileSync(join(home.path, "token"), "t\n", { mode: 0o600 });
+      recordEngine(home.path, url);
+      const r = await doctorOn(home.path, url);
+      expect(line(r.stdout, "engine")).toContain(`fail engine: no answer from ${url}`);
+    } finally {
+      stub.closeAllConnections();
+      await new Promise((done) => stub.close(done));
+    }
+  });
+
+  it("says why nothing was sent to an unreachable URL, with `taskville start`", async () => {
     const home = tempDir("taskville-doctor-dead-");
     dirs.push(home);
     writeFileSync(join(home.path, "token"), "t\n", { mode: 0o600 });
     const url = `http://127.0.0.1:${await freePort()}`;
     const r = await doctorOn(home.path, url);
     const engine = line(r.stdout, "engine") ?? "";
-    expect(engine).toMatch(/^fail engine: no answer from /);
-    expect(engine).toContain(url);
+    expect(engine).toMatch(/^fail engine: No running engine is recorded in /);
     expect(engine).toMatch(/\n {6}fix: taskville start/);
   });
 });
@@ -459,8 +482,8 @@ describe("roborev 7058", () => {
     expect(line(r.stdout, "hooks")).toMatch(/^ok hooks/);
   });
 
-  it("an unreachable engine with no token file says no answer, not a token problem", async () => {
-    const home = tempDir("taskville-doctor-notoken-");
+  it("an engine that is not there, with no token file, is not told as a token problem", async () => {
+    const home = tempDir("taskville-doctor-fresh-");
     dirs.push(home);
     const r = await cli(
       ["doctor", "--home", home.path, "--url", `http://127.0.0.1:${await freePort()}`],
@@ -477,7 +500,7 @@ describe("roborev 7058", () => {
       } as Parameters<typeof cli>[1],
     );
     const engine = line(r.stdout, "engine") ?? "";
-    expect(engine).toMatch(/^fail engine/);
-    expect(engine).toMatch(/no answer/i);
+    expect(engine).toMatch(/^fail engine: No running engine is recorded/);
+    expect(engine).not.toMatch(/token/i);
   });
 });

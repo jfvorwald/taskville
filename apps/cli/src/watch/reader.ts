@@ -5,7 +5,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ProjectState, REDUCER_VERSION, reduce } from "@taskville/domain/reducer";
 import type { SnapshotResponse, StoredEnvelope } from "@taskville/protocol";
-import { cityFrames, LiveEngineClient } from "../city-stream.ts";
+import { cityFrames } from "../city-stream.ts";
+import { EngineClient } from "../client.ts";
 import { discoverUrl, type Io } from "../context.ts";
 
 export type EngineProblem = "engine_unreachable" | "engine_version";
@@ -51,7 +52,7 @@ export function followEngine(options: ReaderOptions) {
     // Looked up anew each time: an engine that came back may listen elsewhere.
     const url = discoverUrl({} as Io, home);
     if (url === undefined) throw new Error("No engine is running");
-    const client = new LiveEngineClient({ url, home, signal: cut });
+    const client = new EngineClient({ url, home, signal: cut });
 
     const snapshot = async (id: string): Promise<void> => {
       const path = `/v1/projects/${encodeURIComponent(id)}/snapshot`;

@@ -15,6 +15,7 @@ import {
   testEngine,
   testRelay,
 } from "./helpers.ts";
+import { recordEngine } from "../helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -322,10 +323,7 @@ describe("what goes wrong", { timeout: 60_000 }, () => {
     const engine = await scriptedEngine({ "kite-fen": 3 });
     cleanup.push(() => engine.close());
     engine.script.nullState = true;
-    writeFileSync(
-      join(run.engine.home, "engine.json"),
-      JSON.stringify({ url: engine.url, pid: process.pid }),
-    );
+    recordEngine(run.engine.home, engine.url);
     const publisher = run.publish();
     await vi.waitFor(() => expect(run.logged).toContain("projection_failed"), WAIT);
     await quiet(1_000);
