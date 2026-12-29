@@ -826,21 +826,26 @@ it("keeps the folder of a short name on a request whose project has a long one",
   expect(shown.sort()).toEqual(["tide-a", "tide-b"]);
 });
 
-it("shortens the project before a name of one long word", async () => {
-  const emit = eventLog("harbour-lights-and-masts-sweep");
-  const names = ["integration-runner-a", "integration-runner-b"];
+it.each([
+  ["long", ["integration-runner-a", "integration-runner-b"]],
+  ["short", ["worker-001", "worker-002"]],
+])("shortens the project before a name of one %s word", async (_length, names) => {
+  const project = "harbour-lights-and-masts-sweep";
+  const emit = eventLog(project);
   const engine = new FakeCityEngine();
   engine.add(
-    "harbour-lights-and-masts-sweep",
-    names.map((displayName, i) =>
-      emit(
-        "agent.registered",
-        { sourceAgentId: `a${i + 1}`, displayName, role: "dev", kind: "session" },
-        { agentId: `a${i + 1}` },
-      ),
-    ),
+    project,
+    names.flatMap((displayName, i) => {
+      const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
+      const who = { sourceAgentId: ids.agentId, displayName, role: "dev", kind: "session" };
+      return [
+        emit("agent.registered", who, ids),
+        emit("session.started", {}, ids),
+        emit("request.opened", { requestId: `r${i + 1}`, kind: "permission" }, ids),
+      ];
+    }),
   );
-  await appOn(engine, "harbour-lights-and-masts-sweep");
+  await appOn(engine, project);
   const told = () => cards().map((card) => card.querySelector("bdi") as HTMLElement);
   await vi.waitFor(
     () =>
@@ -852,7 +857,9 @@ it("shortens the project before a name of one long word", async () => {
     WAIT,
   );
   await frame();
-  for (const one of told()) {
+  for (const [i, one] of told().entries()) {
+    const label = cards()[i]?.querySelectorAll("bdi")[1] as HTMLElement;
+    expect(label.scrollWidth, "a row with no room to spare").toBeGreaterThan(label.clientWidth);
     const word = one.lastElementChild as HTMLElement;
     expect(textWidth(word)).toBeLessThanOrEqual(word.getBoundingClientRect().width + 0.5);
   }

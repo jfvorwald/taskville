@@ -213,16 +213,14 @@
 
 /* On a card beside the city the first row stays one (M11.50). A long name gives way first, from what
    comes before the folder that tells two of a name apart, or before its last word where there is
-   none; then the project does. The whole name is still in the text, and in the list. A name that fits is
-   drawn as it was. A row of a list wraps as before, and shows all of it. */
+   none; then the project does, and before any other name. The whole name is still in the text, and
+   in the list. A row of a list wraps as before, and shows all of it. */
 .layer > .card .who {
   flex-wrap: nowrap;
 }
 
 .layer > .card .name {
   display: flex;
-  /* The rest of the row gives way only once the name has. */
-  flex-shrink: 1000;
   max-width: none;
   white-space: nowrap;
 }
@@ -246,7 +244,7 @@
   min-width: 1.5em;
 }
 
-.layer > .card[data-long] .where {
+.layer > .card .where {
   flex-shrink: 1000;
 }
 
