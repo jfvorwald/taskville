@@ -103,7 +103,13 @@ export function runShim(options: ShimOptions): Promise<ShimRun> {
 
 /** Records this process as the live engine at `url`, as `serve` does (engine.json, mode 0600). */
 export function writeLiveEngine(home: Home, url: string): void {
-  const info = { url, pid: process.pid, startedAt: new Date().toISOString(), keyListener: false };
+  const info = {
+    url,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    keyListener: false,
+    proof: "Kq3_vD-8pVfOeXn1cZbT2sYh7mJwRr4aLuG0iN5oQkE",
+  };
   try {
     writeFileSync(join(home.home, "engine.json"), `${JSON.stringify(info)}\n`, { mode: 0o600 });
   } catch {

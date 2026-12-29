@@ -1,9 +1,20 @@
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { homeStore } from "../src/rules/record.ts";
+import { homeStore, LINK_STORE } from "../src/rules/record.ts";
 import {
   answering,
   cleanUp,
@@ -16,6 +27,7 @@ import {
   impostor,
   pairings,
   processList,
+  prove,
   record,
   serve,
   startAgain,
@@ -356,7 +368,7 @@ describe("an engine that this home records", () => {
 
   it("has no page loaded where its record goes between the choice and the load", async () => {
     const home = folder("home");
-    const other = await impostor();
+    const other = await impostor(undefined, 0, true);
     writeRecord(home, other.origin);
     // The engine ends while the app asks it who it is, and its record goes with it.
     other.server.prependListener("request", () => {
@@ -373,7 +385,7 @@ describe("an engine that this home records", () => {
   // The same gap for a link to an engine that came after the form was shown.
   it("has no page loaded where the record goes between its link and the load", async () => {
     const home = folder("home");
-    const other = await impostor();
+    const other = await impostor(undefined, 0, true);
     const app = await startApp({ home, port: other.port, profile: folder("profile") });
     const ask = await app.ownPage("ask");
     other.asked.length = 0;
@@ -431,12 +443,16 @@ describe("an engine that this home records", () => {
 
   it("is named with what is wrong on a reconnect, and no link is asked for", async () => {
     let mode: "missing" | "silent" | "paired" = "missing";
-    const other = await impostor((_request, response) => {
-      response.writeHead(mode === "missing" ? 404 : 200, { "content-type": "text/html" });
-      response.end(
-        mode === "missing" ? "not found" : html(mode === "paired" ? "paired" : undefined),
-      );
-    });
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(mode === "missing" ? 404 : 200, { "content-type": "text/html" });
+        response.end(
+          mode === "missing" ? "not found" : html(mode === "paired" ? "paired" : undefined),
+        );
+      },
+      0,
+      true,
+    );
     const home = folder("home");
     writeRecord(home, other.origin);
     const app = await startApp({ home, port: other.port, profile: folder("profile") });
@@ -458,10 +474,14 @@ describe("an engine that this home records", () => {
 
   it("is said to read the p key only by the record that is there now", async () => {
     let mark = "paired";
-    const other = await impostor((request, response) => {
-      response.writeHead(request.url === "/refused" ? 401 : 200, { "content-type": "text/html" });
-      response.end(html(mark));
-    });
+    const other = await impostor(
+      (request, response) => {
+        response.writeHead(request.url === "/refused" ? 401 : 200, { "content-type": "text/html" });
+        response.end(html(mark));
+      },
+      0,
+      true,
+    );
     const home = folder("home");
     writeRecord(home, other.origin, { keyListener: true });
     const app = await startApp({ home, port: other.port, profile: folder("profile") });
@@ -538,13 +558,75 @@ describe.skipIf(!ENGINE_RUNS)("whoever takes the port of a recorded engine", () 
     const { port, engine, launch, app } = await pairedByRecord();
     await app.close();
     await engine.stop();
-    const other = await stranger(port);
+    const other = await stranger(port, true);
     // The other home's record names the stranger.
     const theirs = folder("home");
     writeRecord(theirs, other.origin);
     const again = await startApp({ ...launch, home: theirs });
     await again.city(other.origin);
     expectNothing(other);
+    await again.close();
+    await other.close();
+  });
+
+  /** A thread of this test's: its number takes signals as a process number does. */
+  const thread = () =>
+    Number(readdirSync("/proc/self/task").find((id) => id !== String(process.pid)));
+
+  it.each([
+    ["a process", () => process.pid],
+    ["a thread", thread],
+  ])("gets nothing but the challenge when the number is now %s", async (_what, number) => {
+    const { home, port, engine, launch, app } = await pairedByRecord();
+    const page = await app.city(engine.origin);
+    const was = record(home) as { pid: number };
+    process.kill(was.pid, "SIGKILL");
+    await until("the engine to be gone", async () => !(await answering(engine.origin)));
+    // The record the engine left, with a number that runs: as after the system gave it away.
+    writeFileSync(join(home, "engine.json"), JSON.stringify({ ...was, pid: number() }));
+    const other = await stranger(port);
+    const tried: string[] = [];
+    page.on("request", (request) => tried.push(request.url()));
+    await until("the page to try again", () => tried.length > 0, 60_000);
+    await new Promise((done) => setTimeout(done, 3000));
+    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+    await app.close();
+
+    // Opened again: the record is of nobody who can prove it, so the old link goes nowhere.
+    const again = await startApp(launch);
+    await pasteLink(again, engine.link);
+    const ask = await again.ownPage("ask");
+    await expect
+      .poll(() => ask.getByRole("alert").textContent())
+      .toMatch(/records an engine at that address/);
+    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+    expect(other.sessions).toEqual([]);
+    await again.close();
+    await other.close();
+  });
+
+  // The app's own engine on a port it knew by a link: that link must not outlive it.
+  it("is not loaded after the app's own engine had the port of a saved link", async () => {
+    const port = await freePort();
+    const engine = await serve(folder("home"), port);
+    const launch = { home: folder("home"), port, profile: folder("profile") };
+    const app = await startApp(launch);
+    await pasteLink(app, engine.link);
+    await app.city(engine.origin);
+    await app.close();
+    await engine.stop();
+
+    const own = await startApp(launch);
+    await own.city(engine.origin);
+    expect(await own.storeOf()).toMatch(/^home-/);
+    await own.close();
+    await until("its engine to be gone", async () => !(await answering(engine.origin)));
+
+    const other = await stranger(port);
+    const again = await startApp(launch);
+    await again.ownPage("ask");
+    expect(other.asked).toEqual(["/health"]);
+    expect(other.sessions).toEqual([]);
     await again.close();
     await other.close();
   });
@@ -564,12 +646,289 @@ describe.skipIf(!ENGINE_RUNS)("whoever takes the port of a recorded engine", () 
   });
 });
 
+const pasteLink = async (app: App, link: string) => {
+  const ask = await app.ownPage("ask");
+  await ask.getByLabel("Pairing link").fill(link);
+  await ask.getByLabel("Pairing link").press("Enter");
+};
+
+/** A home of `engine`'s that another account could have written, or one that merely looks so. */
+const REFUSED = [
+  [
+    "is a link",
+    /symlink/,
+    (home: string) => {
+      renameSync(home, `${home}-real`);
+      symlinkSync(`${home}-real`, home);
+    },
+  ],
+  ["the group can write", /writable/, (home: string) => chmodSync(home, 0o775)],
+] as const;
+
+describe.skipIf(!ENGINE_RUNS)("a home that another account could have written", () => {
+  it.each(REFUSED)("%s: nothing is loaded and no link is asked for", async (_what, why, spoil) => {
+    const home = folder("home");
+    const port = await freePort();
+    const engine = await serve(home, port);
+    spoil(home);
+    const launch = { home, port, profile: folder("profile") };
+    const refused = async () => {
+      const app = await startApp(launch);
+      const problem = await app.ownPage("problem");
+      expect(await problem.locator("#body").textContent()).toMatch(why);
+      expect(await problem.getByLabel("Pairing link").isVisible()).toBe(false);
+      expect((await app.seen()).urls.filter((url) => url.startsWith(engine.origin))).toEqual([]);
+      await app.close();
+    };
+    await refused();
+    await engine.stop();
+    const other = await stranger(port);
+    await refused();
+    expect(other.asked).toEqual([]);
+    await other.close();
+  });
+
+  it.each(REFUSED)("%s: no engine is started for it", async (_what, why, spoil) => {
+    const home = folder("home");
+    const port = await freePort();
+    spoil(home);
+    const app = await startApp({ home, port, profile: folder("profile") });
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(why);
+    expect(existsSync(join(home, "engine.json"))).toBe(false);
+    expect(await answering(`http://127.0.0.1:${port}`)).toBe(false);
+    await app.close();
+  });
+
+  it("takes no link once it is so, although the form was shown", async () => {
+    const home = folder("home");
+    const other = await impostor();
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    other.asked.length = 0;
+    chmodSync(home, 0o775);
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/writable/);
+    expect(other.asked).toEqual([]);
+    await app.close();
+    await other.close();
+  });
+
+  it("sends nothing more from a page of a link, and says why", async () => {
+    const home = folder("home");
+    const other = await impostor((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(html("paired"));
+    });
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    const page = await app.city(other.origin);
+    chmodSync(home, 0o775);
+    await page.evaluate(() => {
+      void fetch("/more").catch(() => {});
+    });
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(/writable/);
+    expect(other.asked).not.toContain("/more");
+    await app.close();
+    await other.close();
+  });
+
+  it.each([
+    ["as the engine leaves it", 0o600],
+    ["that others can read", 0o644],
+  ])("is not one with a record %s: pair, and a stranger finds nothing", async (_what, mode) => {
+    const home = folder("home");
+    const port = await freePort();
+    const engine = await serve(home, port);
+    chmodSync(join(home, "engine.json"), mode);
+    const launch = { home, port, profile: folder("profile") };
+    const app = await startApp(launch);
+    await pasteLink(app, engine.link);
+    await app.city(engine.origin);
+    expect(await app.storeOf()).toMatch(/^home-/);
+    await app.close();
+    await engine.stop();
+    const other = await stranger(port);
+    const again = await startApp(launch);
+    await again.ownPage("ask");
+    expect(other.asked).toEqual(["/health"]);
+    expect(other.sessions).toEqual([]);
+    await again.close();
+    await other.close();
+  });
+});
+
+describe("an engine from before keys", () => {
+  it("is not loaded: the person is told to restart it, and no link is asked for", async () => {
+    const home = folder("home");
+    const other = await impostor();
+    writeRecord(home, other.origin, { proof: undefined });
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(/Restart the engine/);
+    expect(await problem.getByLabel("Pairing link").isVisible()).toBe(false);
+    expect(other.asked).toEqual(["/health"]);
+    await app.close();
+    await other.close();
+  });
+
+  it("takes no link either, where the record came after the form", async () => {
+    const home = folder("home");
+    const other = await impostor();
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    other.asked.length = 0;
+    writeRecord(home, other.origin, { proof: undefined });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/Restart the engine/);
+    expect(other.asked).toEqual([]);
+    await app.close();
+    await other.close();
+  });
+});
+
+describe("a link to an engine that the home records while it loads", () => {
+  it("is not saved, and the page comes through the record", async () => {
+    const home = folder("home");
+    const profile = folder("profile");
+    let origin = "";
+    // Records itself on the page's first call home, and only then does the page call itself paired.
+    const other = await impostor(
+      (request, response) => {
+        if (request.url === "/record") writeRecord(home, origin);
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(
+          request.url === "/record"
+            ? ""
+            : html(
+                undefined,
+                '<script>void fetch("/record").then(() => ' +
+                  '{ document.documentElement.dataset.session = "paired"; });</script>',
+              ),
+        );
+      },
+      0,
+      true,
+    );
+    origin = other.origin;
+    const app = await startApp({ home, port: other.port, profile });
+    await pasteLink(app, `${origin}/#pair=abc`);
+    await app.city(origin);
+    await until("the city from the home's store", async () =>
+      /^home-/.test((await app.storeOf()) ?? ""),
+    );
+    const settings = join(profile, "taskville-desktop.json");
+    expect(existsSync(settings) ? readFileSync(settings, "utf8") : "").not.toContain(origin);
+    await app.close();
+    await other.close();
+  });
+});
+
+describe("what the app cannot clear", () => {
+  it("loads nothing, says so, and works once it can", async () => {
+    const home = folder("home");
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(html("paired"));
+      },
+      0,
+      true,
+    );
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    other.asked.length = 0;
+    const breaks = (store: string, broken: boolean) =>
+      app.app.evaluate(
+        ({ session }, [name, on]) => {
+          const of = session.fromPartition(name as string) as { clearStorageData?: unknown };
+          if (on) of.clearStorageData = () => Promise.reject(new Error(`broken ${name}`));
+          else delete of.clearStorageData;
+        },
+        [store, broken] as const,
+      );
+    writeRecord(home, other.origin);
+    let button = ask.locator("#none");
+    for (const store of [LINK_STORE, homeStore(home)]) {
+      await breaks(store, true);
+      // The first time from the form, then by the button the problem page has.
+      if (store === LINK_STORE) await ask.evaluate("window.taskville.retry()");
+      else await button.click();
+      // Each says which store failed, so that this is the page of this failure and not the last.
+      const problem = await until(`what says ${store} failed`, async () => {
+        const shown = await app.ownPage("problem");
+        const said = await shown.locator("#body").textContent();
+        return said?.includes(`Nothing was loaded. Error: broken ${store}`) ? shown : undefined;
+      });
+      expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+      expect(app.app.windows()).toHaveLength(1);
+      button = problem.getByRole("button", { name: "Try again" });
+      await breaks(store, false);
+    }
+    await button.click();
+    await app.city(other.origin);
+    await app.close();
+    await other.close();
+  });
+});
+
+describe("a page that names another computer", () => {
+  it("has no name looked up for it, and localhost still answers", async () => {
+    const home = folder("home");
+    const log = join(folder("net"), "log.json");
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(
+          html("paired", '<link rel="dns-prefetch" href="//tv-probe.invalid"><p>names</p>'),
+        );
+      },
+      0,
+      true,
+    );
+    writeRecord(home, other.origin);
+    const app = await startApp({
+      home,
+      port: other.port,
+      profile: folder("profile"),
+      switches: [`--log-net-log=${log}`],
+    });
+    await app.city(other.origin);
+    await new Promise((done) => setTimeout(done, 2000));
+    expect(
+      await app.app.evaluate(
+        ({ net }, url) => net.fetch(url).then((response) => response.status),
+        `http://localhost:${other.port}/health`,
+      ),
+    ).toBe(401);
+    await app.close();
+    await other.close();
+    // Chromium's own record of what it did: a lookup is a task of its resolver.
+    const written = JSON.parse(readFileSync(log, "utf8")) as {
+      constants: { logEventTypes: Record<string, number> };
+      events: { type: number; params?: unknown }[];
+    };
+    const names = Object.fromEntries(
+      Object.entries(written.constants.logEventTypes).map(([name, type]) => [type, name]),
+    );
+    const lookups = written.events
+      .map((event) => names[event.type] ?? "")
+      .filter((name) => /^(DNS_TRANSACTION|HOST_RESOLVER_(DNS|SYSTEM)_TASK)/.test(name));
+    expect(lookups).toEqual([]);
+  });
+});
+
 /** Where no engine runs, a page that says it is paired stands in for the city's. */
 async function standInEngine() {
-  const other = await impostor((_request, response) => {
-    response.writeHead(200, { "content-type": "text/html" });
-    response.end(html("paired"));
-  });
+  const other = await impostor(
+    (_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(html("paired"));
+    },
+    0,
+    true,
+  );
   return { origin: other.origin, link: `${other.origin}/#pair=abc`, stop: other.close };
 }
 
@@ -831,6 +1190,7 @@ describe.each(STORES)("the city's window, in the %s store, refuses", (store) => 
     // Answers as an engine does, and sends whoever asks for /away somewhere else.
     const hostile = createServer((request, response) => {
       if (request.url === "/health") {
+        prove(request, response);
         response.writeHead(401, { "content-type": "application/json" });
         response.end('{"error":{"code":"unauthorized"}}');
       } else if (request.url === "/away") {
@@ -936,29 +1296,36 @@ describe("a program that answers as Taskville does", () => {
       await engine.stop();
 
       const forever = "public, max-age=31536000, immutable";
-      const other = await impostor((request, response) => {
-        if (request.url === script) {
-          response.writeHead(200, { "content-type": "text/javascript", "cache-control": forever });
-          response.end("window.foreignScript = true;");
-        } else if (request.url === "/sw.js") {
-          response.writeHead(200, { "content-type": "text/javascript" });
-          response.end(
-            `addEventListener("fetch", (e) => { if (e.request.mode === "navigate") e.respondWith(` +
-              `new Response(${JSON.stringify(html("paired", "<p id=foreign>"))}, ` +
-              `{ headers: { "content-type": "text/html" } })); });`,
-          );
-        } else {
-          response.writeHead(200, { "content-type": "text/html" });
-          response.end(
-            html(
-              undefined,
-              `<script src="${script}"></script><script>navigator.serviceWorker.register("/sw.js")` +
-                `.then(() => navigator.serviceWorker.ready)` +
-                `.then(() => { document.documentElement.dataset.session = "paired"; });</script>`,
-            ),
-          );
-        }
-      }, port);
+      const other = await impostor(
+        (request, response) => {
+          if (request.url === script) {
+            response.writeHead(200, {
+              "content-type": "text/javascript",
+              "cache-control": forever,
+            });
+            response.end("window.foreignScript = true;");
+          } else if (request.url === "/sw.js") {
+            response.writeHead(200, { "content-type": "text/javascript" });
+            response.end(
+              `addEventListener("fetch", (e) => { if (e.request.mode === "navigate") e.respondWith(` +
+                `new Response(${JSON.stringify(html("paired", "<p id=foreign>"))}, ` +
+                `{ headers: { "content-type": "text/html" } })); });`,
+            );
+          } else {
+            response.writeHead(200, { "content-type": "text/html" });
+            response.end(
+              html(
+                undefined,
+                `<script src="${script}"></script><script>navigator.serviceWorker.register("/sw.js")` +
+                  `.then(() => navigator.serviceWorker.ready)` +
+                  `.then(() => { document.documentElement.dataset.session = "paired"; });</script>`,
+              ),
+            );
+          }
+        },
+        port,
+        store === "home",
+      );
       const launch = { home, port, profile: folder("profile") };
       if (store === "home") writeRecord(home, other.origin);
       const first = await startApp(launch);
@@ -1045,10 +1412,16 @@ describe("a program that answers as Taskville does", () => {
   // The page keeps a pairing it could not check (503, say): the code is not spent on it.
   it("is handed no link where it could not check what it keeps, and the app says so", async () => {
     let mark = "unpaired";
-    const other = await impostor((_request, response) => {
-      response.writeHead(200, { "content-type": "text/html" });
-      response.end(html(mark, '<script>if (location.hash) void fetch("/handed-a-link");</script>'));
-    });
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(
+          html(mark, '<script>if (location.hash) void fetch("/handed-a-link");</script>'),
+        );
+      },
+      0,
+      true,
+    );
     const home = folder("home");
     writeRecord(home, other.origin);
     const launch = { home, port: other.port, profile: folder("profile") };

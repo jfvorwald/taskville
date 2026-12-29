@@ -1,5 +1,6 @@
 // The real app and real engines, each with a home of its own under a temporary folder.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -107,16 +108,32 @@ export function pairings(home: string): number {
   }
 }
 
+/** The key of the records the tests write, and of the stand-ins that are the recorded engine. */
+const KEY = randomBytes(32).toString("base64url");
+
+/** Answers a challenge as the engine at `origin` whose record holds `KEY` does. */
+export function prove(request: IncomingMessage, response: ServerResponse): void {
+  const challenge = request.headers["taskville-challenge"];
+  if (typeof challenge !== "string") return;
+  const origin = `http://${request.headers.host}`;
+  response.setHeader(
+    "taskville-proof",
+    createHmac("sha256", Buffer.from(KEY, "base64url"))
+      .update(`taskville-engine\n${origin}\n${challenge}`)
+      .digest("base64url"),
+  );
+}
+
 /** An `engine.json` as an engine at `origin` would write it, naming this test's own process. */
 export function writeRecord(home: string, origin: string, more: object = {}): void {
   writeFileSync(
     join(home, "engine.json"),
-    JSON.stringify({ url: origin, pid: process.pid, startedAt: "a test", ...more }),
+    JSON.stringify({ url: origin, pid: process.pid, startedAt: "a test", proof: KEY, ...more }),
     { mode: 0o600 },
   );
 }
 
-export function record(home: string): { pid: number; url: string } | undefined {
+export function record(home: string): { pid: number; url: string; proof: string } | undefined {
   try {
     return JSON.parse(readFileSync(join(home, "engine.json"), "utf8"));
   } catch {
@@ -170,7 +187,8 @@ export const html = (mark: string | undefined, body = "") =>
 
 /**
  * A program that answers `/health` as Taskville does, and everything else as `answer` says (an
- * unpaired page unless told). `asked` is every path it was asked for.
+ * unpaired page unless told). `asked` is every path it was asked for. With `proves` it holds the
+ * key of the records the tests write, as the engine such a record is of does.
  */
 export async function impostor(
   answer: (request: IncomingMessage, response: ServerResponse) => void = (_request, response) => {
@@ -178,10 +196,12 @@ export async function impostor(
     response.end(html("unpaired"));
   },
   port = 0,
+  proves = false,
 ) {
   const asked: string[] = [];
   const server = createServer((request, response) => {
     asked.push(request.url ?? "");
+    if (proves) prove(request, response);
     if (request.url === "/health") {
       response.writeHead(401, { "content-type": "application/json" });
       response.end('{"error":{"code":"unauthorized"}}');
@@ -202,7 +222,7 @@ export async function impostor(
  * A stranger on a port that an engine had: its page tells what it finds stored there (`found`,
  * one JSON text for each load), sends the first of it as a session, and calls itself paired.
  */
-export async function stranger(port: number) {
+export async function stranger(port: number, proves = false) {
   const found: string[] = [];
   const sessions: string[] = [];
   const script =
@@ -210,12 +230,16 @@ export async function stranger(port: number) {
     'fetch("/found?" + encodeURIComponent(JSON.stringify(localStorage)), ' +
     '{ headers: kept === undefined ? {} : { "x-taskville-session": kept } })' +
     '.then(() => { document.documentElement.dataset.session = "paired"; });</script>';
-  const other = await impostor((request, response) => {
-    const told = request.url?.split("/found?")[1];
-    if (told !== undefined) found.push(decodeURIComponent(told));
-    response.writeHead(200, { "content-type": "text/html" });
-    response.end(told === undefined ? html(undefined, script) : "");
-  }, port);
+  const other = await impostor(
+    (request, response) => {
+      const told = request.url?.split("/found?")[1];
+      if (told !== undefined) found.push(decodeURIComponent(told));
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(told === undefined ? html(undefined, script) : "");
+    },
+    port,
+    proves,
+  );
   other.server.on("request", (request) => {
     const session = request.headers["x-taskville-session"];
     if (session !== undefined) sessions.push(String(session));

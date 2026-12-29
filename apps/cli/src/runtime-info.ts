@@ -1,9 +1,10 @@
 // The running engine's record, `<home>/engine.json`: who writes it is `serve`, who trusts it is
 // `taskville start` and the desktop app.
-import { lstatSync, readFileSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { engineProof, PROOF_BYTES } from "@taskville/engine/src/auth/proof.ts";
 import { privateDirProblem } from "./commands/install-files.ts";
-import { readPlain } from "./watch/state.ts";
 
 /** `<home>/engine.json`: the running engine's address, for the next `start` to find. */
 export interface RuntimeInfo {
@@ -12,6 +13,23 @@ export interface RuntimeInfo {
   startedAt: string;
   /** True when the engine reads the p key, so "already running" can say how to get a new link. */
   keyListener?: boolean;
+  /** This start's key: the engine proves on `/health` that it holds it (M13.04). */
+  proof?: string;
+}
+
+/** What a record says, as far as it is believed. */
+export interface EngineRecord {
+  origin: string;
+  pid: number;
+  startedAt: string;
+  keyListener: boolean | undefined;
+  /** Undefined: the engine is one from before keys. */
+  proof: string | undefined;
+}
+
+/** A home or record that another account could have written, and why: nothing is taken from it. */
+export interface Refused {
+  refused: string;
 }
 
 export const RUNTIME_FILE = "engine.json";
@@ -65,34 +83,61 @@ export async function answersAsTaskville(origin: string): Promise<boolean> {
   }
 }
 
+/** A record is one short line. */
+const RECORD_LIMIT = 65_536;
+
 /**
- * The record's text, where only this account can have written it: whoever can write it says where
- * the next request with a secret goes.
+ * The record's text, or why it is not read: whoever can write it says where the next request with a
+ * secret goes. Throws for what is simply not there.
  */
-function recordText(home: string, platform: NodeJS.Platform): string | undefined {
+function recordText(home: string, platform: NodeJS.Platform): string | Refused {
   const path = join(home, RUNTIME_FILE);
   // Windows has no owner or mode to read here: its own check belongs in this branch (M13.02).
   if (platform === "win32") return readFileSync(path, "utf8");
-  if (privateDirProblem(home, lstatSync(home), process.getuid?.()) !== undefined) return undefined;
-  return readPlain(path, 65_536)?.text;
+  const uid = process.getuid?.();
+  const problem = privateDirProblem(home, lstatSync(home), uid);
+  if (problem !== undefined) return { refused: problem };
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") throw error;
+    return {
+      refused: code === "ELOOP" ? `${path} is a link; refusing to use it` : `cannot read ${path}`,
+    };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { refused: `${path} is not a plain file; refusing to use it` };
+    if (uid !== undefined && stat.uid !== uid) {
+      return { refused: `${path} is owned by another user` };
+    }
+    if ((stat.mode & 0o022) !== 0) {
+      return { refused: `${path} is writable by group or other; run chmod 600 ${path} first` };
+    }
+    return stat.size > RECORD_LIMIT ? "" : readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** What `<home>/engine.json` names, whether or not that engine still runs. */
 export function readRecord(
   home: string,
   platform: NodeJS.Platform = process.platform,
-):
-  | { origin: string; pid: number; startedAt: string; keyListener: boolean | undefined }
-  | undefined {
+): EngineRecord | Refused | undefined {
   let info: Partial<RuntimeInfo>;
   try {
-    const parsed: unknown = JSON.parse(recordText(home, platform) ?? "");
+    const text = recordText(home, platform);
+    if (typeof text !== "string") return text;
+    const parsed: unknown = JSON.parse(text);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     info = parsed as Partial<RuntimeInfo>;
   } catch {
     return undefined;
   }
-  const { url, pid, startedAt } = info;
+  const { url, pid, startedAt, proof } = info;
   if (typeof url !== "string" || typeof pid !== "number" || typeof startedAt !== "string") {
     return undefined;
   }
@@ -104,7 +149,34 @@ export function readRecord(
     pid,
     startedAt,
     keyListener: typeof info.keyListener === "boolean" ? info.keyListener : undefined,
+    proof: typeof proof === "string" && PROOF_BYTES.test(proof) ? proof : undefined,
   };
+}
+
+/**
+ * Whether what listens at the record's address holds the record's key: asked with a new challenge
+ * each time and nothing else, so a process that has merely got the port and the number is told
+ * apart. No redirect is followed and no body is read. False for a record with no key.
+ */
+export async function proves({
+  origin,
+  proof,
+}: Pick<EngineRecord, "origin" | "proof">): Promise<boolean> {
+  if (proof === undefined) return false;
+  const challenge = randomBytes(32).toString("base64url");
+  try {
+    const response = await fetch(`${origin}/health`, {
+      headers: { "Taskville-Challenge": challenge },
+      redirect: "manual",
+      signal: AbortSignal.timeout(2000),
+    });
+    await response.body?.cancel();
+    const given = Buffer.from(response.headers.get("taskville-proof") ?? "");
+    const wanted = Buffer.from(engineProof(proof, origin, challenge));
+    return given.length === wanted.length && timingSafeEqual(given, wanted);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -132,15 +204,21 @@ function unreaped(pid: number): boolean {
 }
 
 /**
- * A live engine recorded in `<home>/engine.json`: its process is alive and what listens there
- * answers as Taskville.
+ * The live engine of `<home>/engine.json`: its process is alive and what listens there proves it is
+ * the one. An engine from before keys (`proven: false`) is only asked whether it answers as one;
+ * whoever finds it sends it nothing.
  */
 export async function liveEngine(
   home: string,
   platform: NodeJS.Platform = process.platform,
-): Promise<{ origin: string; keyListener: boolean | undefined } | undefined> {
+): Promise<
+  { origin: string; keyListener: boolean | undefined; proven: boolean } | Refused | undefined
+> {
   const record = readRecord(home, platform);
-  if (record === undefined || !processRuns(record.pid, platform)) return undefined;
-  if (!(await answersAsTaskville(record.origin))) return undefined;
-  return { origin: record.origin, keyListener: record.keyListener };
+  if (record === undefined || "refused" in record) return record;
+  if (!processRuns(record.pid, platform)) return undefined;
+  const { origin, keyListener, proof } = record;
+  const proven = proof !== undefined;
+  if (!(await (proven ? proves(record) : answersAsTaskville(origin)))) return undefined;
+  return { origin, keyListener, proven };
 }

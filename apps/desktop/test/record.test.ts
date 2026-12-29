@@ -8,24 +8,25 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createRecordRule, homeStore, LINK_STORE } from "../src/rules/record.ts";
 
 const origin = "http://127.0.0.1:4807";
-const RECORD = { origin, pid: 10, startedAt: "one", keyListener: true };
+const RECORD = { origin, pid: 10, startedAt: "one", proof: "key", keyListener: true };
+type Recorded = Omit<typeof RECORD, "proof"> & { proof: string | undefined };
 
 /** `null` is no record: `undefined` would take the default. */
-function setup(record: typeof RECORD | null = RECORD) {
+function setup(record: Recorded | null = RECORD) {
   const state = {
-    record: (record ?? undefined) as typeof RECORD | undefined,
+    record: (record ?? undefined) as Recorded | undefined,
     running: true,
-    answers: true,
+    proves: true,
     asked: 0,
     onAsk: () => {},
   };
   const rule = createRecordRule({
     read: () => state.record,
     runs: () => state.running,
-    answers: async () => {
+    proves: async () => {
       state.asked++;
       state.onAsk();
-      return state.answers;
+      return state.proves;
     },
   });
   return { state, rule };
@@ -36,21 +37,29 @@ const GONE = [
   ["there is no record", { record: undefined }],
   ["its process is gone", { running: false }],
   ["it names another port", { record: { ...RECORD, origin: "http://127.0.0.1:1" } }],
+  ["it has no key", { record: { ...RECORD, proof: undefined } }],
 ] as const;
 
 describe("what the home's store may send", () => {
-  it("goes to the address a live record names, the engine asked once for each start", async () => {
+  it("goes to an engine that has proved itself, asked once for each start", async () => {
     const { state, rule } = setup();
     expect([await rule.allows(origin), await rule.allows(origin)]).toEqual([true, true]);
     expect(state.asked).toBe(1);
   });
 
   // No exception and nothing remembered: the first request is asked like every other.
-  it.each(GONE)("goes nowhere when %s", async (_what, change) => {
+  it.each(GONE)("goes nowhere when %s, and nothing is asked", async (_what, change) => {
     const { state, rule } = setup();
     Object.assign(state, change);
     expect(await rule.allows(origin)).toBe(false);
     expect(state.asked).toBe(0);
+  });
+
+  it("goes nowhere while the engine cannot prove itself", async () => {
+    const { state, rule } = setup();
+    state.proves = false;
+    expect([await rule.allows(origin), await rule.allows(origin)]).toEqual([false, false]);
+    expect(state.asked).toBe(2);
   });
 
   it.each(GONE)("stops once %s", async (_what, change) => {
@@ -60,22 +69,42 @@ describe("what the home's store may send", () => {
     expect(await rule.allows(origin)).toBe(false);
   });
 
+  // A process number that comes to life again: the proof is forgotten at the first look that finds
+  // it dead, whatever that look was for.
+  it.each(["allows", "live", "names", "keyListener"] as const)(
+    "has to be proved again after `%s` has found the engine gone",
+    async (look) => {
+      const { state, rule } = setup();
+      expect(await rule.allows(origin)).toBe(true);
+      state.running = false;
+      await rule[look](origin);
+      Object.assign(state, { running: true, proves: false });
+      expect(await rule.allows(origin)).toBe(false);
+      expect(state.asked).toBe(2);
+    },
+  );
+
+  it.each([
+    ["another process", { pid: 11 }],
+    ["another start", { startedAt: "two" }],
+    ["another key", { proof: "another" }],
+  ])("has to be proved again under a record of %s", async (_what, change) => {
+    const { state, rule } = setup();
+    expect(await rule.allows(origin)).toBe(true);
+    state.record = { ...RECORD, ...change };
+    state.proves = false;
+    expect(await rule.allows(origin)).toBe(false);
+    state.proves = true;
+    expect(await rule.allows(origin)).toBe(true);
+    expect(state.asked).toBe(3);
+  });
+
   it("goes nowhere where the record goes while the engine is asked", async () => {
     const { state, rule } = setup();
     state.onAsk = () => {
       state.record = undefined;
     };
     expect(await rule.allows(origin)).toBe(false);
-  });
-
-  it("goes again when the engine is back under a new record that answers", async () => {
-    const { state, rule } = setup();
-    await rule.allows(origin);
-    state.record = { ...RECORD, pid: 11, startedAt: "two" };
-    state.answers = false;
-    expect(await rule.allows(origin)).toBe(false);
-    state.answers = true;
-    expect(await rule.allows(origin)).toBe(true);
   });
 });
 
@@ -89,12 +118,21 @@ describe("what a record says of an address", () => {
     expect([rule.names(origin), rule.live(origin)]).toEqual([false, false]);
   });
 
+  it("says whether its engine is one from before keys", () => {
+    const { state, rule } = setup();
+    expect(rule.old(origin)).toBe(false);
+    state.record = { ...RECORD, proof: undefined };
+    expect(rule.old(origin)).toBe(true);
+    state.running = false;
+    expect(rule.old(origin)).toBe(false);
+  });
+
   it("says whether the p key is read only while it is live", () => {
     const { state, rule } = setup();
     expect(rule.keyListener(origin)).toBe(true);
     state.record = { ...RECORD, keyListener: false };
     expect(rule.keyListener(origin)).toBe(false);
-    for (const [, change] of GONE) {
+    for (const [, change] of GONE.slice(0, 3)) {
       Object.assign(state, { record: RECORD, running: true }, change);
       expect(rule.keyListener(origin)).toBeUndefined();
     }

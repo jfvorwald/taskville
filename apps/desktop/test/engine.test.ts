@@ -70,7 +70,7 @@ describe("answersAsTaskville", () => {
 });
 
 describe("chooseEngine", () => {
-  const record = { origin: "http://127.0.0.1:5001", keyListener: false };
+  const record = { origin: "http://127.0.0.1:5001", keyListener: false, proven: true };
   const remembered = "http://127.0.0.1:5002";
   const fallback = "http://127.0.0.1:4807";
   const choose = (alive: { record?: boolean; answering?: string[] }) => {
@@ -88,9 +88,34 @@ describe("chooseEngine", () => {
 
   it("takes the recorded engine first and asks nobody else", async () => {
     expect(await choose({ record: true, answering: [remembered, fallback] })).toEqual({
-      chosen: { kind: "show", recorded: true, ...record },
+      chosen: {
+        kind: "show",
+        recorded: true,
+        origin: record.origin,
+        keyListener: false,
+      },
       asked: [],
     });
+  });
+
+  // Neither is an engine to go looking for elsewhere: nothing is loaded, and no link is asked for.
+  it.each([
+    ["the home is refused", { refused: "why" }, { kind: "refused", why: "why" }],
+    ["the engine is from before keys", { ...record, proven: false }, { kind: "old" }],
+  ])("goes no further where %s", async (_what, found, chosen) => {
+    const asked: string[] = [];
+    expect(
+      await chooseEngine({
+        recorded: async () => found,
+        remembered,
+        fallback,
+        answers: async (origin) => {
+          asked.push(origin);
+          return true;
+        },
+      }),
+    ).toEqual(chosen);
+    expect(asked).toEqual([]);
   });
 
   it("then the one whose link was given before, if it answers", async () => {

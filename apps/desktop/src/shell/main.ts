@@ -2,7 +2,13 @@
 // specs/001-headless-foundation/contracts/desktop.md). `pnpm desktop` starts it.
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { liveEngine, processRuns, readRecord } from "@taskville/cli/src/runtime-info.ts";
+import {
+  type EngineRecord,
+  liveEngine,
+  processRuns,
+  proves,
+  readRecord,
+} from "@taskville/cli/src/runtime-info.ts";
 import { DEFAULT_PORT, loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
@@ -10,7 +16,13 @@ import { answersAsTaskville, chooseEngine } from "../rules/engine.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
-import { createRecordRule, homeStore, LINK_STORE, RECORD_NOT_LIVE } from "../rules/record.ts";
+import {
+  createRecordRule,
+  homeStore,
+  LINK_STORE,
+  OLD_ENGINE,
+  RECORD_NOT_LIVE,
+} from "../rules/record.ts";
 import {
   linkFor,
   loadSettings,
@@ -58,11 +70,19 @@ let origin = "";
 let own: OwnEngine | undefined;
 let checking = false;
 let quitting = false;
-const record = createRecordRule({
-  read: () => readRecord(home),
-  runs: (pid) => processRuns(pid),
-  answers: answersAsTaskville,
-});
+/** The home's record, where there is one to believe. */
+function recorded(): EngineRecord | undefined {
+  const found = readRecord(home);
+  return found !== undefined && !("refused" in found) ? found : undefined;
+}
+
+/** Why the home is not read, where another account could have written it. */
+function refusal(): string | undefined {
+  const found = readRecord(home);
+  return found !== undefined && "refused" in found ? found.refused : undefined;
+}
+
+const record = createRecordRule({ read: recorded, runs: (pid) => processRuns(pid), proves });
 
 /** Whatever changes what the window shows runs one after another. */
 let work: Promise<unknown> = Promise.resolve();
@@ -142,7 +162,11 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
   const before = origin;
   origin = at;
   const window = createCityWindow(at, store, windowOptions());
-  const state = await loadCity(window, link ?? `${at}/`);
+  const state = await loadCity(window, link ?? `${at}/`).catch((error: unknown) => {
+    window.destroy();
+    origin = before;
+    throw error;
+  });
   if (state === "paired") reveal(window);
   else {
     window.destroy();
@@ -199,6 +223,8 @@ async function startAndShow(): Promise<void> {
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
+  // Whatever a link left of this address, and the link, goes before the app's own engine pairs.
+  await dropLink(own.link.origin);
   // The engine wrote its record before it printed the link.
   const state = await pairWith(own.link, HOME_STORE);
   if (state === "paired") return;
@@ -209,16 +235,26 @@ async function startAndShow(): Promise<void> {
   });
 }
 
+/** Runs a step that shows something: where it fails, that is said, and nothing is loaded. */
+const orSay = (step: () => Promise<void>): Promise<void> =>
+  step().catch((error: unknown) =>
+    showPage({ state: "problem", message: redact(`Nothing was loaded. ${String(error)}`) }),
+  );
+
+const decide = (again = 0): Promise<void> => orSay(() => choose(again));
+
 /** Which engine to show, and shows it. */
-async function decide(again = 0): Promise<void> {
+async function choose(again: number): Promise<void> {
   await stopOwn();
-  await dropLink(readRecord(home)?.origin);
+  await dropLink(recorded()?.origin);
   const choice = await chooseEngine({
     recorded: () => liveEngine(home),
     remembered: linkFor(settings, HOME_STORE),
     fallback: `http://127.0.0.1:${port()}`,
     answers: answersAsTaskville,
   });
+  if (choice.kind === "refused") return showPage({ state: "problem", message: choice.why });
+  if (choice.kind === "old") return showPage({ state: "problem", message: OLD_ENGINE });
   if (choice.kind === "start") return startAndShow();
   if (choice.kind === "ask") return showPage({ state: "ask" });
   const state = await showCity(choice.origin, choice.recorded ? HOME_STORE : LINK_STORE);
@@ -239,18 +275,28 @@ async function useLink(given: string): Promise<string | undefined> {
   if (link === undefined) {
     return "That is not a pairing link. It looks like http://127.0.0.1:4807/#pair=...";
   }
-  // An address the home records is the home's: its store, and only while the record is live.
-  const recorded = record.names(link.origin);
-  const dead = () => recorded && !record.live(link.origin);
-  if (dead()) return RECORD_NOT_LIVE;
-  if (!(await answersAsTaskville(link.origin))) {
+  const why = refusal();
+  if (why !== undefined) return why;
+  // An address the home records is the home's: its store, and only for an engine that proves itself.
+  const ofHome = record.names(link.origin);
+  if (ofHome) {
+    if (record.old(link.origin)) return OLD_ENGINE;
+    if (!(await record.allows(link.origin))) return RECORD_NOT_LIVE;
+    await dropLink(link.origin);
+  } else if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
-  if (recorded) await dropLink(link.origin);
-  const state = await pairWith(link, recorded ? HOME_STORE : LINK_STORE);
-  if (state !== "paired") return dead() ? RECORD_NOT_LIVE : whyNotPaired(state);
+  const state = await pairWith(link, ofHome ? HOME_STORE : LINK_STORE);
+  if (state !== "paired") {
+    return ofHome && !record.live(link.origin) ? RECORD_NOT_LIVE : whyNotPaired(state);
+  }
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
-  if (!recorded) {
+  if (ofHome) return undefined;
+  // Recorded, or refused, while it loaded: no link is saved, and the home decides.
+  if (record.names(link.origin) || refusal() !== undefined) {
+    await dropLink(link.origin);
+    await decide();
+  } else {
     settings = withLink(settings, HOME_STORE, link.origin);
     remember();
   }
@@ -265,7 +311,7 @@ async function pairAgain(window: BrowserWindow): Promise<void> {
     if ((await readPage(window, deadline - Date.now())) === "unpaired") {
       if (own !== undefined && own.link.origin === origin) {
         await stopOwn();
-        return startAndShow();
+        return orSay(startAndShow);
       }
       return showPage({ state: "revoked", keys: record.keyListener(origin) });
     }
@@ -296,10 +342,10 @@ function start(): void {
     if (window === undefined || window === pageWindow) return;
     if (window.webContents.id === contents) once(() => pairAgain(window));
   };
-  /** The link store may send to whatever the home does not record. */
+  /** The link store may send to whatever the home does not record, in a home that is read. */
   const linkAllows = async (at: string) => {
-    if (!record.names(at)) return true;
-    // Recorded since its link: the page shown there has to come through the record.
+    if (!record.names(at) && refusal() === undefined) return true;
+    // Recorded or refused since its link: the home decides again what is shown.
     if (shown?.webContents.session === linkStore) once(decide);
     return false;
   };
@@ -313,6 +359,11 @@ function start(): void {
 }
 
 app.setName("Taskville");
+// No name is looked up: the app needs none, and a page's prefetch would tell a resolver of it.
+app.commandLine.appendSwitch(
+  "host-resolver-rules",
+  "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+);
 // Chromium would fetch a spelling dictionary from the internet as soon as a session exists;
 // turning the checker off later comes too late.
 app.on("session-created", (created) => created.setSpellCheckerLanguages([]));

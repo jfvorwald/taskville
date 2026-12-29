@@ -1,8 +1,8 @@
 // How the app knows an engine decides which store its page gets. A page sends its session with
 // every request, so once its engine stops, whoever takes the port would get it. A home's store is
 // for that home's engines: every request of it needs a live record of the home that names the
-// address, at that moment. The link store is for engines known by a pasted link alone, and gives
-// way as soon as the home records one of them.
+// address, and the engine there to have proved that it is that start. The link store is for engines
+// known by a pasted link alone, and gives way as soon as the home records one of them.
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -11,6 +11,8 @@ interface Record {
   origin: string;
   pid: number;
   startedAt: string;
+  /** The start's key: undefined for an engine from before keys. */
+  proof: string | undefined;
   keyListener?: boolean | undefined;
 }
 
@@ -18,8 +20,8 @@ interface Probes {
   /** What `<home>/engine.json` names now. */
   read(): Record | undefined;
   runs(pid: number): boolean;
-  /** Whether what listens at the address answers as Taskville. */
-  answers(origin: string): Promise<boolean>;
+  /** Whether what listens at the record's address holds its key. */
+  proves(record: Record): Promise<boolean>;
 }
 
 export const LINK_STORE = "persist:link";
@@ -42,32 +44,56 @@ export const homeStore = (home: string): string =>
 export const RECORD_NOT_LIVE =
   "This Taskville home records an engine at that address, and it is not running, so nothing was sent there. Start it again. If another engine runs there, delete engine.json in the Taskville home and use the link again.";
 
+/** What the person is told of an engine of this home that is from before keys. */
+export const OLD_ENGINE =
+  "Restart the engine of this Taskville home: it was started before this app could check that it is the one, so nothing was loaded from it.";
+
+/** One start of one engine: what a proof is of. */
+const startOf = ({ origin, pid, startedAt, proof }: Record) =>
+  `${origin} ${pid} ${startedAt} ${proof}`;
+
 export function createRecordRule(probes: Probes) {
-  const live = (origin: string) => {
+  /** The start that has proved itself. */
+  let proven: string | undefined;
+  /**
+   * The record, if its process runs. A look that finds another start or none forgets the proof, so
+   * that a process number that comes to life again has to prove itself, and cannot.
+   */
+  const running = () => {
     const record = probes.read();
-    return record?.origin === origin && probes.runs(record.pid) ? record : undefined;
+    const found = record !== undefined && probes.runs(record.pid) ? record : undefined;
+    if (found === undefined || startOf(found) !== proven) proven = undefined;
+    return found;
   };
-  const startOf = (origin: string) => {
-    const record = live(origin);
-    return record && `${origin} ${record.pid} ${record.startedAt}`;
+  const live = (origin: string) => {
+    const record = running();
+    return record?.origin === origin ? record : undefined;
   };
-  /** The last start that answered: a new one is asked once. */
-  let answered: string | undefined;
   return {
     /** Whether the record names `origin`, live or not. */
-    names: (origin: string): boolean => probes.read()?.origin === origin,
+    names: (origin: string): boolean => {
+      running();
+      return probes.read()?.origin === origin;
+    },
     live: (origin: string): boolean => live(origin) !== undefined,
+    /** Whether the live record of `origin` is of an engine from before keys. */
+    old(origin: string): boolean {
+      const record = live(origin);
+      return record !== undefined && record.proof === undefined;
+    },
     /** Whether the engine at `origin` reads the p key, as far as a live record says. */
     keyListener: (origin: string): boolean | undefined => live(origin)?.keyListener,
     /** Whether a request of the home's store to `origin` may go out now. */
     async allows(origin: string): Promise<boolean> {
-      const start = startOf(origin);
-      if (start === undefined) return false;
-      if (start === answered) return true;
-      if (!(await probes.answers(origin))) return false;
+      const record = live(origin);
+      if (record?.proof === undefined) return false;
+      const start = startOf(record);
+      if (start === proven) return true;
+      if (!(await probes.proves(record))) return false;
       // The engine may have gone while it was asked.
-      if (startOf(origin) !== start) return false;
-      answered = start;
+      const still = live(origin);
+      if (still === undefined || startOf(still) !== start) return false;
+      proven = start;
       return true;
     },
   };

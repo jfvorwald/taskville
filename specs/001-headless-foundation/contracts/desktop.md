@@ -7,7 +7,7 @@ no token and hands out no pairing code.
 
 | Command | Behavior |
 | --- | --- |
-| `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. Only these two options are passed on; anything else is left out, and the command says so. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; a relative path is meant from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
+| `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. Only these two options are passed on; anything else is left out, and the command says so. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; it is read as the engine reads it (`~` is your home folder), a relative path from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
 | `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`. On Linux no window is put on a screen (`TASKVILLE_DESKTOP_SHOW=1` shows them); elsewhere they are shown. On Windows itself, where no engine runs, the tests that need one are skipped and the rest run against stand-in servers |
 
 A second start with the same profile brings the first window forward, says on the terminal that its
@@ -27,10 +27,18 @@ Linux needs the libraries Chromium needs, among them `libnss3` and `libasound2t6
 
 ## Which engine
 
-In this order:
+First, the home itself. On Linux and macOS, where another account could have written the home or
+its `engine.json` (the home not a folder of this account, writable by others or a link; the file
+not a plain file of this account, writable by others or a link), the app loads nothing, takes no
+link, starts nothing and says which it is; `taskville start` says the same and exits 1. A record
+that others can merely read is believed. On Windows the owner is not checked here (M13.02).
+
+Then, in this order:
 
 1. The engine recorded in the home (`engine.json`), if it is live: the rule of `taskville start`,
-   the same code (see [cli.md](cli.md)).
+   the same code. Its process runs (on Linux, has not ended and been left unreaped) and the engine
+   at its address [proves](#the-proof) it is the one. If it is from before proofs (its record has
+   no `proof`) and answers as Taskville, the app loads nothing and says to restart it.
 2. The engine of the link saved for this home (see [the two stores](#two-stores)), if it answers
    as Taskville.
 3. If something answers as Taskville on the port and neither of the above vouches for it, the app
@@ -38,16 +46,11 @@ In this order:
 4. Otherwise the app starts `taskville start --no-open` under Electron's Node as a utility process.
 
 "Answers as Taskville" is `/health` refusing a caller with no credential with `401` and
-`error.code` `unauthorized`, with no redirect followed. `localhost` is read as `127.0.0.1`
-everywhere: in the record, in a link and in the settings.
+`error.code` `unauthorized`, with no redirect followed and no more than 4 KB read. `localhost` is
+read as `127.0.0.1` everywhere: in the record, in a link and in the settings.
 
 A record counts only if it is as the engine writes it: a loopback `url`, a `pid` and a
-`startedAt` that is a string. On Linux and macOS only this account may have been able to write it:
-the home is a folder of this account that no other can write, `engine.json` a plain file of this
-account that is closed to others (0600, as the engine writes it), and neither is a link. Anything
-else is no record, for the app and for `taskville start`. Its process runs only if it can be
-signalled and, on Linux, has not ended and been left unreaped. An answer to `/health` of more than
-4 KB is no answer. On Windows the owner of the record is not checked here (M13.02).
+`startedAt` that is a string. Anything else is no record, for the app and for `taskville start`.
 
 For 4 the app reads the one-time link from the process's output; the output is not stored or passed
 on, and the link is in no argument, log, title or file of the app, nor in a warning it prints. If
@@ -56,6 +59,16 @@ for a link.
 
 An engine the app started ends with the app. If it dies, the page says so and offers to start it
 again. An engine that was running already is never stopped by the app.
+
+## The proof
+
+An address and a process number do not say who listens: once an engine stops, anyone can take its
+port, and its number is given out again. So each start of the engine makes a key, 32 random bytes,
+and writes it in `engine.json` as `proof` (base64url). Asked with a new challenge, the engine
+shows that it holds it (`Taskville-Proof` on `/health`,
+[http-api.md](http-api.md#get-health)); the answer is bound to the engine's address, so it cannot
+be passed on from another port. The key grants nothing, is used for nothing else and is never
+logged or printed. It is as private as the file: 0600, in a home the engine keeps 0700.
 
 ## Two stores
 
@@ -66,35 +79,40 @@ store its page gets.
 
 | Store | For | A request goes out |
 | --- | --- | --- |
-| The home's, one for each Taskville home, named by a hash of the home's real path | the engine the home's record names, and the one the app starts | only while a live record of that home names the address, at that moment |
-| The link store | engines known only by a pasted link | to an address this home does not record |
+| The home's, one for each Taskville home, named by a hash of the home's real path | the engine the home's record names, and the one the app starts | only while a live record of that home names the address, and that very start has proved itself |
+| The link store | engines known only by a pasted link | to an address this home does not record, in a home that is believed |
 
 **The home's store** has no exception and remembers no address. Every request, the first load, a
-reload, a reconnect, is cancelled while the record is gone, its process is dead or it names another
-address. A new start under the record is asked once whether it answers as Taskville; then the page
-carries on, with the same pairing, also after a restart of the engine and of the app.
+reload, a reconnect, is cancelled while the record is gone, its process is dead, it names another
+address or the engine there has not proved itself. The proof is for one start (address, number,
+time and key) and is forgotten at the first look at the record that finds it gone, changed or its
+process not running. So the page carries on, with the same pairing, after a restart of the engine
+or of the app, once the new start has proved itself.
 
-**The link store** never holds a session made through a record. A pasted link to an address that
-this home's record names goes to the home's store, and needs the record to be live; one to any
-other address goes to the link store, whatever held that address before. When the home comes to
-record an address, the link saved for it is dropped, what the link store keeps of that address is
-removed, and a page shown from there gives way to one that comes through the record. Links are
-saved for each home.
+**The link store** holds what pasted links brought, and nothing from a record. A pasted link to an
+address that this home's record names goes to the home's store, and only to an engine that proves
+itself; one to any other address goes to the link store, whatever held that address before. The
+app removes what the link store keeps of an address, and the link saved for it, when it sees the
+home record that address (when it next chooses an engine, or at the next request of a page shown
+from there, which then gives way to one that comes through the record) and before it pairs with an
+engine of its own there. A record that came and went while the app was closed was not seen: what a
+link had brought from that address stays. Links are saved for each home.
 
 If the record goes, or comes, between the choice of an engine and its first load, nothing is sent
-and the app looks for an engine again. A link to an address that the home records without being
-live is refused, with the reason: the engine has to be started again, or, if another one runs
-there, `engine.json` deleted and the link used again.
+and the app looks for an engine again. A link to an address that the home records without a live
+engine that proves itself is refused, with the reason: the engine has to be started again, or, if
+another one runs there, `engine.json` deleted and the link used again.
+
+If the app cannot remove what an earlier page kept, it loads nothing, says so and offers to try
+again.
 
 **Known limits**
 
-- **The one accepted limit:** an engine known only by its link (an engine in WSL2 seen from
-  Windows) is found again by its address, which is all there is, as in a browser: whoever takes
-  that port gets the session in the link store.
-- A record left by an engine that crashed counts again if another program of the same user was
-  given its process number (see [hooks-security.md](../../../apps/cli/docs/hooks-security.md)).
-  The app does not compare it with the time of the last boot: that would refuse a live engine
-  after the clock jumps, as when a computer sleeps.
+- An engine known only by its link (an engine in WSL2 seen from Windows) is found again by its
+  address, which is all there is, as in a browser: whoever takes that port gets the session in the
+  link store.
+- A proof already given is not asked again for each request. An engine that dies and whose number
+  is given to another process of the same account before the app's next request is not noticed.
 - The record is read when a request is let go. One already on its way when the engine stops is not
   recalled, and neither is one that was let go and still waits for a free connection.
 
@@ -145,9 +163,10 @@ would be seen to name it.
 The city window refuses, in either store: any other address (navigation, redirect, frame,
 request), new windows, every permission but the two below, downloads, webviews.
 
-**Not refused: WebRTC.** A page can open connections to other addresses that way. This Chromium
-does not honour the policy that would forbid it (`webrtc 'block'`), and no request of the app's
-sees them. They carry only what the page itself puts in them.
+**Not refused: WebRTC and WebTransport.** A page can open connections to other addresses that
+way, unseen by the app's rules for requests. This Chromium honours neither the policy that would
+forbid the first (`webrtc 'block'`) nor `disableBlinkFeatures` for either. They carry only what
+the page itself puts in them.
 
 Permissions, for the engine's own page only: notifications, and writing to the clipboard from the
 main frame just after a click or key press (the page's copy buttons). Reading the clipboard is
@@ -166,7 +185,9 @@ number, and any control character. The path is judged as the editor will read it
 one on another computer (`//server/...`, `/\server\...`), a Windows object path (`/??/...`), one
 with a malformed escape and one that is still encoded afterwards are refused.
 
-The app asks nothing of any other computer: Chromium's spelling dictionaries are turned off.
+The app itself asks nothing of any other computer: Chromium's spelling dictionaries are turned
+off, and no name is looked up, so that a page's prefetch tells no resolver (`--host-resolver-rules`
+maps every name to nothing but `127.0.0.1` and `localhost`).
 
 ## Files the app writes
 

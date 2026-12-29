@@ -329,12 +329,20 @@ export async function acquireLock(
   }
 }
 
-function writeRuntimeInfo(home: string, url: string, startedAt: Date, keyListener: boolean): void {
+function writeRuntimeInfo(
+  home: string,
+  url: string,
+  startedAt: Date,
+  keyListener: boolean,
+  proof: string,
+): void {
   const info: RuntimeInfo = {
     url,
     pid: process.pid,
     startedAt: startedAt.toISOString(),
     keyListener,
+    // Last: the shell shims read url and pid from this one line.
+    proof,
   };
   const path = join(home, RUNTIME_FILE);
   const temp = `${path}.${process.pid}.tmp`;
@@ -356,6 +364,8 @@ export interface ServeParts {
   app: ReturnType<typeof createApp>;
   pairing: PairingStore;
   port: number;
+  /** This start's key, for `engine.json`: `/health` proves it (contracts/http-api.md). */
+  proof: string;
   gitWatcher: GitWatcher;
   /** The Claude Code source and spool folder, for the spool replay (M2.07). */
   spool: Parameters<typeof replaySpool>[0];
@@ -430,8 +440,10 @@ export function composeServe(
     }
     const records = new DeferredPairingRecords();
     const pairing = new PairingStore({ records, maxPendingCodes: MAX_OUTSTANDING_CODES });
+    const proof = randomBytes(32).toString("base64url");
     const app = createApp({
       port: config.port,
+      proof,
       cliToken: prepared.cliToken,
       bridgeToken: prepared.bridgeToken,
       pairing,
@@ -521,7 +533,7 @@ export function composeServe(
     });
     const spool = { spoolDir: prepared.paths.spoolDir, source: claudeCode, logger };
     const codexSpool = { spoolDir: prepared.paths.spoolDir, source: codex, logger };
-    return { app, pairing, port: config.port, gitWatcher, spool, codexSpool, close };
+    return { app, pairing, port: config.port, proof, gitWatcher, spool, codexSpool, close };
   } catch (error) {
     void close();
     throw error;
@@ -549,6 +561,9 @@ export async function runEngine(
   const release = await acquireLock(home);
   try {
     const running = await liveEngine(home);
+    if (running !== undefined && "refused" in running) {
+      throw new CliError(EXIT.failure, running.refused);
+    }
     if (running !== undefined) {
       io.stdout(
         `Taskville is already running at ${running.origin}\n${
@@ -638,7 +653,7 @@ export async function runEngine(
       interrupt: () => interrupt(),
     });
     keysFlag = keys !== undefined ? "&keys=1" : "";
-    writeRuntimeInfo(home, base, now(), keys !== undefined);
+    writeRuntimeInfo(home, base, now(), keys !== undefined, parts.proof);
     wroteRuntime = true;
     release();
     const firstLink = pairLink();

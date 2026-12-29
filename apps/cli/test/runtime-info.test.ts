@@ -1,12 +1,26 @@
 // When `engine.json` counts as a running engine: `taskville start`, `serve` and the desktop app
 // all ask this.
-import { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type RequestListener, type Server } from "node:http";
+import { createHmac, randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type RequestListener,
+  type Server,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { liveEngine, processRuns, readRecord } from "../src/runtime-info.ts";
+import { liveEngine, processRuns, proves, readRecord } from "../src/runtime-info.ts";
 import { reapAll, unreaped } from "./zombie.ts";
 
 const servers: Server[] = [];
@@ -30,10 +44,10 @@ const refuses: RequestListener = (_request, response) => {
   response.end('{"error":{"code":"unauthorized","message":"no"}}');
 };
 
-function record(url: string, pid = process.pid, startedAt: unknown = "x"): string {
+function record(url: string, pid = process.pid, startedAt: unknown = "x", more = {}): string {
   const home = mkdtempSync(join(tmpdir(), "tv-record-"));
   homes.push(home);
-  const text = JSON.stringify({ url, pid, startedAt });
+  const text = JSON.stringify({ url, pid, startedAt, ...more });
   writeFileSync(join(home, "engine.json"), text, { mode: 0o600 });
   return home;
 }
@@ -48,7 +62,12 @@ describe("liveEngine", () => {
   it("is the engine that answers as one: /health refused for want of a credential", async () => {
     const port = await listen(refuses);
     const origin = `http://127.0.0.1:${port}`;
-    expect(await liveEngine(record(origin))).toEqual({ origin, keyListener: undefined });
+    // No proof in the record: an engine from before proofs, which is asked and handed nothing.
+    expect(await liveEngine(record(origin))).toEqual({
+      origin,
+      keyListener: undefined,
+      proven: false,
+    });
   });
 
   it.each([
@@ -76,7 +95,7 @@ describe("liveEngine", () => {
   it("reads localhost as 127.0.0.1", async () => {
     const port = await listen(refuses);
     const found = await liveEngine(record(`http://localhost:${port}`));
-    expect(found?.origin).toBe(`http://127.0.0.1:${port}`);
+    expect(found).toMatchObject({ origin: `http://127.0.0.1:${port}` });
   });
 
   it("takes a process of another account for a stale record", async () => {
@@ -107,6 +126,7 @@ describe("readRecord", () => {
       pid: 2147483647,
       startedAt: "x",
       keyListener: undefined,
+      proof: undefined,
     });
     expect(processRuns(2147483647)).toBe(false);
     expect(processRuns(process.pid)).toBe(true);
@@ -141,7 +161,8 @@ describe.skipIf(process.platform !== "linux")("an engine that died and was not r
   });
 });
 
-// Whoever can write the record says where the next request with a secret goes.
+// Whoever can write the record says where the next request with a secret goes. That it was not
+// read is said: to take it for absent would be to look for the engine elsewhere.
 describe.skipIf(process.platform === "win32")("a record another account can have written", () => {
   const origin = "http://127.0.0.1:4807";
   const file = (home: string) => join(home, "engine.json");
@@ -152,27 +173,116 @@ describe.skipIf(process.platform === "win32")("a record another account can have
     homes.push(`${from}-moved`);
   };
 
-  it("is one of this account alone, to begin with", () => {
-    expect(readRecord(record(origin))).toBeDefined();
+  it.each([
+    ["as written", 0o600],
+    ["others can read it", 0o644],
+  ])("is this account's own: %s", (_what, mode) => {
+    const home = record(origin);
+    chmodSync(file(home), mode);
+    expect(readRecord(home)).toMatchObject({ origin });
   });
 
   it.each([
-    ["a file the group can write", (home: string) => chmodSync(file(home), 0o620)],
-    ["a file others can write", (home: string) => chmodSync(file(home), 0o602)],
-    ["a home the group can write", (home: string) => chmodSync(home, 0o770)],
-    ["a home others can write", (home: string) => chmodSync(home, 0o707)],
-    ["a link in the file's place", (home: string) => moved(file(home), file(home))],
-    ["a link in the home's place", (home: string) => moved(home, home)],
-  ])("is none: %s", (_what, spoil) => {
+    ["a file the group can write", /writable/, (home: string) => chmodSync(file(home), 0o620)],
+    ["a file others can write", /writable/, (home: string) => chmodSync(file(home), 0o602)],
+    ["a home the group can write", /writable/, (home: string) => chmodSync(home, 0o775)],
+    ["a home others can write", /writable/, (home: string) => chmodSync(home, 0o707)],
+    ["a link in the file's place", /link/, (home: string) => moved(file(home), file(home))],
+    ["a link in the home's place", /symlink/, (home: string) => moved(home, home)],
+    [
+      "a folder in the file's place",
+      /plain file/,
+      (home: string) => {
+        rmSync(file(home));
+        mkdirSync(file(home), { mode: 0o700 });
+      },
+    ],
+  ])("is refused, with why: %s", async (_what, why, spoil) => {
     const home = record(origin);
     spoil(home);
-    expect(readRecord(home)).toBeUndefined();
+    expect(readRecord(home)).toEqual({ refused: expect.stringMatching(why) });
+    expect(await liveEngine(home)).toEqual({ refused: expect.stringMatching(why) });
   });
 
-  it("is none where the home or the file belongs to another account", () => {
+  it("is refused where the home belongs to another account, record or none", () => {
     const home = record(origin);
     const mine = process.getuid?.() ?? 0;
     vi.spyOn(process, "getuid").mockReturnValue(mine + 1);
+    expect(readRecord(home)).toEqual({ refused: expect.stringMatching(/another user/) });
+    rmSync(file(home));
+    expect(readRecord(home)).toEqual({ refused: expect.stringMatching(/another user/) });
+  });
+
+  it("is none where the home is this account's and holds no record", () => {
+    const home = record(origin);
+    rmSync(file(home));
     expect(readRecord(home)).toBeUndefined();
+  });
+});
+
+describe("what an engine proves", () => {
+  const KEY = randomBytes(32).toString("base64url");
+  /** The contract's formula, written out. */
+  const hmac = (key: string, at: string, challenge: string) =>
+    createHmac("sha256", Buffer.from(key, "base64url"))
+      .update(`taskville-engine\n${at}\n${challenge}`)
+      .digest("base64url");
+  /** Answers as an engine that holds `key` does; `say` changes what it puts in the header. */
+  async function engine(say: (at: string, challenge: string) => string | undefined) {
+    const heard: IncomingHttpHeaders[] = [];
+    const port = await listen((request, response) => {
+      heard.push(request.headers);
+      const challenge = request.headers["taskville-challenge"];
+      const proof =
+        typeof challenge === "string" ? say(`http://127.0.0.1:${port}`, challenge) : undefined;
+      if (proof !== undefined) response.setHeader("taskville-proof", proof);
+      refuses(request, response);
+    });
+    const origin = `http://127.0.0.1:${port}`;
+    return { origin, heard, home: record(origin, process.pid, "x", { proof: KEY }) };
+  }
+  const held = (at: string, challenge: string) => hmac(KEY, at, challenge);
+
+  it("is that it holds the record's key, asked anew each time and sent nothing else", async () => {
+    const { origin, heard, home } = await engine(held);
+    expect(await proves({ origin, proof: KEY })).toBe(true);
+    expect(await liveEngine(home)).toEqual({ origin, keyListener: undefined, proven: true });
+    const [first, second] = heard.map((headers) => headers["taskville-challenge"]);
+    expect([first, second]).toEqual([expect.stringMatching(/^[\w-]{43}$/), expect.anything()]);
+    expect(first).not.toBe(second);
+    for (const headers of heard) {
+      expect(headers.authorization).toBeUndefined();
+      expect(headers["x-taskville-session"]).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["says nothing of it", () => undefined],
+    ["holds another key", (at: string, c: string) => hmac("B".repeat(43), at, c)],
+    // Passed on from the real engine, which listens elsewhere: its proof names its own address.
+    ["passes on another address's", (_at: string, c: string) => hmac(KEY, "http://127.0.0.1:1", c)],
+    // What the real engine once answered to some other challenge.
+    ["repeats an old one", (at: string) => hmac(KEY, at, "A".repeat(43))],
+    ["says something short", () => "proof"],
+  ])("is not believed of one that %s", async (_what, say) => {
+    const { origin, home } = await engine(say);
+    expect(await proves({ origin, proof: KEY })).toBe(false);
+    expect(await liveEngine(home)).toBeUndefined();
+  });
+
+  it("is asked of nobody where the record has no key", async () => {
+    const { origin, heard } = await engine(held);
+    expect(await proves({ origin, proof: undefined })).toBe(false);
+    expect(heard).toEqual([]);
+    expect(readRecord(record(origin, process.pid, "x", { proof: "short" }))).toMatchObject({
+      proof: undefined,
+    });
+  });
+
+  it("is waited for two seconds, and no longer", async () => {
+    const port = await listen(() => {});
+    const before = Date.now();
+    expect(await proves({ origin: `http://127.0.0.1:${port}`, proof: KEY })).toBe(false);
+    expect(Date.now() - before).toBeLessThan(4000);
   });
 });

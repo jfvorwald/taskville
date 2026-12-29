@@ -4,9 +4,12 @@ export interface Chosen {
   keyListener?: boolean | undefined;
 }
 
+/** What the home's record leads to: its live engine, or why the home is not read. */
+export type Recorded = (Chosen & { proven: boolean }) | { refused: string } | undefined;
+
 export interface Probes {
   /** The engine recorded in the Taskville home, if it lives: `taskville start`'s own check. */
-  recorded(): Promise<Chosen | undefined>;
+  recorded(): Promise<Recorded>;
   /** The origin of the last link that was given to the app. */
   remembered: string | undefined;
   /** Where an engine started from this home would listen. */
@@ -16,20 +19,27 @@ export interface Probes {
 
 /**
  * Show a running engine the app knows (`recorded`: from the home's record), ask for the link of
- * one it does not, or start one.
+ * one it does not, or start one. Or do nothing: a home that is refused, or whose engine is from
+ * before keys and cannot prove it is the one, is no reason to look elsewhere.
  */
 export type Choice =
   | ({ kind: "show"; recorded: boolean } & Chosen)
   | { kind: "ask" }
-  | { kind: "start" };
+  | { kind: "start" }
+  | { kind: "refused"; why: string }
+  | { kind: "old" };
 
 /**
  * Which engine. Only the home's record and a link the person gave vouch for an address: whatever
  * merely answers on the port is not loaded until its link is given.
  */
 export async function chooseEngine(probes: Probes): Promise<Choice> {
-  const recorded = await probes.recorded();
-  if (recorded !== undefined) return { kind: "show", recorded: true, ...recorded };
+  const found = await probes.recorded();
+  if (found !== undefined) {
+    if ("refused" in found) return { kind: "refused", why: found.refused };
+    const { proven, ...engine } = found;
+    return proven ? { kind: "show", recorded: true, ...engine } : { kind: "old" };
+  }
   if (probes.remembered !== undefined && (await probes.answers(probes.remembered))) {
     return { kind: "show", recorded: false, origin: probes.remembered };
   }
