@@ -7,6 +7,7 @@
 // shell form (`sh -c` on macOS and Linux), so the command is POSIX-quoted here.
 
 import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /** The async command-hook events of ARCHITECTURE.md 8.1. PermissionRequest is the bridge's. */
 export const HOOK_EVENTS = [
@@ -155,15 +156,10 @@ export const powershellQuote = (value: string): string =>
 export const powershellCommand = (words: string[]): string =>
   `& ${words.map(powershellQuote).join(" ")}`;
 
-// Built where they are used: the context filter is bundled from this file, and would carry them.
-
-/** The end of the hook program's path. */
-const programPath = () => `[\\\\/]hooks[\\\\/]${WINDOWS_HOOK_NAME.replaceAll(".", "\\.")}`;
-
 /**
  * Whether `program` with `words` is a hook as the installer writes one on Windows: the whole list of
- * arguments, the hook program under the very home it is told, and Node by name. A wrapper of the
- * user's own, or one argument more, makes it the user's.
+ * arguments, the home in full, the hook program where that home has it, and Node by name. A wrapper
+ * of the user's own, a path written by hand another way, or one argument more, makes it the user's.
  */
 function isGeneratedProgram(
   program: string,
@@ -183,13 +179,11 @@ function isGeneratedProgram(
   const node =
     /^([A-Za-z]:[\\/]|[\\/])/.test(program) &&
     (/[\\/]node(\.exe)?$/i.test(program) || program === realpathSync.native(process.execPath));
-  const under = home.replace(/[\\/]+$/, "");
   return (
     node &&
     told === tool &&
-    home !== "" &&
-    script.startsWith(under) &&
-    new RegExp(`^${programPath()}$`).test(script.slice(under.length)) &&
+    home === resolve(home) &&
+    script === join(home, "hooks", WINDOWS_HOOK_NAME) &&
     /^http:\/\/(127\.0\.0\.1|localhost):[0-9]{1,5}$/.test(url) &&
     /^S-1-\d+(-\d+)*$/.test(sid) &&
     tail

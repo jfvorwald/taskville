@@ -296,6 +296,25 @@ describe("install claude-code on Windows", () => {
         args: ownWords(box).map((w) => (w === URL_DEFAULT ? "http://example.com" : w)),
       }),
     ],
+    // Written by hand: the installer writes the home and the program in full.
+    [
+      "a relative program and home",
+      () => ({
+        command: NODE,
+        args: ["./hooks/taskville-hook.mjs", "claude-code", "tool", ".", URL_DEFAULT, ME],
+      }),
+    ],
+    [
+      "a home written another way than the installer does",
+      (box) => ({
+        command: NODE,
+        args: ownWords(box).map((w) => (w === box.tv ? `${box.tv}/.` : w)),
+      }),
+    ],
+    [
+      "a home with a slash behind it",
+      (box) => ({ command: NODE, args: ownWords(box).map((w) => (w === box.tv ? `${w}/` : w)) }),
+    ],
   ])("leaves a hook with %s alone", async (_name, mine) => {
     sb = sandbox();
     const handler = { type: "command", ...mine(sb) };
@@ -516,6 +535,17 @@ describe("install codex on Windows", () => {
   it("leaves a command that runs a wrapper of the user's own", async () => {
     sb = sandbox();
     const words = ["/opt/wrap", script(sb), "codex", "tool", sb.tv, URL_DEFAULT, ME];
+    const mine = { type: "command", command: `& ${words.map(powershellQuote).join(" ")}` };
+    const path = settingsOf(sb, "codex");
+    write(path, JSON.stringify({ hooks: { Stop: [{ hooks: [mine] }] } }));
+    expect((await tv(sb, [...codex, "--yes"])).code).toBe(0);
+    await tv(sb, ["uninstall", "codex", "--scope", "project", "--yes"]);
+    expect(hooksOf(path).Stop?.[0]?.hooks).toEqual([mine]);
+  });
+
+  it("leaves a command with a relative program and home", async () => {
+    sb = sandbox();
+    const words = [NODE, "./hooks/taskville-hook.mjs", "codex", "tool", ".", URL_DEFAULT, ME];
     const mine = { type: "command", command: `& ${words.map(powershellQuote).join(" ")}` };
     const path = settingsOf(sb, "codex");
     write(path, JSON.stringify({ hooks: { Stop: [{ hooks: [mine] }] } }));
