@@ -97,6 +97,12 @@ and count as they do for any program: an authority added that way is trusted. No
 followed, and no proxy is used, also with the proxy variables or `NODE_USE_ENV_PROXY` set. Of an
 answer only the status and `Retry-After` are read.
 
+Where nothing left the computer (no connection, or over `https` a certificate that is not
+accepted), `status` says that nothing is sent (`relay_unreachable`). Where a request had left and
+no answer came, the relay may have taken it: it says that this could not be confirmed
+(`relay_unconfirmed`). Both are tried again. What `status` shows as last sent is the last bytes
+the relay confirmed.
+
 To a relay elsewhere a change goes out at most every 4 seconds, on marks 4 seconds apart, and the
 newest state wins; on this computer it is at most every quarter second. Unchanged bytes go again
 15 seconds after the last send, either way. `watch on`, before it asks, and `watch status` say

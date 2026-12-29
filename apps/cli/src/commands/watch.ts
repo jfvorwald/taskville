@@ -458,6 +458,7 @@ function taking({ answer, problems }: WatchRecord): string {
   if (answer === 204) return "The relay takes it.";
   if (problems.includes("front_refused")) return "The relay's front refused this computer.";
   if (problems.includes("relay_unreachable")) return "The relay does not answer.";
+  if (problems.includes("relay_unconfirmed")) return "The relay did not confirm the last send.";
   return answer === undefined ? "The relay has not answered yet." : `The relay answered ${answer}.`;
 }
 
@@ -501,8 +502,8 @@ async function status(io: Io, args: string[]): Promise<number> {
   }
   io.stdout(
     sent === undefined
-      ? "The relay has taken nothing from it.\n"
-      : `Last sent at ${sent.at}:\n${sent.body}\n`,
+      ? "The relay has confirmed nothing from it.\n"
+      : `Last sent and confirmed at ${sent.at}:\n${sent.body}\n`,
   );
   for (const { message } of problems) io.stdout(`${message}\n`);
   return EXIT.ok;

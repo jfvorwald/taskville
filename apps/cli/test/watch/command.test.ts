@@ -732,7 +732,7 @@ describe("watch status", { timeout: 60_000 }, () => {
     expect(await status.done).toBe(0);
     expect(status.said.out).toContain(`Sharing is on since ${since}, to ${at.relay.url}.`);
     expect(status.said.out).toContain("The relay takes it.");
-    expect(status.said.out).toMatch(/Last sent at 20\d\d-/);
+    expect(status.said.out).toMatch(/Last sent and confirmed at 20\d\d-/);
     expect(status.said.out.split("\n")).toContain(at.relay.states().at(-1));
     const json = at.watch(["status", "--json"]);
     await json.done;
@@ -760,9 +760,30 @@ describe("watch status", { timeout: 60_000 }, () => {
     expect(status.said.out).toMatch(/Sharing is on/);
     expect(status.said.out).toMatch(/The engine cannot be read.*taskville start/);
     expect(status.said.out).toMatch(/The relay does not take what is sent/);
-    expect(status.said.out).toMatch(/The relay has taken nothing/);
+    expect(status.said.out).toMatch(/The relay has confirmed nothing/);
     // Each problem was also said by the command that runs, once.
     expect(running.said.err.match(/The engine cannot be read/g)).toHaveLength(1);
+  });
+});
+
+describe("a send whose answer is lost", { timeout: 60_000 }, () => {
+  it("is called unconfirmed by the command and by `status`", async () => {
+    const at = await rig();
+    // The relay takes the state and never answers.
+    at.relay.reply(() => undefined);
+    const running = at.on();
+    await at.firstState();
+    await vi.waitFor(
+      () => expect(sharing(at.engine.home)?.problems).toContain("relay_unconfirmed"),
+      WAIT,
+    );
+    const status = at.watch(["status"]);
+    expect(await status.done).toBe(0);
+    expect(status.said.out).toContain("The relay did not confirm the last send.");
+    expect(status.said.out).toMatch(/could not be confirmed/);
+    expect(status.said.out).toContain("The relay has confirmed nothing from it.");
+    expect(running.said.err).toMatch(/could not be confirmed/);
+    expect(status.said.out + running.said.err).not.toMatch(/nothing is sent|answered 0/);
   });
 });
 

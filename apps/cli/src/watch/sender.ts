@@ -18,6 +18,7 @@ const MAX_RETRY_AFTER_S = 60;
 
 /** All that is read of the relay's answer. */
 export interface Answer {
+  /** 0: no answer came to a request that had left, so the relay may have taken it. */
   status: number;
   retryAfter?: string | undefined;
 }
@@ -25,7 +26,7 @@ export interface Answer {
 export interface SenderOptions {
   /** The bytes of the newest state, or undefined while there is nothing whole to send. */
   source: () => string | undefined;
-  /** One request. Resolves to undefined where no answer came; never rejects. */
+  /** One request. Resolves to undefined where nothing left the computer; never rejects. */
   send: (body: string) => Promise<Answer | undefined>;
   answered: (answer: Answer | undefined, body: string) => void;
   /** A change goes only on marks this far apart, and no sooner than this after a send. */

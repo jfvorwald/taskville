@@ -4,7 +4,7 @@
 
 import { spawn } from "node:child_process";
 import { request } from "node:https";
-import { isIP } from "node:net";
+import { createServer, isIP } from "node:net";
 import { join } from "node:path";
 import tls from "node:tls";
 import { pathToFileURL } from "node:url";
@@ -199,6 +199,39 @@ describe("a request to a relay elsewhere", { timeout: 30_000 }, () => {
     for (const secret of [key, pass.id, pass.secret]) expect(said).not.toContain(secret);
   });
 
+  it("says unconfirmed, not unsent, where the answer is lost after the request left", async () => {
+    const ca = authority();
+    const sockets: tls.TLSSocket[] = [];
+    let got = "";
+    // Takes the request and cuts the connection.
+    const cutting = tls.createServer(ca.issue(RELAY_NAME), (socket) => {
+      sockets.push(socket);
+      socket.on("data", (chunk: Buffer) => {
+        got += chunk.toString("latin1");
+        socket.destroy();
+      });
+    });
+    await new Promise<void>((resolve) => cutting.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise((resolve) => cutting.close(resolve)));
+    const port = (cutting.address() as { port: number }).port;
+    const trust = { ca: ca.cert, lookup: toThisComputer };
+    const client = relayClient(address(`https://${RELAY_NAME}:${port}`), rig, trust);
+    expect(await client.put("{}")).toEqual({ status: 0 });
+    expect(got).toContain(key);
+  });
+
+  it("has no answer where no TLS comes of the connection", async () => {
+    // Takes the handshake's first bytes and closes.
+    const closing = createServer((socket) => socket.once("data", () => socket.destroy()));
+    await new Promise<void>((resolve) => closing.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise((resolve) => closing.close(resolve)));
+    const port = (closing.address() as { port: number }).port;
+    const client = relayClient(address(`https://${RELAY_NAME}:${port}`), rig, {
+      lookup: toThisComputer,
+    });
+    expect(await client.put("{}")).toBeUndefined();
+  });
+
   it.each([301, 302, 307, 308])("follows no %i redirect", async (status) => {
     const running = await relay();
     const plain = await testRelay();
@@ -316,6 +349,31 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
     expect(said).not.toContain(run.key);
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(near.received).toEqual([]);
+  });
+
+  it("does not say that nothing is sent where an answer was lost", async () => {
+    const run = await rig();
+    const front = machinePass();
+    // The relay gets the state and drops the connection over it.
+    run.relay.reply(() => "cut");
+    putKey(run.engine.home, `${run.key},${front.id},${front.secret}`);
+    const publisher = run.publish();
+    await vi.waitFor(
+      () => expect(publisher.status().problems).toContain("relay_unconfirmed"),
+      WAIT,
+    );
+    expect(run.relay.states().length).toBeGreaterThan(0);
+    expect(publisher.status().problems).not.toContain("relay_unreachable");
+    expect(publisher.status().answer).toBeUndefined();
+    for (const relay of [run.relay.url, "http://127.0.0.1:4790"]) {
+      const sentence = problemSentence("relay_unconfirmed", { home: "h", relay });
+      expect(sentence).toMatch(/could not be confirmed.*tries again/);
+      expect(sentence).toMatch(/network/);
+      expect(sentence).not.toMatch(/nothing is sent/);
+    }
+    expect(problemSentence("relay_unconfirmed", { home: "h", relay: run.relay.url })).toMatch(
+      /certificate/,
+    );
   });
 
   it("sends nothing to a relay whose certificate is not good, and says that", async () => {

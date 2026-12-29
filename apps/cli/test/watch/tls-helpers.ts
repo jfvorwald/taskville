@@ -59,7 +59,7 @@ export async function tlsRelay() {
   const received: Received[] = [];
   /** For each request, whether its connection went on from an earlier one without a new check. */
   const resumed: boolean[] = [];
-  let answer: (request: Received) => Reply = () => ({ status: 204 });
+  let answer: (request: Received) => Reply | "cut" = () => ({ status: 204 });
   const server = createHttps(ca.issue(RELAY_NAME), (req, res) => {
     resumed.push((req.socket as TLSSocket).isSessionReused());
     const chunks: Buffer[] = [];
@@ -74,7 +74,8 @@ export async function tlsRelay() {
       };
       received.push(entry);
       const reply = answer(entry);
-      res.writeHead(reply.status, reply.headers).end(reply.body);
+      if (reply === "cut") req.socket.destroy();
+      else res.writeHead(reply.status, reply.headers).end(reply.body);
     });
   });
   const port = await listen(server);

@@ -24,6 +24,7 @@ import { type Answer, ELSEWHERE_MS, startSender } from "./sender.ts";
 
 type RelayProblem =
   | "relay_unreachable"
+  | "relay_unconfirmed"
   | "relay_refused"
   | "relay_too_fast"
   | "bad_key"
@@ -87,6 +88,7 @@ export interface PublisherStatus {
 const relayProblem = (answer: Answer | undefined, elsewhere: boolean): RelayProblem => {
   if (answer === undefined) return "relay_unreachable";
   const { status } = answer;
+  if (status === 0) return "relay_unconfirmed";
   if (status === 401) return "bad_key";
   if (status === 429) return "relay_too_fast";
   const turnedAway = status === 403 || (status >= 300 && status < 400);
@@ -203,6 +205,11 @@ export function problemSentence(
       relayAddress(relay)?.tls === true
         ? `The relay does not answer, or its certificate is not good, so nothing is sent: check the address ${relay} and the network; sharing tries again by itself.`
         : `The relay does not answer: see that it runs at ${relay}; sharing tries again by itself.`,
+    relay_unconfirmed: `The relay gave no answer, so it could not be confirmed that it took what was sent: sharing tries again by itself. ${
+      relayAddress(relay)?.tls === true
+        ? `Check the address ${relay}, the network and the relay's certificate.`
+        : `See that the relay runs at ${relay}, and check the network.`
+    }`,
     relay_refused:
       "The relay does not take what is sent: it is probably of another version, so update both.",
     relay_too_fast: "The relay asks for fewer sends: sharing waits and goes on by itself.",
@@ -326,8 +333,8 @@ export function start(options: PublisherOptions) {
     },
     answered: (answer, body) => {
       // A send that `stop` cut off says nothing about the relay.
-      if (answer === undefined && giveUp.signal.aborted) return;
-      answered = answer?.status;
+      if (!answer?.status && giveUp.signal.aborted) return;
+      answered = answer?.status || undefined;
       if (answer?.status === 204) {
         sent = { at: new Date().toISOString(), body };
         problem("relay", undefined);

@@ -85,11 +85,20 @@ export function relayClient(
         });
         response.destroy();
       });
+      // Until the connection is there, and over TLS the certificate accepted, nothing has left.
+      let left = false;
+      sent.on("socket", (socket) => {
+        // Before anything that waits for the same moment, such as the request's own bytes.
+        socket.prependOnceListener(tls ? "secureConnect" : "connect", () => {
+          left = true;
+        });
+      });
+      const unanswered = () => resolve(left ? { status: 0 } : undefined);
       // An interim answer is no answer, and a relay could send them without end.
       sent.on("information", () => sent.destroy());
-      // Refused, reset, timed out or an answer that is no answer: all the same to the rig.
-      sent.on("error", () => resolve(undefined));
-      sent.on("close", () => resolve(undefined));
+      // Refused, reset, timed out or an answer that is no answer.
+      sent.on("error", unanswered);
+      sent.on("close", unanswered);
       sent.end(body);
     });
 

@@ -50,6 +50,7 @@ const PROBLEMS = {
   engine_version: true,
   projection_failed: true,
   relay_unreachable: true,
+  relay_unconfirmed: true,
   relay_refused: true,
   relay_too_fast: true,
   bad_key: true,
