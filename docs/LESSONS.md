@@ -20,6 +20,84 @@ Entry format:
 
 ## Entries
 
+### L-345. A stand-in cannot say what the real program does with its path
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #718 · **Recorded by** lead
+- **What happened** On Ubuntu the packed app asked for two `sudo` commands, and then still did not start where its folder's path had a space: Chromium takes the path of its sandbox helper apart at spaces. The start script's tests had used such folders all along, with a stand-in for the app. The proof on GitHub's Ubuntu found it once it worked in such a folder.
+- **Lesson** Try the real program in a folder with a space and letters outside ASCII, on every system it is for. And let a proof give the program's own last words, not only "timed out".
+- **Action** The start script says to move the folder, and the proof shows that sentence (#718).
+
+### L-344. Do not read a command to run out of text that was printed for a person
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #809 · **Recorded by** lead
+- **What happened** The app was to show one line of what `taskville init` had printed as the line to run. That text also holds names from a folder that may come from anybody, and one of them could look like such a line.
+- **Lesson** Make the line where it is shown, from the same function, and look only whether it was printed.
+- **Action** `claudeStart` makes it for both (#809).
+
+### L-343. Say what is recorded, not which thing it probably belongs to
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #790 · **Recorded by** lead
+- **What happened** After an answer the request card named what came of it, by looking for the call that the request was about. In three rounds of review it could each time be made to name another command.
+- **Lesson** Where nothing ties two records together, no rule of thumb is good enough for a sentence about them. Take the guess out and say only what is known.
+- **Action** The card says that the agent has finished a step, its turn or its session since, and nothing about the command (#790).
+
+### L-342. Two places that work out the same choice drift apart
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #790 · **Recorded by** lead
+- **What happened** The panel chose which request to show, and the city worked out again which card to mark. With a note being typed, or Codex requests set aside, they marked and showed different ones.
+- **Lesson** Let the one that decides say what it decided, and let the others ask it.
+- **Action** `shownRequest` holds it for both (#790).
+
+### L-341. Mending a folder by its path opens a gap, refusing it does not
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #773 · **Recorded by** lead
+- **What happened** On a Mac, Taskville took a wrong access list off its folder by itself. Between the look and the repair somebody else could put another folder in its place, and each review found a new way.
+- **Lesson** Where a check fails on something that others may reach, say so with the command that mends it, and stop. Repair only what this very run has made.
+- **Action** Nothing changes an access list any more (#773).
+
+### L-340. A changed rule breaks the tests that this computer cannot run
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #788, #789 · **Recorded by** lead
+- **What happened** Four branches passed everything here. The first run of all of them together on GitHub failed five tests: one needs a screen for the tray, three run differently on Windows, one depends on timing.
+- **Lesson** Before a branch is called ready, list the tests that are skipped here and touch the changed rule, and read them against the new one.
+- **Action** The five are corrected in #798. The tray's test now says that the number stays over a restart.
+
+### L-339. `rmSync` can return without an error and without having removed
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #793 · **Recorded by** lead
+- **What happened** Two processes tidied up the same folder at the same time. Node's `rmSync` with `force` found a file gone that it was about to remove, and returned as if it were done: 89 of 150 folders stayed, empty (Node 26.8.2). The first repair of this ticket had missed it.
+- **Lesson** Where another process may remove the same folder, look whether it is gone and go on until it is. Repeat a rare failure many times and look at what is left, before the cause is named.
+- **Action** `removeFolder` in the rehearsal, with a test of two processes (#798).
+
+### L-338. After a wait, ask again whether it is still the same folder
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #759 · **Recorded by** builder, lead
+- **What happened** `watch on --keep` on Windows asks the task scheduler several questions, and each takes a while. The home was compared too seldom, so another folder put in its place meanwhile could lose a file, or have its task started.
+- **Lesson** A check holds only for its moment. Compare again after every wait, and right before the step that cannot be taken back.
+- **Action** The folder is compared after every answer of the scheduler, before every removal and before the start (#759).
+
+### L-337. An expiry says that a hold ended, not that a need did
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #789 · **Recorded by** tester, builder
+- **What happened** After a restart of the engine an open request was called expired and vanished, while the agent still waited in its terminal.
+- **Lesson** Two things had one word. Name what ended, the engine's hold, and keep what did not, the agent's need, in words that say how sure it is.
+- **Action** Such a request is kept as "Possibly needs you" and is answered in the terminal (#789).
+
+### L-336. A limit raised for a slow machine has to be raised for the clean-up too
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #797 · **Recorded by** lead
+- **What happened** Tests had more time on GitHub's Windows machines, the hooks around them did not, and runs failed in the clean-up. A bound of 10 ms failed as well: Windows counts CPU time in steps of 15.6 ms.
+- **Lesson** Raise the limit for a test and for its hooks together, and allow at least one step of the clock that measures.
+- **Action** Hooks get 60 s, and the CPU test allows one step more on Windows (#797).
+
+### L-335. A helpful hint is no reason to start a program in a folder nobody approved
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #788 · **Recorded by** lead
+- **What happened** To name a better next step, a command asked Git about the folder it was called in. Git goes where the files of a repository point, on Windows also to another computer, where it signs in.
+- **Lesson** Ask Git only about folders that a person has named to Taskville. For any other, say "if this folder is a Git repository".
+- **Action** `import` asks Git about the roots of projects only (#788).
+
+### L-334. A command line to paste has to be tried in every shell it may land in
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #788 · **Recorded by** lead
+- **What happened** On Windows a printed command quoted a folder's name for PowerShell only. In the Command Prompt a name with `&` in it ended the command and started another.
+- **Lesson** Print a command only for names that both shells leave alone, and otherwise describe the step.
+- **Action** A test pastes the printed words into both real shells on Windows (#788).
+
+### L-333. A search under a wrong name finds nothing, and the test is content
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #759 · **Recorded by** builder
+- **What happened** A test on Windows proved that the rig key stays private by looking for it in `rig-key`. The file is called `watch-key`, so the test checked nothing.
+- **Lesson** Before a test says that something is not there, let it find the thing where it is, and see it fail with the protection removed.
+- **Action** The test looks for the key under its own name, and was seen failing (#759).
+
 ### L-332. A look at a refused path can already be a call to another computer
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** builder, lead
 - **What happened** On Windows a home on a share was refused, and the code then asked "is this path mine" to word the refusal. That question alone opens a connection to the server the path names, with the account's credentials.
