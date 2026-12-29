@@ -119,12 +119,14 @@ async function arrive(
   return held ? "held" : "terminal";
 }
 
-/** The `answerable` flags of the project's recorded requests. */
+/** Whether each of the project's recorded requests was held: `arrive` runs a hold out. */
 function answerable(h: Harness, projectId = PROJECT): boolean[] {
   const state = h.engine.storage.projection<{
-    requests: Record<string, { answerable: boolean }>;
+    requests: Record<string, { answerable: boolean; holdEndedAt?: string }>;
   }>(projectId)?.state;
-  return Object.values(state?.requests ?? {}).map((request) => request.answerable);
+  return Object.values(state?.requests ?? {}).map(
+    (request) => request.answerable || request.holdEndedAt !== undefined,
+  );
 }
 
 describe.each(RUNTIMES)("readers never hold a %s request", (runtime) => {

@@ -10,6 +10,7 @@ import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { ActionCard, actionCardOverlay } from "./ActionCard.tsx";
+import { useCardTarget } from "./target.ts";
 
 // M4.07 (ARCHITECTURE.md 2.4, 3, 9; decisions #116 D4 and #271): the action card, one test group
 // per state.
@@ -243,6 +244,19 @@ function tree(
   );
 }
 
+/** The card of a request asked for by its number, as the overlay host asks for it. */
+function Numbered({ store, engine }: { store: DataStore; engine: Engine }) {
+  const target = useCardTarget(store, "a1", "req-1");
+  return (
+    <ActionCard
+      {...overlayProps("a1", "live")}
+      liveTarget={target}
+      store={store}
+      fetch={engine.fetch}
+    />
+  );
+}
+
 async function mount(options: MountOptions = {}) {
   const store = options.store ?? makeStore();
   const engine = options.engine ?? createEngine();
@@ -268,6 +282,7 @@ const cardEl = () => document.querySelector<HTMLElement>('[data-testid="action-c
 const inputEl = () => document.querySelector<HTMLElement>('[data-testid="action-card-input"]');
 const cardText = () => cardEl()?.textContent ?? "";
 const stateOf = () => cardEl()?.getAttribute("data-state");
+const statusOf = () => cardEl()?.querySelector('[role="status"]')?.textContent;
 
 /** The card is up and its exact input has loaded (Allow is enabled or only masks hold it). */
 async function loaded() {
@@ -882,22 +897,91 @@ describe("ActionCard: states", () => {
     await expectEnded();
   });
 
-  it("expired by an event: says expired and disables every button", async () => {
+  const UNKNOWN =
+    "Taskville restarted while this waited, and its agent has gone on since. How it was answered is not known.";
+  const kept = () =>
+    makeStore({
+      requests: {
+        "req-1": request({ answerable: false, restartedAt: "2026-10-31T10:00:00Z" }),
+      },
+    });
+  const recordNow = (store: DataStore, over: Record<string, unknown>) => {
+    const current = store.getState().state as unknown as {
+      requests: Record<string, Record<string, unknown>>;
+    };
+    const record = { ...current.requests["req-1"], ...over };
+    store.setState({
+      attention: [],
+      state: { ...current, requests: { "req-1": record } } as never,
+    });
+  };
+
+  it("kept over a restart and gone on from: says that the answer is not known", async () => {
+    const { store } = await mount({ store: kept() });
+    closeRequest(store, "req-1", "answered_elsewhere");
+    await vi.waitFor(() => expect(stateOf()).toBe("answered_elsewhere"));
+    expect(cardText()).toContain(UNKNOWN);
+    expect(cardText()).not.toContain("Answered in the terminal");
+    // An outcome recorded afterwards is known again.
+    recordNow(store, { resolvedAt: "2026-10-31T10:00:05Z" });
+    await vi.waitFor(() =>
+      expect(cardText()).toContain("Answered in the terminal, or its turn ended."),
+    );
+    expect(cardText()).not.toContain("not known");
+  });
+
+  it("opened after it ended that way: says the same", async () => {
+    const store = makeStore({
+      attention: [],
+      requests: {
+        "req-1": request({
+          answerable: false,
+          restartedAt: "2026-10-31T10:00:00Z",
+          state: "answered_elsewhere",
+        }),
+      },
+    });
+    const engine = createEngine();
+    await render(
+      <SessionProvider value={SESSION_SECRET}>
+        <div style={{ position: "relative", width: 360, height: 640 }}>
+          <Numbered store={store} engine={engine} />
+        </div>
+      </SessionProvider>,
+    );
+    await vi.waitFor(() => expect(cardText()).toContain(UNKNOWN));
+  });
+
+  it("expired by an event: says it is no longer open and disables every button", async () => {
     const { store } = await mount();
     await loaded();
     closeRequest(store, "req-1", "expired");
     await vi.waitFor(() => expect(stateOf()).toBe("expired"));
-    expect(cardText()).toMatch(/expired/i);
+    expect(statusOf()).toBe("This request is no longer open.");
     await expectEnded();
   });
 
-  it("a recorded `expired` outranks everything: says expired, disables every button", async () => {
+  // The record does not say why it expired: a late report, the computer restarted, or an engine
+  // start of an earlier version. None of them leaves a terminal known to be waiting (M11.58).
+  it.each([
+    ["as it opened", {}],
+    ["after a restart of the computer", { answerable: false, restartedAt: "2026-10-31T10:00:00Z" }],
+    ["after its hold had ended", { answerable: false, holdEndedAt: "2026-10-31T10:00:00Z" }],
+  ])("opened on an expired request, %s: claims no more than that", async (_, over) => {
+    const store = makeStore({ requests: { "req-1": request({ ...over, state: "expired" }) } });
+    await mount({ store });
+    await vi.waitFor(() => expect(stateOf()).toBe("expired"));
+    expect(statusOf()).toBe("This request is no longer open.");
+    expect(cardText()).not.toMatch(/terminal|bridge/i);
+  });
+
+  it("a recorded `expired` outranks everything: no longer open, disables every button", async () => {
     const engine = createEngine();
     engine.input = () => errorResponse(410, "request_expired");
     const store = makeStore({ requests: { "req-1": request({ state: "expired" }) } });
     await mount({ engine, store });
     await vi.waitFor(() => expect(stateOf()).toBe("expired"));
-    expect(cardText()).toMatch(/expired/i);
+    expect(statusOf()).toBe("This request is no longer open.");
     await expectEnded();
   });
 

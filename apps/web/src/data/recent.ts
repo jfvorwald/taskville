@@ -431,6 +431,8 @@ function stepsOf(events: readonly StoredEnvelope[]): Step[] {
       }
       case "request.resolved":
       case "request.expired": {
+        // One that only ends a hold is no news: the request still waits (M11.58).
+        if (e.type === "request.expired" && e.payload.stillWaits !== undefined) break;
         const request = opened.get(e.payload.requestId);
         add(
           {

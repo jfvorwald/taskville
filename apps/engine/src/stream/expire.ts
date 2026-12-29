@@ -19,15 +19,25 @@ export interface ExpiredRequest {
  * `request.expired` event from `taskville:engine`. One transaction per project
  * appends the events, applies them, and writes the projection. Run after the
  * stale-projection rebuild and before the server listens, so no subscriber
- * can miss them. A request expires once; a later boot finds nothing open.
+ * can miss them.
+ *
+ * The expiry ends the hold. A request says `stillWaits: "possibly"` with it and stays open
+ * (M11.58), unless the computer was started since it was asked, and then its need is over too.
+ * A request expires once; a later boot writes for it again only to end a need it had kept.
  */
 export function expireOpenRequests(
   storage: Storage,
   reducer: ProjectionReducer<ProjectState>,
-  options: { now?: () => Date; newEventId?: () => string } = {},
+  options: {
+    now?: () => Date;
+    newEventId?: () => string;
+    /** Whether the computer was started after this time: a request from before waits no more. */
+    restartedSince?: (askedAt: string) => boolean;
+  } = {},
 ): ExpiredRequest[] {
   const now = (options.now ?? (() => new Date()))().toISOString();
   const newEventId = options.newEventId ?? randomUUID;
+  const restartedSince = options.restartedSince ?? (() => false);
   const expired: ExpiredRequest[] = [];
   for (const project of storage.projects()) {
     storage.transaction((tx) => {
@@ -37,16 +47,25 @@ export function expireOpenRequests(
         stored && stored.reducerVersion === reducer.version && stored.head === head
           ? stored.state
           : [...tx.events(project.id)].reduce(reducer.apply, reducer.initial(project.id));
-      const openRequests = Object.values(state.requests)
-        .filter((request) => request.state === "open")
-        .map((request) => request.id);
+      const openRequests = new Set(
+        Object.values(state.requests)
+          .filter((request) => request.state === "open")
+          .map((request) => request.id),
+      );
       const openAliases = Object.entries(state.bridgeAliases ?? {})
         .filter(([, alias]) => alias.projectId === project.id && alias.closedAt === undefined)
         .map(([id]) => id);
-      const open = [...new Set([...openRequests, ...openAliases])].sort();
-      if (open.length === 0) return;
+      const due: { requestId: string; stillWaits?: "possibly" }[] = [];
+      for (const requestId of [...new Set([...openRequests, ...openAliases])].sort()) {
+        // An alias has no record of its own: the wait it was folded into says what remains.
+        const request = openRequests.has(requestId) ? state.requests[requestId] : undefined;
+        if (request === undefined || restartedSince(request.openedAt)) due.push({ requestId });
+        else if (request.restartedAt === undefined) due.push({ requestId, stillWaits: "possibly" });
+      }
+      if (due.length === 0) return;
       let sequence = head;
-      for (const requestId of open) {
+      for (const payload of due) {
+        const { requestId } = payload;
         sequence += 1;
         const key = `request.expired:${requestId}`;
         // Fall back to the ingest sequence for long or reused request IDs.
@@ -65,7 +84,7 @@ export function expireOpenRequests(
           receivedAt: now,
           ingestSequence: sequence,
           type: "request.expired",
-          payload: { requestId },
+          payload,
           evidenceIds: [],
           provenance: "live",
           late: false,

@@ -32,6 +32,8 @@ export const DEFAULT_HOLD_WINDOW_MS = 90_000;
  * hook runs, its terminal prompt is hidden, so a long hold would leave the user at a blank screen.
  */
 export const DEFAULT_CODEX_HOLD_WINDOW_MS = 5_000;
+/** How long after a failed write the end of a hold is written again. */
+const SAY_AGAIN_MS = 5_000;
 
 /**
  * Codex tool calls the bridge remembers between PreToolUse and PostToolUse, to tell whether a
@@ -114,6 +116,9 @@ interface Held extends HeldRequest {
   /** When the hold began (engine clock), to tell a hook timeout from a terminal No. */
   heldAtMs: number;
 }
+
+/** A hold that was given up: what is written of it. */
+type Ended = Pick<Held, "requestId" | "projectId" | "sessionId">;
 
 interface Tracked {
   projectId: string;
@@ -343,6 +348,8 @@ export class PermissionBridge {
   readonly #codexHoldWindowMs: number;
   readonly #schedule: (run: () => void, delayMs: number) => () => void;
   readonly #held = new Map<string, Held>();
+  /** Ends of holds that could not be written yet: what cancels the next try, by request. */
+  readonly #unsaid = new Map<string, () => void>();
   readonly #tracked = new Map<string, Tracked>();
   /** Codex calls between Pre and Post, by `tool_use_id`. */
   readonly #codexCalls = new Map<string, CodexCall>();
@@ -496,7 +503,12 @@ export class PermissionBridge {
         // An abort listener that throws is an uncaught exception; the hold is released regardless.
         try {
           if (spec.onClose === "deny") this.#closedByTerminal(requestId);
-          else this.#take(requestId)?.resolve(fallThrough());
+          else {
+            const given = this.#take(requestId);
+            if (given === undefined) return;
+            this.#sayHoldEnded(given);
+            given.resolve(fallThrough());
+          }
         } catch (error) {
           this.#logFailure(error, "bridge terminal outcome failed");
         }
@@ -843,7 +855,46 @@ export class PermissionBridge {
   /** Releases every held response with an empty 2xx and writes nothing (engine shutdown). */
   close(): void {
     this.#closed = true;
+    for (const cancel of this.#unsaid.values()) cancel();
+    this.#unsaid.clear();
     for (const requestId of [...this.#held.keys()]) this.#take(requestId)?.resolve(fallThrough());
+  }
+
+  /**
+   * Says that a hold was given up without an answer (M11.58): the request waits on in the
+   * terminal, and nothing may go on offering to answer it. A shutdown writes nothing: the next
+   * start says what it knows.
+   */
+  #sayHoldEnded(held: Ended): void {
+    const { requestId, projectId, sessionId } = held;
+    if (this.#closed) return;
+    try {
+      const record =
+        this.#options.storage.projection<ProjectState>(projectId)?.state.requests[requestId];
+      // Closed already, or folded into another record, which says for itself.
+      if (record?.state !== "open" || !record.answerable) return;
+      this.#commit(
+        {
+          projectId,
+          sourceId: BRIDGE_SOURCE_ID,
+          sourceEventId: `request.expired:${requestId}`,
+          agentId: record.agentId,
+          sessionId,
+          type: "request.expired",
+          payload: { requestId, stillWaits: "yes" },
+        },
+        true,
+      );
+    } catch (error) {
+      // The hook still gets its answer back; the hold timer must not throw. Until this is written
+      // the city offers an answer that reaches nobody, so it is tried until it is.
+      this.#logFailure(error, "bridge hold end not recorded");
+      const later = () => {
+        this.#unsaid.delete(requestId);
+        this.#sayHoldEnded({ requestId, projectId, sessionId });
+      };
+      this.#unsaid.set(requestId, this.#schedule(later, SAY_AGAIN_MS));
+    }
   }
 
   /** Claude Code closed the hook connection before any city answer: a terminal No (#116 D2). */
@@ -853,13 +904,14 @@ export class PermissionBridge {
     if (held === undefined) return;
     // The hook's own timeout is the hold window plus a margin. A close after the window means the
     // hold timer was late (a stalled event loop), so it is a timeout, not an answer: record
-    // nothing and let the request expire at the next start.
+    // no outcome, only that the hold ended.
     try {
       const timedOut = this.#nowMs() - held.heldAtMs >= this.#holdWindowMs;
       if (!timedOut && tracked !== undefined && tracked.state === "open") {
         tracked.state = "closed";
         this.#recordTerminal(requestId, tracked, "deny");
       }
+      if (timedOut) this.#sayHoldEnded(held);
     } finally {
       held.resolve(fallThrough());
     }
@@ -940,6 +992,7 @@ export class PermissionBridge {
     const held = this.#take(requestId);
     if (held === undefined) return;
     this.#markReleased(requestId);
+    this.#sayHoldEnded(held);
     held.resolve(fallThrough());
   }
 

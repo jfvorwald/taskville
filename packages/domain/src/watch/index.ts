@@ -37,7 +37,10 @@ function present(state: ProjectState) {
   const asks = new Map<string, Attention>();
   // The oldest that is certain, or the oldest guess where nothing is certain: a guess, however
   // old, must not put its "possibly" or its time on a request that is known. Oldest come first.
-  for (const record of needsAttention(state)) {
+  for (const found of needsAttention(state)) {
+    // That one kept over a restart of the engine still waits is a guess too (M11.58).
+    const kept = state.requests[found.requestId ?? ""]?.restartedAt !== undefined;
+    const record = kept ? { ...found, heuristic: true } : found;
     const held = asks.get(record.agentId);
     if (held === undefined || (held.heuristic && !record.heuristic)) {
       asks.set(record.agentId, record);

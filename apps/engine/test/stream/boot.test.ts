@@ -74,14 +74,14 @@ describe("bootEngine", () => {
     engine = second.engine;
     expect(engine.expired).toEqual([{ projectId: "demo", requestId: "req-1" }]);
     const projection = engine.storage.projection<ProjectState>("demo");
-    expect(projection?.state.requests["req-1"]?.state).toBe("expired");
+    expect(projection?.state.requests["req-1"]?.state).toBe("open");
     expect(projection?.head).toBe(3);
     const last = [...engine.storage.events("demo", 2)][0];
     expect(last).toMatchObject({
       type: "request.expired",
       sourceId: "taskville:engine",
       ingestSequence: 3,
-      payload: { requestId: "req-1" },
+      payload: { requestId: "req-1", stillWaits: "possibly" },
     });
     expect(storedEnvelopeSchema.parse(last)).toEqual(last);
     expect(projection?.stateHash).toBe(
@@ -216,7 +216,9 @@ describe("bootEngine", () => {
     const originalKey = `request.expired:${reusedId}`;
     const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 12) + ms);
     const bootAt = (ms: number) => {
-      const booted = bootInProcess(dbPath(), { now: () => at(ms) });
+      // Each start is a new boot of the computer, so what was open closes and can be retired.
+      const computer = () => ({ bootId: `boot-${ms}`, uptimeMs: 1000 });
+      const booted = bootInProcess(dbPath(), { now: () => at(ms), computer });
       engine = booted.engine;
       return booted;
     };

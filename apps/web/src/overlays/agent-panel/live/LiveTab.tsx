@@ -1195,7 +1195,8 @@ function LiveFeed({
     strict,
   });
   // A guess at who asks is never said as a fact.
-  const waiting: Waiting = target?.heuristic === true ? "maybe-needs-you" : "needs-you";
+  const waiting: Waiting =
+    target?.heuristic === true || target?.restarted === true ? "maybe-needs-you" : "needs-you";
   const grouped = useMemo(() => group(calls), [calls]);
   // A pending permission request names a tool, not a call. Exactly one running call of that tool is
   // the one waiting, and takes the needs-you node. With several, or only inside a group, the call

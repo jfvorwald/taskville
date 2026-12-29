@@ -127,6 +127,10 @@ export function HistoryControls({ surface }: { surface: Surface }) {
       {slot === null ? bar : createPortal(bar, slot)}
       {history.mode === "history" && range && history.time !== null ? (
         <div className={styles.timeline} ref={controls}>
+          {/* A recording answers nothing, so no prompt is held for this window (M11.58). */}
+          <p className={styles.answers}>
+            While History is open, requests are answered in the terminal.
+          </p>
           <label htmlFor="history-time">Timeline time</label>
           <input
             id="history-time"

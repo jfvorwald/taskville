@@ -280,7 +280,7 @@ export function AgentPanel({
   const recorded = state.activity[agent.id];
   // A heuristic activity is a guess (constitution IV), so the header says so.
   const status = needsYou
-    ? urgent.heuristic
+    ? urgent.heuristic || state.requests?.[urgent.requestId ?? ""]?.restartedAt !== undefined
       ? "Possibly needs you"
       : "Needs you"
     : recorded?.heuristic === true

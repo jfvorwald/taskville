@@ -156,7 +156,7 @@ export interface NewRequest {
   projectName: string;
   agentId: string;
   requestId: string;
-  /** Present when which agent asks was guessed. */
+  /** Present when it is told as possible: who asks was guessed, or whether it still waits. */
   heuristic?: true;
   /** Present when it was found by catching up after this reconnect. */
   reconnect?: number;
@@ -234,7 +234,7 @@ export function createRequestNews() {
       if (trusted && project.catching) continue;
       const read = !trusted || project.unannounced === true;
       for (const record of project.attention) {
-        const { agentId, requestId, level, heuristic, since } = record;
+        const { agentId, requestId, level, heuristic, waitUncertain, since } = record;
         if (level !== "needs_you") continue;
         const ids =
           requestId === undefined
@@ -253,7 +253,7 @@ export function createRequestNews() {
             projectName: project.name,
             agentId,
             requestId,
-            ...(heuristic ? { heuristic: true as const } : {}),
+            ...(heuristic || waitUncertain ? { heuristic: true as const } : {}),
             ...(project.reconnect === undefined ? {} : { reconnect: project.reconnect }),
           });
         }
