@@ -35,7 +35,7 @@ import {
 guardRealSettings();
 
 /** Where the file system refuses, by a part of the path. */
-const broken = vi.hoisted(() => ({ mkdir: "", open: "" }));
+const broken = vi.hoisted(() => ({ mkdir: "", open: "", rename: "" }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   const check = (path: unknown, part: string) => {
@@ -53,6 +53,11 @@ vi.mock("node:fs", async (original) => {
       check(path, broken.open);
       return fs.openSync(path, flags, mode);
     }) as typeof fs.openSync,
+    // As where the right to delete the old file is refused.
+    renameSync: ((from: string, to: string) => {
+      check(to, broken.rename);
+      return fs.renameSync(from, to);
+    }) as typeof fs.renameSync,
   };
 });
 
@@ -107,6 +112,7 @@ let sb: Sandbox;
 afterEach(() => {
   broken.mkdir = "";
   broken.open = "";
+  broken.rename = "";
   sb?.remove();
 });
 
@@ -318,7 +324,7 @@ describe("install claude-code on Windows", () => {
       const check = windows(() => false, { own: (file) => file === path });
       const result = await tv(sb, ["install", tool, "--scope", "project", "--yes"], check.run);
       expect(result.code).toBe(1);
-      expect(result.stderr).toContain("has an access list of its own");
+      expect(result.stderr).toContain("a rewritten file would not have");
       expect([read(path), readdirSync(dirname(path))]).toEqual(["{}\n", [basename(path)]]);
       expect(existsSync(sb.tv)).toBe(false);
     },
@@ -336,7 +342,7 @@ describe("install claude-code on Windows", () => {
       const check = windows(() => false, { own: (file) => file === path });
       const result = await tv(sb, ["uninstall", tool, ...scope], check.run);
       expect(result.code).toBe(1);
-      expect(result.stderr).toContain("has an access list of its own");
+      expect(result.stderr).toContain("a rewritten file would not have");
       expect(read(path)).toBe(installed);
     },
   );
@@ -352,35 +358,38 @@ describe("install claude-code on Windows", () => {
       const check = windows(() => false, { entries });
       const result = await tv(sb, ["install", tool, "--scope", "project", "--yes"], check.run);
       expect(result.code).toBe(1);
-      expect(result.stderr).toContain("has an access list of its own");
+      expect(result.stderr).toContain("a rewritten file would not have");
       expect([read(path), readdirSync(dirname(path))]).toEqual(["{}\n", [basename(path)]]);
       expect(existsSync(sb.tv)).toBe(false);
     },
   );
 
-  it.each(["claude-code", "codex"] as const)(
-    "leaves a %s settings file that a new one would open to more accounts",
-    async (tool) => {
-      sb = sandbox();
-      const path = settingsOf(sb, tool);
-      write(path, "{}\n");
-      // What the folder hands to a new file has one reader more than the old file.
-      const entries = (file: string) =>
-        file === path ? INHERITED : `${INHERITED},A;1179785;16;${EVERYONE}`;
-      const check = windows(() => false, { entries });
-      const result = await tv(sb, ["install", tool, "--scope", "project", "--yes"], check.run);
-      expect(result.code).toBe(1);
-      expect(result.stderr).toContain("would be open to more");
-      expect([read(path), readdirSync(dirname(path))]).toEqual(["{}\n", [basename(path)]]);
-      expect(existsSync(sb.tv)).toBe(false);
-    },
-  );
-
-  it("rewrites a file that only allows somebody more than its folder does", async () => {
+  const EXTRA = `A;1179785;16;${EVERYONE}`;
+  const DENY = `D;2;16;${EVERYONE}`;
+  // The old file's list, and the list its folder gives a new file.
+  it.each<[string, string, string]>([
+    ["that lets fewer in than a new file would", INHERITED, `${INHERITED},${EXTRA}`],
+    ["that lets more in than a new file would", `${INHERITED},${EXTRA}`, INHERITED],
+    ["with an allow of its own", `A;1179785;0;S-1-5-32-545,${INHERITED}`, INHERITED],
+    ["with its entries in another order", `${DENY},${INHERITED}`, `${INHERITED},${DENY}`],
+    ["with other rights", INHERITED, `A;1179785;16;${ME}`],
+    ["with a condition, which is not read", `X;1;16;${ME}`, `X;1;16;${ME}`],
+  ])("leaves a settings file %s, and writes no copy of it", async (_what, old, next) => {
     sb = sandbox();
     write(sb.projectSettings, "{}\n");
-    const entries = (file: string) =>
-      file === sb.projectSettings ? `A;1179785;0;S-1-5-32-545,${INHERITED}` : undefined;
+    const entries = (file: string) => (file === sb.projectSettings ? old : next);
+    const result = await tv(sb, [...claude, "--yes"], windows(() => false, { entries }).run);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`icacls ${powershellQuote(sb.projectSettings)} /reset`);
+    expect(result.stderr).toContain("nothing was written");
+    const folder = readdirSync(dirname(sb.projectSettings));
+    expect([read(sb.projectSettings), folder]).toEqual(["{}\n", ["settings.local.json"]]);
+  });
+
+  it("rewrites a file whose list a new one has entry for entry", async () => {
+    sb = sandbox();
+    write(sb.projectSettings, "{}\n");
+    const entries = () => `${DENY},${INHERITED},${EXTRA}`;
     const result = await tv(sb, [...claude, "--yes"], windows(() => false, { entries }).run);
     expect(result.code, result.stderr).toBe(0);
   });
@@ -674,6 +683,26 @@ describe("doctor on Windows", () => {
     expect(hooks?.message).toContain(`${script(sb)}, which is not a file`);
   });
 
+  it.each([
+    ["is gone", (filter: string) => rmSync(filter), "which is not there"],
+    [
+      "is a folder",
+      (filter: string) => {
+        rmSync(filter);
+        mkdirSync(filter);
+      },
+      "which is not a file",
+    ],
+  ])("fails the hooks whose context filter %s", async (_what, spoil, why) => {
+    sb = sandbox();
+    await tv(sb, [...claude, "--yes"]);
+    const filter = join(sb.tv, "hooks", "context-filter.mjs");
+    spoil(filter);
+    const { hooks } = await doctor(sb);
+    expect(hooks?.status).toBe("fail");
+    expect(hooks?.message).toContain(`${filter}, ${why}`);
+  });
+
   it("fails without the hook program", async () => {
     sb = sandbox();
     await tv(sb, [...claude, "--yes"]);
@@ -767,7 +796,7 @@ describe("init on Windows", () => {
       },
     ],
     [
-      "has an access list of its own",
+      "a rewritten file would not have",
       (box) => {
         write(box.projectSettings, "{}\n");
         return windows(() => false, { own: () => true }).run;
@@ -781,6 +810,23 @@ describe("init on Windows", () => {
     expect(result.stderr).toContain(why);
     expect(await roots()).not.toContain(realpathSync(sb.project));
   });
+
+  it.each([[["--yes"]], [["--ask-first", "--yes"]]])(
+    "says what is done where the settings file cannot be replaced at the end (%s)",
+    async (args) => {
+      repository();
+      write(sb.projectSettings, "{}\n");
+      broken.rename = "settings.local.json";
+      const result = await init(args, windows().run);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("was added as a project, but its hooks were not installed");
+      expect(result.stderr).toContain(
+        `taskville install claude-code --scope project --project-dir ${powershellQuote(realpathSync(sb.project))}`,
+      );
+      expect(await roots()).toContain(realpathSync(sb.project));
+      expect(read(sb.projectSettings)).toBe("{}\n");
+    },
+  );
 
   it("adds the project without hooks where only they cannot work", async () => {
     repository();

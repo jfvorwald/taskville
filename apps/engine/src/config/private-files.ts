@@ -532,34 +532,18 @@ export function fileList(file: string, run: RunPowerShell = runPowerShell): File
   return { protected: kept === "True", entries: read.entries };
 }
 
-const INHERITED = 0x10;
-
 /**
- * Whether the list says something of its own that a file made anew would not: it takes nothing
- * from its folder, or has an entry of its own that does not merely allow.
+ * Whether two files are open to the same accounts in the same way: the same protected flag and the
+ * same entries in the same order, since Windows stops at the first ones that settle a request. A
+ * list with a conditional entry is never the same: its condition is not read.
  */
-export function hasOwnAccess(list: FileList): boolean {
-  return (
-    list.protected ||
-    (list.entries ?? []).some((entry) => entry.kind !== "A" && (entry.flags & INHERITED) === 0)
-  );
-}
-
-/** Whether a file with the list `next` lets somebody do what one with `old` did not. */
-export function letsMore(next: FileList, old: FileList): boolean {
-  const before = old.entries;
-  const after = next.entries;
-  if (before === undefined) return false;
-  if (after === undefined) return true;
-  // What is not a plain allow or deny cannot be compared.
-  if ([...before, ...after].some((entry) => entry.kind === "X")) return true;
-  const rights = (entries: Entry[], kind: Entry["kind"], sid: string) =>
-    entries
-      .filter((entry) => entry.kind === kind && entry.sid === sid)
-      .reduce((all, entry) => all | entry.mask, 0);
-  const beyond = (some: Entry[], others: Entry[], kind: Entry["kind"]) =>
-    some.some(({ sid }) => (rights(some, kind, sid) & ~rights(others, kind, sid)) !== 0);
-  return beyond(after, before, "A") || beyond(before, after, "D");
+export function sameList(one: FileList, other: FileList): boolean {
+  const written = (list: FileList) =>
+    JSON.stringify([
+      list.protected,
+      list.entries?.map(({ kind, sid, mask, flags }) => [kind, sid, mask, flags]) ?? null,
+    ]);
+  return !one.entries?.some((entry) => entry.kind === "X") && written(one) === written(other);
 }
 
 /** The paths as given that led to each folder in use: their folders and links are judged with it. */

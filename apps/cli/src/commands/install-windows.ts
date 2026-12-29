@@ -10,13 +10,13 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  type FileList,
   fileList,
-  hasOwnAccess,
-  letsMore,
   openPrivateHome,
   type PrivateOptions,
   plannedHomeProblem,
   programCheck,
+  sameList,
 } from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 import type { Plan } from "./install.ts";
@@ -24,6 +24,7 @@ import { type FileState, readBytes, writeAtomic } from "./install-files.ts";
 import {
   type HookFiles,
   powershellCommand,
+  powershellQuote,
   WINDOWS_FILTER_NAME,
   WINDOWS_HOOK_NAME,
 } from "./install-settings.ts";
@@ -41,6 +42,19 @@ const refused = (p: Plan, why: string): never =>
   fail(`settings file ${p.target.shown} ${why}; nothing was written`);
 
 const UNCHECKED = "cannot be checked for an access list of its own";
+const INHERITED = 0x10;
+
+/** A list without what a file does not take from its folder, which a new file would not have. */
+const fromFolder = ({ entries }: FileList): FileList => ({
+  protected: false,
+  entries: entries?.filter((entry) => (entry.flags & INHERITED) !== 0),
+});
+
+const otherList = (p: Plan): never =>
+  refused(
+    p,
+    `has an access list that a rewritten file would not have (in PowerShell, icacls ${powershellQuote(p.target.path)} /reset gives it its folder's list again)`,
+  );
 
 /**
  * Refuses a settings file that cannot be replaced, or that a new file would not stand in for: the
@@ -57,18 +71,14 @@ export function checkReplaceable(p: Plan, state: FileState): void {
   }
   const list = fileList(path, p.io.checkWindows);
   if (list === undefined) refused(p, UNCHECKED);
-  else if (hasOwnAccess(list)) {
-    refused(
-      p,
-      "has an access list of its own, which a rewritten file would not keep, so it is left alone",
-    );
-  }
+  else if (!sameList(list, fromFolder(list))) otherList(p);
 }
 
 /**
  * After the yes and before anything else: makes the settings file's folder where it is missing,
- * and a file in it, to see that one can be made there and whom its list lets in; both new files,
- * the backup and the replacement, take that list. Returns what takes the made folders away again.
+ * and a file in it, to see that one can be made there and that it gets the old file's list, which
+ * both new files, the backup and the replacement, would get. Returns what takes the made folders
+ * away again.
  */
 export function prepareReplace(p: Plan, state: FileState): () => void {
   const { path } = p.target;
@@ -93,9 +103,7 @@ export function prepareReplace(p: Plan, state: FileState): () => void {
       const old = fileList(path, p.io.checkWindows);
       const next = fileList(probe, p.io.checkWindows);
       if (old === undefined || next === undefined) return refused(p, UNCHECKED);
-      if (letsMore(next, old)) {
-        refused(p, "would be open to more accounts once rewritten, so it is left alone");
-      }
+      if (!sameList(next, old)) otherList(p);
     }
     rmSync(probe);
     return undo;

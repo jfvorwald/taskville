@@ -8,6 +8,7 @@ import type { Io } from "../context.ts";
 import { parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { install, onWindows } from "./install.ts";
+import { powershellQuote, shellQuote } from "./install-settings.ts";
 
 const USAGE =
   "taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first] [--home <dir>] [--url <base>]";
@@ -102,12 +103,14 @@ export async function init(io: Io, args: string[]): Promise<number> {
     }
   }
   const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
+  let added = false;
   const add = async () => {
     const created = await client.json<CreateProjectResponse>("POST", "/v1/projects", {
       id,
       name,
       roots: [top],
     });
+    added = true;
     io.stdout(`Added project ${created.name} (${created.id}) for ${top}.\n`);
   };
   // With `--ask-first` a new project waits for the yes, like the hooks. On Windows it also waits
@@ -171,6 +174,23 @@ export async function init(io: Io, args: string[]): Promise<number> {
     io.stdout(next);
     return code;
   } catch (error) {
+    if (!declined && added && !io.signal?.aborted) {
+      // There is no way to take a project back, so what is done and what is left is said.
+      const quote = onWindows(io) ? powershellQuote : shellQuote;
+      const given = (["home", "url"] as const).flatMap((flag) => {
+        const value = values[flag];
+        return typeof value === "string" ? [`--${flag}`, quote(value)] : [];
+      });
+      const command = [
+        "taskville install claude-code --scope project --project-dir",
+        quote(top),
+        ...given,
+      ].join(" ");
+      throw new CliError(
+        error instanceof CliError ? error.code : EXIT.failure,
+        `${name} was added as a project, but its hooks were not installed (${(error as Error).message}); put that right and run: ${command}`,
+      );
+    }
     if (!declined || askFirst) throw error;
     // A no to the hooks alone: the project is added as everywhere.
     if (deferred) await addWaiting();
