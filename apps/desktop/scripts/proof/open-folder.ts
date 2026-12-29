@@ -2,8 +2,6 @@
 // it starts for that must never be anywhere that somebody can write, so the folder is not opened to
 // anybody: it is opened to an account that no computer has. The installer reads the list and sees
 // another account; Windows finds nobody who could use it.
-import { execFileSync } from "node:child_process";
-import { join } from "node:path";
 import { runPowerShell } from "../../../engine/src/config/private-files.ts";
 
 /** A well-formed account of a computer whose three numbers no computer has. */
@@ -13,7 +11,7 @@ export const NOBODY = "S-1-5-21-1111111111-2222222222-3333333333-1001";
 const STOPS = ["SIGINT", "SIGBREAK", "SIGHUP", "SIGTERM"];
 
 interface Options {
-  run?: (args: string[]) => void;
+  set?: (what: "open" | "close", folder: string) => void;
   stops?: {
     once(signal: string, heard: () => void): unknown;
     removeListener(signal: string, heard: () => void): unknown;
@@ -21,9 +19,31 @@ interface Options {
   };
 }
 
-function icacls(args: string[]): void {
-  const program = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe");
-  execFileSync(program, args, { stdio: "ignore" });
+// By the ID as it is: `icacls` looks for the account's name first and ends with 1332 where there is
+// none, to grant as to remove.
+const SET = `
+$ErrorActionPreference = 'Stop'
+$folder = $env:TASKVILLE_PROOF_FOLDER
+$nobody = [Security.Principal.SecurityIdentifier]::new($env:TASKVILLE_PROOF_ACCOUNT)
+$security = [IO.Directory]::GetAccessControl($folder)
+if ($env:TASKVILLE_PROOF_WHAT -eq 'open') {
+  $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($nobody, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+} else {
+  $security.PurgeAccessRules($nobody)
+}
+[IO.Directory]::SetAccessControl($folder, $security)
+'done'
+`;
+
+function setList(what: "open" | "close", folder: string): void {
+  const said = runPowerShell(SET, {
+    TASKVILLE_PROOF_FOLDER: folder,
+    TASKVILLE_PROOF_ACCOUNT: NOBODY,
+    TASKVILLE_PROOF_WHAT: what,
+  });
+  if (said?.trim() !== "done") {
+    throw new Error(`PowerShell did not ${what} the access list of ${folder}`);
+  }
 }
 
 /**
@@ -33,22 +53,23 @@ function icacls(args: string[]): void {
 export async function openedToNobody(
   folder: string,
   step: () => Promise<void>,
-  { run = icacls, stops = process }: Options = {},
+  { set = setList, stops = process }: Options = {},
 ): Promise<void> {
-  // The folder is the proof's own and newly made, so the grant is all it lists of its own: resetting
-  // it takes exactly that away. `/remove` ends with 1332 for an account that has no name.
-  const back = () => run([folder, "/reset"]);
+  const back = () => set("close", folder);
   const stopped = () => {
     back();
     stops.exit(130);
   };
   for (const signal of STOPS) stops.once(signal, stopped);
   try {
-    run([folder, "/grant", `*${NOBODY}:(OI)(CI)M`]);
-    await step();
+    set("open", folder);
+    try {
+      await step();
+    } finally {
+      back();
+    }
   } finally {
     for (const signal of STOPS) stops.removeListener(signal, stopped);
-    back();
   }
 }
 

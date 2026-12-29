@@ -25,13 +25,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 20, r
 const system32 = (file: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", file);
 
 function fake() {
-  const calls: string[][] = [];
+  const calls: string[] = [];
   const stops = Object.assign(new EventEmitter(), { exit: vi.fn() });
-  return { calls, stops, options: { run: (args: string[]) => void calls.push(args), stops } };
+  const set = (what: string, folder: string) => void calls.push(`${what} ${folder}`);
+  return { calls, stops, options: { set, stops } };
 }
-const GRANT = ["F", "/grant", `*${NOBODY}:(OI)(CI)M`];
-// Not `/remove`: icacls ends with 1332 there, for an account that has no name (seen on Windows).
-const BACK = ["F", "/reset"];
+const GRANT = "open F";
+const BACK = "close F";
 
 describe("a folder opened for the proof", () => {
   it("is open only while the step runs, and to an account of no computer", async () => {
@@ -79,7 +79,7 @@ describe("a folder opened for the proof", () => {
         process.stdout.write("open");
       });
       await openedToNobody("F", step, {
-        run: (args) => appendFileSync(${JSON.stringify(log)}, args[1] + "\\n"),
+        set: (what) => appendFileSync(${JSON.stringify(log)}, what + "\\n"),
       });`;
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
       stdio: ["ignore", "pipe", "inherit"],
@@ -87,7 +87,7 @@ describe("a folder opened for the proof", () => {
     await once(child.stdout, "data");
     child.kill("SIGINT");
     expect((await once(child, "exit"))[0]).toBe(130);
-    expect(readFileSync(log, "utf8")).toBe("/grant\n/reset\n");
+    expect(readFileSync(log, "utf8")).toBe("open\nclose\n");
   });
 });
 
