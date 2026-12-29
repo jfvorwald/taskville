@@ -1,16 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, openSync, realpathSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  fileList,
+  hasOwnAccess,
+  letsMore,
   openPrivateHome,
-  ownAccessList,
   type PrivateOptions,
   plannedHomeProblem,
   programCheck,
 } from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 import type { Plan } from "./install.ts";
-import { type FileState, readState, writeAtomic } from "./install-files.ts";
+import { type FileState, readBytes, writeAtomic } from "./install-files.ts";
 import {
   type HookFiles,
   powershellCommand,
@@ -27,34 +37,77 @@ const fail = (message: string): never => {
   throw new CliError(EXIT.failure, message);
 };
 
+const refused = (p: Plan, why: string): never =>
+  fail(`settings file ${p.target.shown} ${why}; nothing was written`);
+
+const UNCHECKED = "cannot be checked for an access list of its own";
+
 /**
- * Refuses a settings file that cannot be replaced, or that a new file would not stand in for,
- * before anything is written or added: the file is written beside the old one and renamed over it.
+ * Refuses a settings file that cannot be replaced, or that a new file would not stand in for: the
+ * file is written beside the old one and renamed over it. Reads only, for before the yes.
  */
 export function checkReplaceable(p: Plan, state: FileState): void {
-  const { path, shown } = p.target;
-  const no = (why: string) => fail(`settings file ${shown} ${why}; nothing was written`);
-  let folder = dirname(path);
-  while (!existsSync(folder) && dirname(folder) !== folder) folder = dirname(folder);
-  const probe = join(folder, `.taskville-probe-${randomUUID()}`);
-  try {
-    closeSync(openSync(probe, "wx"));
-    rmSync(probe);
-  } catch (error) {
-    no(`cannot be replaced: no file can be made in ${folder} (${(error as Error).message})`);
-  }
+  const { path } = p.target;
   if (state.text === undefined) return;
   try {
-    // Also how a read-only file is found, which a rename cannot replace.
+    // Also how a read-only file is found, which a rename cannot replace; nothing is written.
     closeSync(openSync(path, "r+"));
   } catch (error) {
-    no(`cannot be written (${(error as NodeJS.ErrnoException).code})`);
+    refused(p, `cannot be written (${(error as NodeJS.ErrnoException).code})`);
   }
-  const own = ownAccessList(path, p.io.checkWindows);
-  if (own === true) {
-    no("has an access list of its own, which a rewritten file would not keep, so it is left alone");
+  const list = fileList(path, p.io.checkWindows);
+  if (list === undefined) refused(p, UNCHECKED);
+  else if (hasOwnAccess(list)) {
+    refused(
+      p,
+      "has an access list of its own, which a rewritten file would not keep, so it is left alone",
+    );
   }
-  if (own === undefined) no("cannot be checked for an access list of its own");
+}
+
+/**
+ * After the yes and before anything else: makes the settings file's folder where it is missing,
+ * and a file in it, to see that one can be made there and whom its list lets in; both new files,
+ * the backup and the replacement, take that list. Returns what takes the made folders away again.
+ */
+export function prepareReplace(p: Plan, state: FileState): () => void {
+  const { path } = p.target;
+  const folder = dirname(path);
+  const missing: string[] = [];
+  for (let at = folder; !existsSync(at) && dirname(at) !== at; at = dirname(at)) missing.push(at);
+  const undo = () => {
+    // Only what is empty goes: rmdir leaves a folder that something was put into.
+    for (const made of missing) {
+      try {
+        rmdirSync(made);
+      } catch {
+        return;
+      }
+    }
+  };
+  const probe = join(folder, `.taskville-probe-${randomUUID()}`);
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    closeSync(openSync(probe, "wx"));
+    if (state.text !== undefined) {
+      const old = fileList(path, p.io.checkWindows);
+      const next = fileList(probe, p.io.checkWindows);
+      if (old === undefined || next === undefined) return refused(p, UNCHECKED);
+      if (letsMore(next, old)) {
+        refused(p, "would be open to more accounts once rewritten, so it is left alone");
+      }
+    }
+    rmSync(probe);
+    return undo;
+  } catch (error) {
+    rmSync(probe, { force: true });
+    undo();
+    if (error instanceof CliError) throw error;
+    return refused(
+      p,
+      `cannot be replaced: no file can be made in ${folder} (${(error as Error).message})`,
+    );
+  }
 }
 
 /** The events whose text passes the context filter first. */
@@ -94,7 +147,10 @@ export function windowsHooks(
   const files = [
     { label: "Hook program", path: script, source: sources.hook },
     { label: "Context filter", path: filter, source: sources.filter },
-  ].map((file) => ({ ...file, changes: readState(file.path).text !== file.source }));
+  ].map((file) => ({
+    ...file,
+    changes: !readBytes(file.path).bytes?.equals(Buffer.from(file.source)),
+  }));
 
   const optIn = p.values["prompt-line"] === true;
   const words = (event: string) => {

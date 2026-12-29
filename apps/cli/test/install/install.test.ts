@@ -3,11 +3,13 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
+  readFileSync,
   readlinkSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   bridgeHook,
@@ -592,5 +594,24 @@ describe("usage", () => {
     expect((await tv(sb, ["install", "cursor", "--scope", "user"])).code).toBe(1);
     expect((await tv(sb, ["install", "claude-code"])).code).toBe(1);
     expect((await tv(sb, ["install", "claude-code", "--scope", "global"])).code).toBe(1);
+  });
+});
+
+describe("a settings file that is not UTF-8 text", () => {
+  /** As Windows PowerShell 5.1 writes by default: one byte for one letter. */
+  const latin1 = Buffer.from('{ "model": "caf\u00e9" }\n', "latin1");
+
+  it.each(["claude-code", "codex"] as const)("is left as it is by install %s", async (tool) => {
+    const sb = sandbox();
+    const path = tool === "codex" ? join(sb.project, ".codex", "hooks.json") : sb.projectSettings;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, latin1);
+    const result = await tv(sb, ["install", tool, "--scope", "project", "--yes"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`${path} is not UTF-8 text`);
+    expect(result.stderr).toContain("save it as UTF-8");
+    expect(readFileSync(path).equals(latin1)).toBe(true);
+    expect(readdirSync(dirname(path))).toEqual([basename(path)]);
+    sb.remove();
   });
 });

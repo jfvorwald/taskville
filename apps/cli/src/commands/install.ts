@@ -16,6 +16,7 @@ import {
   installShim,
   projectSettingsTarget,
   readBackup,
+  readBytes,
   readState,
   removeFile,
   type SettingsTarget,
@@ -54,7 +55,7 @@ import {
   telemetryHandler,
   WINDOWS_FILTER_NAME,
 } from "./install-settings.ts";
-import { checkReplaceable, windowsHooks } from "./install-windows.ts";
+import { checkReplaceable, prepareReplace, windowsHooks } from "./install-windows.ts";
 
 // `taskville install claude-code` and `taskville uninstall claude-code` (#29, ARCHITECTURE.md 8.1
 // "Installing"). Adds one async command hook per telemetry event, pointing at a copy of the shim
@@ -223,8 +224,9 @@ export function engineTarget(p: Plan): { url: string; port: number; hookTimeoutS
   return { url: `http://${match[1]}:${port}`, port, hookTimeoutSeconds };
 }
 
-export function readSettings(target: SettingsTarget): { state: FileState; settings: JsonObject } {
-  const state = readState(target.path);
+export function readSettings(p: Plan): { state: FileState; settings: JsonObject } {
+  const { target } = p;
+  const state = readState(target.path, onWindows(p.io));
   if (state.text === undefined) return { state, settings: {} };
   try {
     return { state, settings: parseSettings(state.text) };
@@ -332,7 +334,8 @@ export function unchangedSince(p: Plan, before: FileState, left = "nothing was w
   if (p.scope === "project") {
     projectSettingsTarget(dirname(dirname(path)), basename(dirname(path)), basename(path));
   }
-  if (readState(path).text !== before.text)
+  const now = readBytes(path).bytes;
+  if (now === undefined ? before.bytes !== undefined : !before.bytes?.equals(now))
     fail(`settings file ${shown} changed while waiting; ${left}, rerun to see the new diff`);
 }
 
@@ -437,7 +440,7 @@ export async function install(
     timeoutSeconds: hookTimeoutSeconds,
   });
 
-  const { state, settings } = readSettings(p.target);
+  const { state, settings } = readSettings(p);
   // `--otel` (M5.12): the OpenTelemetry settings and the headers helper, on top of the hooks.
   const otel =
     p.values.otel === true
@@ -490,9 +493,16 @@ export async function install(
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
+  // Only now is anything made, and before `first`: where it fails, nothing is added either.
+  const undo = windows && !settingsDone ? prepareReplace(p, state) : undefined;
   if (first !== undefined) {
-    await first();
-    unchangedSince(p, state, "the hooks were not written");
+    try {
+      await first();
+      unchangedSince(p, state, "the hooks were not written");
+    } catch (error) {
+      undo?.();
+      throw error;
+    }
   }
 
   files.install();
@@ -541,7 +551,7 @@ function installedBridge(settings: JsonObject): JsonObject | undefined {
 
 export async function uninstall(io: Io, args: string[]): Promise<number> {
   const p = plan(io, args, UNINSTALL_USAGE);
-  const { state, settings } = readSettings(p.target);
+  const { state, settings } = readSettings(p);
   const hooksStripped = removeTaskvilleHooks(settings);
   const otelStripped = removeOtelSettings(hooksStripped.settings);
   const stripped = otelStripped.settings;
@@ -552,7 +562,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   }
 
   // Byte-for-byte restore when the backup says what the file was and nothing else changed since.
-  const backup = readBackup(p.target.path);
+  const backup = readBackup(p.target.path, onWindows(p.io));
   const indent = detectIndent(state.text ?? "");
   let next: string | undefined = serialize(stripped, indent, lineEnd(p, state.text));
   let how = "removing only Taskville's entries";
@@ -591,6 +601,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
+  if (onWindows(io) && next !== undefined) prepareReplace(p, state);
 
   if (next === undefined) removeFile(p.target.path);
   else writeAtomic(p.target.path, next, state.mode);

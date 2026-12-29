@@ -21,7 +21,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, join, parse, resolve, sep } from "node:path";
+import { basename, dirname, join, parse, resolve, sep, win32 } from "node:path";
 
 /** Runs a script and returns what it printed, or undefined when it could not be run to its end. */
 export type RunPowerShell = (script: string, env: Record<string, string>) => string | undefined;
@@ -59,6 +59,28 @@ const MAX_LINKS = 32;
 const TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
+/** PowerShell: a list's entries, each as `kind;mask;flags;account`, or `none`. */
+const READ_LIST = `
+$readList = {
+  param($security)
+  $list = [Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl
+  if ($null -eq $list) { return 'none' }
+  $entries = [Collections.Generic.List[string]]::new()
+  foreach ($ace in $list) {
+    $type = 'X'
+    if ($ace -is [Security.AccessControl.CommonAce] -and -not $ace.IsCallback) {
+      if ([string]$ace.AceType -eq 'AccessAllowed') { $type = 'A' }
+      elseif ([string]$ace.AceType -eq 'AccessDenied') { $type = 'D' }
+    }
+    $sid = ''
+    $mask = 0
+    if ($ace -is [Security.AccessControl.KnownAce]) { $sid = $ace.SecurityIdentifier.Value; $mask = $ace.AccessMask }
+    $entries.Add($type + ';' + $mask + ';' + [int]$ace.AceFlags + ';' + $sid)
+  }
+  [string]::Join(',', $entries)
+}
+`;
+
 /**
  * Makes the folder with its access list when asked, then reports: a line `me`, a line `volume`
  * with the drive's kind and file system, a line `above` for each folder asked about (whether it is
@@ -82,25 +104,7 @@ $asLong = {
   elseif ($path.StartsWith('\\\\')) { '\\\\?\\UNC\\' + $path.Substring(2) }
   else { '\\\\?\\' + $path }
 }
-$readList = {
-  param($security)
-  $list = [Security.AccessControl.RawSecurityDescriptor]::new($security.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl
-  if ($null -eq $list) { return 'none' }
-  $entries = [Collections.Generic.List[string]]::new()
-  foreach ($ace in $list) {
-    $type = 'X'
-    if ($ace -is [Security.AccessControl.CommonAce] -and -not $ace.IsCallback) {
-      if ([string]$ace.AceType -eq 'AccessAllowed') { $type = 'A' }
-      elseif ([string]$ace.AceType -eq 'AccessDenied') { $type = 'D' }
-    }
-    $sid = ''
-    $mask = 0
-    if ($ace -is [Security.AccessControl.KnownAce]) { $sid = $ace.SecurityIdentifier.Value; $mask = $ace.AccessMask }
-    $entries.Add($type + ';' + $mask + ';' + [int]$ace.AceFlags + ';' + $sid)
-  }
-  [string]::Join(',', $entries)
-}
-$dir = $env:TASKVILLE_CHECK_DIR
+${READ_LIST}$dir = $env:TASKVILLE_CHECK_DIR
 $long = & $asLong $dir
 $sidType = [Security.Principal.SecurityIdentifier]
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -221,8 +225,14 @@ function parseList(
   owner: string,
   list: string | undefined,
 ): Pick<Folder, "owner" | "entries"> | undefined {
-  if (!SID.test(owner) || list === undefined) return undefined;
-  if (list === "none") return { owner, entries: undefined };
+  const read = parseEntries(list);
+  return SID.test(owner) && read !== undefined ? { owner, ...read } : undefined;
+}
+
+/** The entries of a list, or undefined unless every one is understood. */
+function parseEntries(list: string | undefined): { entries: Entry[] | undefined } | undefined {
+  if (list === undefined) return undefined;
+  if (list === "none") return { entries: undefined };
   const entries: Entry[] = [];
   for (const text of list === "" ? [] : list.split(",")) {
     const [, kind, mask, flags, sid = ""] = ENTRY.exec(text) ?? [];
@@ -230,7 +240,7 @@ function parseList(
     if (kind === undefined || (sid === "" && kind !== "X")) return undefined;
     entries.push({ kind: kind as Entry["kind"], mask: Number(mask), flags: Number(flags), sid });
   }
-  return { owner, entries };
+  return { entries };
 }
 
 /**
@@ -418,23 +428,31 @@ const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== 
  * Every folder and link that `path` passes through as it is written, and that what each link names
  * passes through, as far as it is there. Resolving shows only where the links end: one of them that
  * another account may point elsewhere would lead somewhere else later. Nothing is looked up where
- * `may` says no, on a share unless told otherwise; `stopped` says that the way led there.
+ * `may` says no, on a share unless told otherwise; `stopped` says that the way led there, and
+ * `unseen` that a part or a link's target could not be looked at. A path with a drive is walked by
+ * both kinds of slash: Windows follows a link written either way.
  */
 function passedThrough(
   path: string,
   may: (at: string) => boolean = (at) => !SHARE.test(at),
-): { passed: string[]; links: string[]; stopped: boolean } {
+): { passed: string[]; links: string[]; stopped: boolean; unseen: boolean } {
   const passed: string[] = [];
   const links: string[] = [];
   let todo: string | undefined = path;
+  let unseen = false;
   try {
     for (let hops = 0; todo !== undefined && hops <= MAX_LINKS && may(todo); hops++) {
-      let at: string = parse(todo).root;
-      const names: string[] = todo.slice(at.length).split(sep).filter(Boolean);
+      const windows = /^[A-Za-z]:[\\/]/.test(todo);
+      const paths = windows ? win32 : { parse, join, resolve };
+      let at: string = paths.parse(todo).root;
+      const names: string[] = todo
+        .slice(at.length)
+        .split(windows ? /[\\/]/ : sep)
+        .filter(Boolean);
       todo = undefined;
       passed.push(at);
       for (const [i, name] of names.entries()) {
-        const step = join(at, name);
+        const step: string = paths.join(at, name);
         const found = lstatSync(step, { throwIfNoEntry: false });
         if (found === undefined) break;
         passed.push(step);
@@ -442,7 +460,9 @@ function passedThrough(
           links.push(step);
           const target = readlinkSync(step);
           // A share's two slashes would be lost in resolving.
-          todo = SHARE.test(target) ? target : join(resolve(at, target), ...names.slice(i + 1));
+          todo = SHARE.test(target)
+            ? target
+            : paths.join(paths.resolve(at, target), ...names.slice(i + 1));
           break;
         }
         at = step;
@@ -450,8 +470,9 @@ function passedThrough(
     }
   } catch {
     // What cannot be looked at ends the way here; what was passed is still judged.
+    unseen = true;
   }
-  return { passed, links, stopped: todo !== undefined };
+  return { passed, links, stopped: todo !== undefined, unseen };
 }
 
 const DRIVE_KIND = `[Console]::Out.Write([string][IO.DriveInfo]::new($env:TASKVILLE_DRIVE).DriveType)`;
@@ -460,7 +481,8 @@ const LOCAL_DRIVES = ["Fixed", "Removable", "Ram", "CDRom"];
 /**
  * Whether `path` stays on drives of this computer, through every link on it: a drive letter that is
  * no network drive. A share, a device path and a path with no drive are not. Nothing is looked up
- * beyond the first that is not. Where the rules of Windows are tried elsewhere, `/x` is local.
+ * beyond the first that is not, and what cannot be looked at is not passed. Where the rules of
+ * Windows are tried elsewhere, `/x` is local.
  */
 export function onLocalDrive(path: string, run: RunPowerShell = runPowerShell): boolean {
   const kinds = new Map<string, boolean>();
@@ -475,24 +497,68 @@ export function onLocalDrive(path: string, run: RunPowerShell = runPowerShell): 
     }
     return known;
   };
-  return local(path) && !passedThrough(path, local).stopped;
+  if (SHARE.test(path)) return false;
+  // Windows drops `..` by the text of a path, before it follows any link on it.
+  const written = /^[A-Za-z]:[\\/]/.test(path) ? win32.resolve(path) : path;
+  if (!local(written)) return false;
+  const way = passedThrough(written, local);
+  return !way.stopped && !way.unseen;
 }
 
-const OWN_LIST = `
+const FILE_LIST = `
 $ErrorActionPreference = 'Stop'
-[Console]::Out.Write([string][IO.File]::GetAccessControl($env:TASKVILLE_LIST_FILE, 'Access').AreAccessRulesProtected)
+${READ_LIST}
+$security = [IO.File]::GetAccessControl($env:TASKVILLE_LIST_FILE, 'Access')
+[Console]::Out.Write([string]$security.AreAccessRulesProtected + [char]9 + (& $readList $security))
 `;
 
+/** The access list of a file. */
+export interface FileList {
+  /** It takes nothing from its folder. */
+  protected: boolean;
+  /** Undefined for a file with no list at all, which everybody may do anything with. */
+  entries: Entry[] | undefined;
+}
+
+/** A file's access list, or undefined where it cannot be told. */
+export function fileList(file: string, run: RunPowerShell = runPowerShell): FileList | undefined {
+  const said = run(FILE_LIST, { TASKVILLE_LIST_FILE: file });
+  const [kept, list, ...more] = said?.split("\t") ?? [];
+  const read = parseEntries(list);
+  if ((kept !== "True" && kept !== "False") || read === undefined || more.length > 0) {
+    return undefined;
+  }
+  return { protected: kept === "True", entries: read.entries };
+}
+
+const INHERITED = 0x10;
+
 /**
- * Whether the file has an access list of its own, which takes nothing from its folder; undefined
- * where that cannot be told.
+ * Whether the list says something of its own that a file made anew would not: it takes nothing
+ * from its folder, or has an entry of its own that does not merely allow.
  */
-export function ownAccessList(
-  file: string,
-  run: RunPowerShell = runPowerShell,
-): boolean | undefined {
-  const said = run(OWN_LIST, { TASKVILLE_LIST_FILE: file });
-  return said === "True" ? true : said === "False" ? false : undefined;
+export function hasOwnAccess(list: FileList): boolean {
+  return (
+    list.protected ||
+    (list.entries ?? []).some((entry) => entry.kind !== "A" && (entry.flags & INHERITED) === 0)
+  );
+}
+
+/** Whether a file with the list `next` lets somebody do what one with `old` did not. */
+export function letsMore(next: FileList, old: FileList): boolean {
+  const before = old.entries;
+  const after = next.entries;
+  if (before === undefined) return false;
+  if (after === undefined) return true;
+  // What is not a plain allow or deny cannot be compared.
+  if ([...before, ...after].some((entry) => entry.kind === "X")) return true;
+  const rights = (entries: Entry[], kind: Entry["kind"], sid: string) =>
+    entries
+      .filter((entry) => entry.kind === kind && entry.sid === sid)
+      .reduce((all, entry) => all | entry.mask, 0);
+  const beyond = (some: Entry[], others: Entry[], kind: Entry["kind"]) =>
+    some.some(({ sid }) => (rights(some, kind, sid) & ~rights(others, kind, sid)) !== 0);
+  return beyond(after, before, "A") || beyond(before, after, "D");
 }
 
 /** The paths as given that led to each folder in use: their folders and links are judged with it. */

@@ -110,8 +110,10 @@ export async function init(io: Io, args: string[]): Promise<number> {
     });
     io.stdout(`Added project ${created.name} (${created.id}) for ${top}.\n`);
   };
-  // With `--ask-first` a new project waits for the yes, like the hooks.
-  let waiting = askFirst && existing === undefined;
+  // With `--ask-first` a new project waits for the yes, like the hooks. On Windows it also waits
+  // where the hooks are offered: `install` adds it once the folder for the settings is made.
+  const deferred = !askFirst && offered && existing === undefined && onWindows(io);
+  let waiting = (askFirst || deferred) && existing === undefined;
   if (existing !== undefined) alreadyThere(existing);
   else if (waiting) io.stdout(`Project: add ${name} (${id}) for ${top}\n`);
   else await add();
@@ -153,7 +155,8 @@ export async function init(io: Io, args: string[]): Promise<number> {
     ask === undefined
       ? undefined
       : async (question: string) => {
-          const answer = await ask(waiting ? `Add ${name} and w${question.slice(1)}` : question);
+          const both = waiting && !deferred;
+          const answer = await ask(both ? `Add ${name} and w${question.slice(1)}` : question);
           declined = !answer;
           return answer;
         };
@@ -164,11 +167,13 @@ export async function init(io: Io, args: string[]): Promise<number> {
       addWaiting,
     );
     // The hooks were there already, so nothing has asked yet.
-    await askWaiting();
+    await (deferred ? addWaiting() : askWaiting());
     io.stdout(next);
     return code;
   } catch (error) {
     if (!declined || askFirst) throw error;
+    // A no to the hooks alone: the project is added as everywhere.
+    if (deferred) await addWaiting();
     io.stdout(`${next}${LATER}\n`);
     return EXIT.ok;
   }

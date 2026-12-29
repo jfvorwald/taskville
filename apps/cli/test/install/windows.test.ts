@@ -9,11 +9,12 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { RunPowerShell } from "@taskville/engine/src/config/private-files.ts";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { powershellQuote } from "../../src/commands/install-settings.ts";
 import { cli, freePort, startServe, tempDir } from "../helpers.ts";
 import {
@@ -33,29 +34,56 @@ import {
 
 guardRealSettings();
 
+/** Where the file system refuses, by a part of the path. */
+const broken = vi.hoisted(() => ({ mkdir: "", open: "" }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const check = (path: unknown, part: string) => {
+    if (part !== "" && String(path).includes(part)) {
+      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    }
+  };
+  return {
+    ...fs,
+    mkdirSync: ((path: string, options?: never) => {
+      check(path, broken.mkdir);
+      return fs.mkdirSync(path, options);
+    }) as typeof fs.mkdirSync,
+    openSync: ((path: string, flags: string, mode?: number) => {
+      check(path, broken.open);
+      return fs.openSync(path, flags, mode);
+    }) as typeof fs.openSync,
+  };
+});
+
 const ME = "S-1-5-21-1-2-3-1001";
 const EVERYONE = "S-1-1-0";
 const NODE = realpathSync(process.execPath);
+/** What a file has from its folder. */
+const INHERITED = `A;2032127;16;${ME}`;
 
 interface Stands {
   /** What `open` paths give everybody; everything unless said. */
   mask?: number;
   /** Files with an access list of their own. */
   own?: (path: string) => boolean;
+  /** The entries of a file, where they are not all the folder's. */
+  entries?: (path: string) => string | undefined;
   /** What kind of drive every drive letter is. */
   drive?: string;
 }
 
 /** A PowerShell that finds everything private, but what `open` says anybody may change. */
 function windows(open: (path: string) => boolean = () => false, stands: Stands = {}) {
-  const { mask = 2032127, own = () => false, drive = "Fixed" } = stands;
+  const { mask = 2032127, own = () => false, drive = "Fixed", entries } = stands;
   const made: string[] = [];
   const list = (path: string) =>
     open(path) ? `A;2032127;3;${ME},A;${mask};3;${EVERYONE}` : `A;2032127;3;${ME}`;
   const run: RunPowerShell = (_script, env) => {
     if (env.TASKVILLE_DRIVE !== undefined) return drive;
-    if (env.TASKVILLE_LIST_FILE !== undefined)
-      return own(env.TASKVILLE_LIST_FILE) ? "True" : "False";
+    const file = env.TASKVILLE_LIST_FILE;
+    if (file !== undefined)
+      return `${own(file) ? "True" : "False"}\t${entries?.(file) ?? INHERITED}`;
     const dir = env.TASKVILLE_CHECK_DIR ?? "";
     if (env.TASKVILLE_CHECK_SET === "1") {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -76,7 +104,11 @@ function windows(open: (path: string) => boolean = () => false, stands: Stands =
 }
 
 let sb: Sandbox;
-afterEach(() => sb?.remove());
+afterEach(() => {
+  broken.mkdir = "";
+  broken.open = "";
+  sb?.remove();
+});
 
 /** The CLI as on Windows, where `USERPROFILE` names the user's folder and `HOME` is often unset. */
 function tv(box: Sandbox, argv: string[], check: RunPowerShell = windows().run) {
@@ -309,6 +341,91 @@ describe("install claude-code on Windows", () => {
     },
   );
 
+  it.each(["claude-code", "codex"] as const)(
+    "leaves a %s settings file with a deny of its own, and writes no copy of it",
+    async (tool) => {
+      sb = sandbox();
+      const path = settingsOf(sb, tool);
+      write(path, "{}\n");
+      const entries = (file: string) =>
+        file === path ? `D;2032127;0;${EVERYONE},${INHERITED}` : undefined;
+      const check = windows(() => false, { entries });
+      const result = await tv(sb, ["install", tool, "--scope", "project", "--yes"], check.run);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("has an access list of its own");
+      expect([read(path), readdirSync(dirname(path))]).toEqual(["{}\n", [basename(path)]]);
+      expect(existsSync(sb.tv)).toBe(false);
+    },
+  );
+
+  it.each(["claude-code", "codex"] as const)(
+    "leaves a %s settings file that a new one would open to more accounts",
+    async (tool) => {
+      sb = sandbox();
+      const path = settingsOf(sb, tool);
+      write(path, "{}\n");
+      // What the folder hands to a new file has one reader more than the old file.
+      const entries = (file: string) =>
+        file === path ? INHERITED : `${INHERITED},A;1179785;16;${EVERYONE}`;
+      const check = windows(() => false, { entries });
+      const result = await tv(sb, ["install", tool, "--scope", "project", "--yes"], check.run);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("would be open to more");
+      expect([read(path), readdirSync(dirname(path))]).toEqual(["{}\n", [basename(path)]]);
+      expect(existsSync(sb.tv)).toBe(false);
+    },
+  );
+
+  it("rewrites a file that only allows somebody more than its folder does", async () => {
+    sb = sandbox();
+    write(sb.projectSettings, "{}\n");
+    const entries = (file: string) =>
+      file === sb.projectSettings ? `A;1179785;0;S-1-5-32-545,${INHERITED}` : undefined;
+    const result = await tv(sb, [...claude, "--yes"], windows(() => false, { entries }).run);
+    expect(result.code, result.stderr).toBe(0);
+  });
+
+  const LONG_AGO = new Date("2026-01-01T00:00:00Z");
+  /** A folder in which nothing was made or removed keeps the time set on it. */
+  const age = (folder: string) => utimesSync(folder, LONG_AGO, LONG_AGO);
+  const untouched = (folder: string) => statSync(folder).mtimeMs === LONG_AGO.getTime();
+
+  it.each(["claude-code", "codex"] as const)(
+    "makes no file and removes none before the yes, installing for %s",
+    async (tool) => {
+      sb = sandbox();
+      const path = settingsOf(sb, tool);
+      const args = ["install", tool, "--scope", "project"];
+      const no = async () => false;
+      const attempt = async (more: string[], confirm?: () => Promise<boolean>) => {
+        const io = { env: { USERPROFILE: sb.home, TASKVILLE_HOME: sb.tv }, cwd: sb.project };
+        const windowsIo = { platform: "win32", checkWindows: windows().run };
+        await cli([...args, ...more], { ...io, ...windowsIo, ...(confirm ? { confirm } : {}) });
+      };
+
+      age(sb.project);
+      await attempt(["--dry-run"]);
+      await attempt([], no);
+      expect(untouched(sb.project)).toBe(true);
+
+      write(path, "{}\n");
+      age(dirname(path));
+      await attempt(["--dry-run"]);
+      await attempt([], no);
+      expect(untouched(dirname(path))).toBe(true);
+    },
+  );
+
+  it("says of a file that is not UTF-8 what writes such files on Windows", async () => {
+    sb = sandbox();
+    write(sb.projectSettings, "");
+    writeFileSync(sb.projectSettings, Buffer.from('{ "model": "caf\u00e9" }\n', "latin1"));
+    const result = await tv(sb, [...claude, "--yes"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("is not UTF-8 text");
+    expect(result.stderr).toContain("PowerShell 5.1");
+  });
+
   it("writes nothing into a Taskville folder that others may open", async () => {
     sb = sandbox();
     mkdirSync(sb.tv, { recursive: true, mode: 0o700 });
@@ -414,8 +531,9 @@ describe("install codex on Windows", () => {
 });
 
 describe("doctor on Windows", () => {
-  const doctor = async (box: Sandbox, check: RunPowerShell = windows().run) => {
-    const result = await cli(["doctor", "--json", "--home", box.tv], {
+  const doctor = async (box: Sandbox, check: RunPowerShell = windows().run, url?: string) => {
+    const args = ["doctor", "--json", "--home", box.tv, ...(url ? ["--url", url] : [])];
+    const result = await cli(args, {
       env: { USERPROFILE: box.home },
       cwd: box.project,
       platform: "win32",
@@ -521,6 +639,41 @@ describe("doctor on Windows", () => {
     expect(checks.shim?.message).toContain("may be opened by another account");
   });
 
+  it.each(["http://localhost:4807", "http://127.0.0.1:4807/", "http://localhost:4807/"])(
+    "takes %s for the engine that the hooks name",
+    async (url) => {
+      sb = sandbox();
+      await tv(sb, [...claude, "--yes"]);
+      expect((await doctor(sb, windows().run, url)).hooks?.status).toBe("ok");
+    },
+  );
+
+  it("takes another port for another engine", async () => {
+    sb = sandbox();
+    await tv(sb, [...claude, "--yes"]);
+    expect((await doctor(sb, windows().run, "http://localhost:4808")).hooks?.status).toBe("fail");
+  });
+
+  it("fails a folder where the program should be", async () => {
+    sb = sandbox();
+    const program = join(sb.root, "node.exe");
+    mkdirSync(program);
+    project(sb, program);
+    const { hooks } = await doctor(sb);
+    expect(hooks?.status).toBe("fail");
+    expect(hooks?.message).toContain(`${program}, which is not a file`);
+  });
+
+  it("fails a folder where the hook program should be", async () => {
+    sb = sandbox();
+    await tv(sb, [...claude, "--yes"]);
+    rmSync(script(sb));
+    mkdirSync(script(sb));
+    const { hooks } = await doctor(sb);
+    expect(hooks?.status).toBe("fail");
+    expect(hooks?.message).toContain(`${script(sb)}, which is not a file`);
+  });
+
   it("fails without the hook program", async () => {
     sb = sandbox();
     await tv(sb, [...claude, "--yes"]);
@@ -546,12 +699,13 @@ describe("init on Windows", () => {
     expect(spawnSync("git", ["init", "-q"], { cwd: sb.project }).status).toBe(0);
     return sb;
   };
-  const init = (args: string[], check: RunPowerShell) =>
+  const init = (args: string[], check: RunPowerShell, confirm?: () => Promise<boolean>) =>
     cli(["init", ...args, "--home", dir.path, "--url", serve.url], {
       env: { USERPROFILE: sb.home },
       cwd: sb.project,
       platform: "win32",
       checkWindows: check,
+      ...(confirm ? { confirm } : {}),
     });
   const roots = async () => {
     const listed = await cli(["project", "list", "--json", "--home", dir.path, "--url", serve.url]);
@@ -560,6 +714,35 @@ describe("init on Windows", () => {
     );
   };
   const unsafe = () => windows((path) => path === NODE).run;
+
+  it.each([
+    ["the folder for the settings cannot be made", { mkdir: ".claude", open: "" }],
+    ["no file can be made in it", { mkdir: "", open: join(".claude", ".taskville-probe-") }],
+  ])("adds no project and leaves nothing where %s", async (_why, refused) => {
+    repository();
+    Object.assign(broken, refused);
+    const result = await init(["--yes"], windows().run);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("nothing was written");
+    expect(await roots()).not.toContain(realpathSync(sb.project));
+    expect(existsSync(join(sb.project, ".claude"))).toBe(false);
+  });
+
+  it.each([
+    ["yes", true],
+    ["no", false],
+  ])("adds the project after the answer %s to the hooks", async (_answer, answer) => {
+    repository();
+    const asked: boolean[] = [];
+    const result = await init([], windows().run, async () => {
+      asked.push((await roots()).includes(realpathSync(sb.project)));
+      return answer;
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(asked).toEqual([false]);
+    expect(await roots()).toContain(realpathSync(sb.project));
+    expect(existsSync(sb.projectSettings)).toBe(answer);
+  });
 
   it.each([[["--yes"]], [["--ask-first", "--yes"]]])(
     "says first that the hooks cannot work, and adds no project (%s)",
