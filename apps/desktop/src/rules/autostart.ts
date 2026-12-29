@@ -1,5 +1,5 @@
 // Open at login (M13.06): what is started, and on Linux the autostart file that says so.
-import { isAbsolute } from "node:path";
+import { isAbsolute, posix } from "node:path";
 
 /** Marks a file as one Taskville wrote: only such a file is changed or removed. */
 const OURS = "X-Taskville-Autostart=true";
@@ -37,7 +37,6 @@ export interface Start {
   /** A built app, which starts itself. */
   packaged: boolean;
   exe: string;
-  appImage?: string | undefined;
   /** The Node `pnpm desktop` runs under, and this checkout's launcher. */
   node: string | undefined;
   launcher: string;
@@ -54,8 +53,12 @@ export function loginCommand(start: Start): string[] | undefined {
   if (!packaged && (start.platform === "darwin" || node === undefined || !isAbsolute(node))) {
     return undefined;
   }
+  // A built Linux app is started by the script of its name beside the program, which says what
+  // Chromium's sandbox needs; the program itself would pass it by.
+  const built =
+    start.platform === "linux" ? posix.join(posix.dirname(start.exe), "Taskville") : start.exe;
   const command = [
-    ...(packaged ? [start.appImage ?? start.exe] : [node as string, start.launcher]),
+    ...(packaged ? [built] : [node as string, start.launcher]),
     "--home",
     start.home,
     ...(port === undefined ? [] : ["--port", port]),

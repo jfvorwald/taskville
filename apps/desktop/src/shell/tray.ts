@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { app, Menu, Notification, Tray } from "electron";
 import { type Count, createNews, iconName, LOST, notice, words } from "../rules/tray.ts";
 
-const ICONS = new URL("../../assets/tray/", import.meta.url);
+// Under `page/`: a built app keeps what is there beside its one file of code.
+const ICONS = new URL("./page/tray/", import.meta.url);
 const icon = (name: string) => fileURLToPath(new URL(`${name}.png`, ICONS));
 
 export interface TrayDeps {

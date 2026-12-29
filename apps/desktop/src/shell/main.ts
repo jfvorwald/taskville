@@ -1,7 +1,6 @@
 // Taskville's desktop app: a window around the page the engine serves (docs/tasks/M13.04.md,
 // specs/001-headless-foundation/contracts/desktop.md). `pnpm desktop` starts it.
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
@@ -568,9 +567,8 @@ function start(): void {
       platform: process.platform,
       packaged: app.isPackaged,
       exe: process.execPath,
-      appImage: process.env.APPIMAGE,
       node: process.env.TASKVILLE_NODE,
-      launcher: fileURLToPath(new URL("../../scripts/desktop.ts", import.meta.url)),
+      launcher: join(app.getAppPath(), "scripts/desktop.ts"),
       home,
       port: portFlag,
     }),

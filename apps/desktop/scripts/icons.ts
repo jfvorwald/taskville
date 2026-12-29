@@ -1,11 +1,11 @@
 // The tray's icons, made once: `node apps/desktop/scripts/icons.ts` writes them into
-// ../assets/tray. A coloured square of their own keeps them readable on a light and a dark bar;
+// ../src/shell/page/tray. A coloured square of their own keeps them readable on a light and a dark bar;
 // the Mac's is a template image, which the system colours itself.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 
-export const FOLDER = new URL("../assets/tray/", import.meta.url);
+export const FOLDER = new URL("../src/shell/page/tray/", import.meta.url);
 
 type Colour = readonly [number, number, number, number];
 const NIGHT: Colour = [36, 48, 74, 255];

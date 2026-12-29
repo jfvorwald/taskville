@@ -263,7 +263,7 @@ plain title none, and a title that ends in ` - not connected` is an engine that 
 Then, and on the app's own page where no engine answers, the icon has no number and the tooltip and
 the menu say "The engine does not answer". On a Mac the number is text beside a template image;
 elsewhere it is drawn into the icon (9+ above nine) and said in the tooltip. The icons are in
-`apps/desktop/assets/tray`, written by `apps/desktop/scripts/icons.ts`.
+`apps/desktop/src/shell/page/tray`, written by `apps/desktop/scripts/icons.ts`.
 
 The menu: Show Taskville, Small window or Full window, Connect a project..., Open at login, Quit.
 
@@ -291,9 +291,9 @@ Off until ticked, in the menu or the tray. The tick is read from the system, not
 
 | | |
 | --- | --- |
-| macOS, Windows, built app | `app.setLoginItemSettings` |
-| Linux | `$XDG_CONFIG_HOME/autostart/taskville.desktop` (`~/.config` where that is not set or not absolute), marked `X-Taskville-Autostart=true`. A file of that name without the mark is left as it is, and that is said. Turning it off removes the one file |
-| `pnpm desktop` | starts this checkout's launcher under the Node that runs it, by whole paths, with this `--home` and `--port`. Not offered on macOS, nor where no such Node is named |
+| macOS, Windows, built app | `app.setLoginItemSettings`. macOS takes no arguments there, so it starts without `--home` and `--port` |
+| Linux | `$XDG_CONFIG_HOME/autostart/taskville.desktop` (`~/.config` where that is not set or not absolute), marked `X-Taskville-Autostart=true`. A file of that name without the mark is left as it is, and that is said. Turning it off removes the one file. A built app is named by the start script beside its program, `<folder>/Taskville`, which says what Chromium's sandbox needs |
+| `pnpm desktop` (Linux, Windows) | starts this checkout's launcher under the Node that runs it, by whole paths, with this `--home` and `--port`. Not offered on macOS, nor where no such Node is named |
 
 ## Files the app writes
 

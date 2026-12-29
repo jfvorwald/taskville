@@ -54,10 +54,19 @@ describe("what is started at login", () => {
     expect(loginCommand({ ...checkout, port: "4900" })?.slice(-2)).toEqual(["--port", "4900"]);
   });
 
-  it("is the app itself where it is built, the AppImage where it is one", () => {
-    const built = { ...checkout, packaged: true, node: undefined };
-    expect(loginCommand(built)).toEqual(["/x/electron", "--home", "/h"]);
-    expect(loginCommand({ ...built, appImage: "/a/T.AppImage" })?.[0]).toBe("/a/T.AppImage");
+  const built = { ...checkout, packaged: true, node: undefined };
+
+  // A built Linux folder's program passes by the script that says what Chromium's sandbox needs.
+  it("is the start script beside the program where a Linux app is built", () => {
+    expect(loginCommand({ ...built, exe: "/a b/Taskville-1.0/taskville-bin" })).toEqual([
+      "/a b/Taskville-1.0/Taskville",
+      "--home",
+      "/h",
+    ]);
+  });
+
+  it.each(["darwin", "win32"] as const)("is the program itself where built on %s", (platform) => {
+    expect(loginCommand({ ...built, platform })).toEqual(["/x/electron", "--home", "/h"]);
   });
 
   it.each([
