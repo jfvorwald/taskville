@@ -36,6 +36,11 @@
   min-width: 0;
 }
 
+.answers {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .speed {
   display: flex;
   align-items: center;

@@ -59,6 +59,7 @@ export const ACTION_CARD_ID = "action-card";
 const TICK_MS = 1000;
 
 const GUESSED_TEXT = "the source guessed which agent this request belongs to.";
+const RESTARTED_TEXT = "Taskville restarted and cannot tell whether this was answered.";
 
 /** How long Allow stays off after an exact input renders, so a click made as it appears is not taken. */
 const SETTLE_MS = 500;
@@ -831,6 +832,7 @@ function CardBody({
     if (privacyMode) blocked = PRIVACY_TEXT;
     else if (!caps.answerRequests) blocked = ceilingText(surface, paired, connection);
     else if (sessionOnly) blocked = "Answer in the originating session.";
+    else if (target.holdEnded === true) blocked = NOT_HELD_TEXT;
     else if (!target.answerable) {
       const said =
         target.reason === undefined
@@ -871,9 +873,12 @@ function CardBody({
             ? "Permission request"
             : "Question";
   // Ended, it needs nobody any more, but whose it was is still a guess.
-  const guess = target.heuristic === true && (
+  const restarted = target.restarted === true && state === "open";
+  const possibly = target.heuristic === true || restarted;
+  const doubt = target.heuristic === true ? GUESSED_TEXT : RESTARTED_TEXT;
+  const guess = possibly && (
     <p className={styles.hint}>
-      {state === "open" ? `${GUESSED_NEED}: ${GUESSED_TEXT}` : `Note: ${GUESSED_TEXT}`}
+      {state === "open" ? `${GUESSED_NEED}: ${doubt}` : `Note: ${doubt}`}
     </p>
   );
   // Only what is available now is shown; an answered or ended request keeps Open session, off.
@@ -913,7 +918,7 @@ function CardBody({
   );
   // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
   const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
-  const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
+  const need = possibly ? "Possibly needs you" : "Needs you";
   // A source that was not told since when says no wait, open or ended (M12.02).
   const timed = target.sinceMs !== Date.parse(UNTIMED);
   const waited = (timed || state === "open") && (
@@ -1003,7 +1008,7 @@ function CardBody({
     } else {
       // The bridge records a question and a plan as requests for permission too.
       action = toolName === "ExitPlanMode" ? "Plan review" : "Answer needed";
-      if (target.heuristic === true) action = `${GUESSED_NEED} \u00b7 ${action}`;
+      if (possibly) action = `${GUESSED_NEED} \u00b7 ${action}`;
     }
   }
   return (
