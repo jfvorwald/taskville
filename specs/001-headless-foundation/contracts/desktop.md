@@ -84,7 +84,9 @@ That holds from the moment the app starts the process, not only from its link. Q
 of a start asks the engine to stop in the same way, waits for it the same 5 s, however often Quit
 is asked for, and shows no error of the start. An engine that is still building the web client
 (the first start of a checkout) ends the build and every process of it, and leaves no record and no
-lock. `taskville start` in a terminal does the same on Ctrl-C.
+lock. `taskville start` in a terminal does the same on Ctrl-C. One that hangs and is killed after
+those 5 s can do neither: its build runs to its own end, and the next start takes over the lock, as
+it does any whose process is gone.
 
 ## The proof
 
