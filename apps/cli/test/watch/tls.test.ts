@@ -325,7 +325,8 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
       const sentence = problemSentence("front_refused", { home: "h", relay: run.relay.url });
       // The relay's own Worker answers 403 too, to an address that is not the one it was set up for.
       expect(sentence).toMatch(/refused this computer.*pass.*or.*set up for another address/);
-      expect(sentence).not.toMatch(/nothing reaches/);
+      // And what it took before stays on the page for a while.
+      expect(sentence).toMatch(/nothing new is taken.*45 seconds at most/);
       expect(sentence).not.toContain(front.secret);
     },
   );
