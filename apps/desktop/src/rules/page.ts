@@ -40,7 +40,7 @@ const SENTENCES = {
     "That engine has no page to show. Its web client may not be built: run pnpm taskville start where it runs, then try again.",
   silent:
     "The page there did not say whether it is paired. If Taskville runs from a checkout, build its web client again (pnpm --filter @taskville/web build), then try again.",
-  lost: "The page stopped working while it loaded, several times in a row. Try again. If it stays so, restart the computer.",
+  lost: "The page stopped working several times within a minute. Try again. If it stays so, restart the computer.",
 } as const;
 
 /** Said where the app's own engine did not bring its city back. */

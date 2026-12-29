@@ -182,7 +182,7 @@ again and no field:
 | The exchange could not finish | pairing did not finish |
 | A kept session could not be checked | it could not be checked, and nothing was changed; with a button to try again |
 | The engine refused the code | the link was not accepted |
-| The process that drew the page died, and again in each load that followed by itself | the page stopped working while it loaded |
+| The process that drew the page died, and again in each load that followed by itself | the page stopped working several times within a minute |
 
 When the engine refuses a pairing that was in use, the app restarts its own engine and pairs again,
 or asks for a link if the engine is not its own. An engine the app starts is ended again unless its
