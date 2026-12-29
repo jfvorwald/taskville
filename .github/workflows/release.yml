@@ -96,14 +96,14 @@ jobs:
           cd tests/e2e/release
           npx playwright install --with-deps chromium
       # `init` refuses a Node that other accounts could replace, and the runner's folder of tools is
-      # open to everybody. So the harness runs under a copy in a folder that is not (as in ci.yml).
+      # open to everybody (as in ci.yml). The harness takes npm from beside Node, so all of it is
+      # copied into a folder that is not.
       - name: Use a Node that only this account can change
         run: |
           umask 022
-          mkdir "$HOME/node-private"
-          cp "$(command -v node)" "$HOME/node-private/node"
-          chmod 755 "$HOME/node-private/node"
-          echo "$HOME/node-private" >> "$GITHUB_PATH"
+          cp -R "$(dirname "$(dirname "$(command -v node)")")" "$HOME/node-private"
+          chmod -R go-w "$HOME/node-private"
+          echo "$HOME/node-private/bin" >> "$GITHUB_PATH"
       - name: Run the clean-install harness
         run: node tests/e2e/release/clean-install.ts release-out --receipt receipt.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
