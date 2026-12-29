@@ -158,6 +158,7 @@ describe.runIf(windows)("on Windows", () => {
       throw new Error(`The child has not opened the folder. It wrote: ${said}`);
     };
     const pid = Number(await vi.waitFor(written, { timeout: 60_000, interval: 200 }));
+    let ended = false;
     try {
       expect(privateHomeProblem(folder, { fresh: true })).toContain(NOBODY);
       powershell(
@@ -182,13 +183,11 @@ Start-Sleep -Seconds 2`,
         timeout: 60_000,
         interval: 200,
       });
+      ended = true;
       expect(privateHomeProblem(folder, { fresh: true })).toBeUndefined();
     } finally {
-      try {
-        process.kill(pid);
-      } catch {
-        // Ended, as it should.
-      }
+      // Only one that is still there: Windows gives the number of an ended process out again.
+      if (!ended) process.kill(pid);
     }
   });
 });
