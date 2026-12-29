@@ -26,6 +26,15 @@ jobs:
         with:
           node-version: 26.8.2
           cache: pnpm
+      # The hooks refuse to run under a Node that other accounts could replace, and the runner's
+      # folder of tools is open to everybody. So the tests get a copy in a folder that is not.
+      - name: Use a Node that only this account can change
+        run: |
+          umask 022
+          mkdir "$HOME/node-private"
+          cp "$(command -v node)" "$HOME/node-private/node"
+          chmod 755 "$HOME/node-private/node"
+          echo "$HOME/node-private" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
@@ -51,8 +60,13 @@ jobs:
   # The vitest browser suite (React Aria, R3F component tests that need a real browser) on
   # Chromium. Kept out of `pnpm check` (the task-tier gate) because it needs a browser.
   web-browser:
+    strategy:
+      # In parts, side by side: drawing the city without a graphics card takes one runner too long.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,4 +78,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @taskville/web exec playwright install --with-deps chromium
-      - run: pnpm --filter @taskville/web test:browser
+      - run: pnpm --filter @taskville/web test:browser --shard=${{ matrix.part }}/6
