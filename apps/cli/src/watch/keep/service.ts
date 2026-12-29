@@ -38,7 +38,6 @@ export const KEEP_FILE = "watch-keep.json";
 export const KEEP_LOCK_FILE = "watch-keep.lock";
 /** How long the service manager gets for one command before it counts as not answering. */
 const COMMAND_MS = 15_000;
-const NAME = /^taskville-watch-[a-z0-9-]+$/;
 
 /** What keeping needs of the process: given by `main`, so that nothing else reaches the system. */
 export interface Services {
@@ -190,10 +189,13 @@ export function foldersProblem(plan: Plan, view?: ParentView): string | undefine
 const EXTENSION = { systemd: ".service", launchd: ".plist", schtasks: ".xml" } as const;
 
 /**
- * What keeping this home would write and run, or why it cannot be said. `at` is the file an
- * earlier `--keep` wrote, where that is not the one this home would get now.
+ * What keeping this home would write and run, or why it cannot be said. `recorded` is what an
+ * earlier `--keep` wrote down: its file is not always the one this home would get now.
  */
-export function planKeep(input: PlanInput, at?: string): Plan | string {
+export function planKeep(
+  input: PlanInput,
+  recorded?: { file: string; home: string },
+): Plan | string {
   const { platform, env, uid, node, script, home } = input;
   const kind =
     platform === "linux"
@@ -206,12 +208,16 @@ export function planKeep(input: PlanInput, at?: string): Plan | string {
   if (kind === undefined) return "Sharing cannot be kept on this system: use `watch on` alone.";
   const user = env.HOME;
   const extension = EXTENSION[kind];
-  // Only a file of our own name is ever taken for ours, and no other is put in place of the one
-  // a record names.
-  if (at !== undefined && !(at.endsWith(extension) && NAME.test(basename(at, extension)))) {
-    return `The record names ${at}, which is not a file that \`--keep\` writes.`;
+  const earlier = recorded?.file;
+  // Only the file written for the recorded home is taken for ours, whose name carries its hash,
+  // and no other is put in place of the one a record names.
+  if (recorded !== undefined) {
+    const written =
+      kind === "schtasks" ? "watch-task.xml" : `${nameFor(recorded.home)}${extension}`;
+    if (basename(recorded.file) !== written) {
+      return `The record names ${recorded.file}, which is not a file that \`--keep\` writes.`;
+    }
   }
-  const earlier = at;
   // A file that is there already needs no HOME to be found.
   if (kind !== "schtasks" && earlier === undefined && !(user && isAbsolute(user))) {
     return "HOME is not set, so there is nowhere to write what keeps the sharing.";
@@ -378,6 +384,12 @@ const linkIsAnothers = ({ link, file }: Plan): boolean =>
 /** What ends it. Beside another's link only a stop: `disable` takes a link wherever it points. */
 const ending = (plan: Plan): string[][] => (linkIsAnothers(plan) ? halt(plan) : plan.stop);
 
+/** The line that removes the link by hand. None for another's: that would take its start. */
+const unlinking = (plan: Plan, link: string): string =>
+  lstatSync(link).isSymbolicLink() && linkIsAnothers(plan)
+    ? `# ${link.replace(/\p{Cc}/gu, "\u{FFFD}")} leads elsewhere: look at it yourself`
+    : `rm ${shellWord(link)}`;
+
 /**
  * The commands that remove by hand what is there under the plan's name: the file, and what enables
  * it; without a file, a job the manager holds and a link. None where nothing is there.
@@ -387,7 +399,7 @@ export function removal(plan: Plan, held = false): string[] {
   if (thereIs(plan.file)) return [...ending(plan).map(shown), `rm ${shellWord(plan.file)}`];
   return [
     ...(held ? halt(plan).map(shown) : []),
-    ...(plan.link !== undefined && thereIs(plan.link) ? [`rm ${shellWord(plan.link)}`] : []),
+    ...(plan.link !== undefined && thereIs(plan.link) ? [unlinking(plan, plan.link)] : []),
   ];
 }
 
@@ -421,7 +433,8 @@ export async function takeAway(
     for (const argv of halt(plan)) byHand.push(shownCommand(plan, argv));
   }
   if (plan.link !== undefined && thereIs(plan.link)) {
-    if (anothers) byHand.push(`rm ${shellWord(plan.link)}`);
+    // Looked at again: the asking takes a while, and it may have been put there since.
+    if (anothers || linkIsAnothers(plan)) byHand.push(unlinking(plan, plan.link));
     else remove(plan.link);
   }
   if (fileState(plan) === "other") byHand.push(`rm ${shellWord(plan.file)}`);

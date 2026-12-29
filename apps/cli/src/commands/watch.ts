@@ -519,7 +519,7 @@ const planFor = (io: WatchIo, home: string, kept?: Kept): Plan | string =>
       script: kept?.script ?? io.services?.script ?? "",
       home,
     },
-    kept?.file,
+    kept,
   );
 
 /** What the service would run and read has to be out of other accounts' reach. */
@@ -707,7 +707,8 @@ async function sharingKept(
     // Not a `watch on` that came in between.
     if (running?.kept === true) {
       const shown = await shownByEngine(io, home, running.run, stop).catch(() => false);
-      if (shown) return running.since;
+      // A refusal may have come while it was asked: then go round again, where it is found.
+      if (shown && sharing(home)?.run === running.run) return running.since;
     }
     if (performance.now() >= deadline) fail("The service did not start sharing");
     await sleep(200, undefined, { signal: stop }).catch(() => {});
@@ -1094,7 +1095,7 @@ async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Prom
     if (link !== undefined && thereIs(link) && !existsSync(link)) rmSync(link, { force: true });
     if (!thereIs(file)) return EXIT.ok;
     const from = keep.kept?.home ?? home;
-    const moved = from === home ? "" : `, which was moved or copied from ${visible(from)}`;
+    const moved = from === keep.home ? "" : `, which was moved or copied from ${visible(from)}`;
     io.stdout(
       `${visible(file)} is left alone: it is not what \`--keep\` wrote for this home${moved}. To remove it yourself:\n  ${removal(plan).map(visible).join("\n  ")}\n`,
     );
@@ -1117,11 +1118,22 @@ async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Prom
  * where the record names this home and the file is byte for byte what it says was written, or gone.
  */
 function keptHere(io: WatchIo, home: string, kept: Kept | undefined) {
-  const plan = planFor(io, home, kept);
+  // The record's own path for this folder, which its file is written with: a linked parent gives
+  // a home two.
+  const named = kept !== undefined && sameFolder(kept.home, home) ? kept.home : home;
+  const plan = planFor(io, named, kept);
   if (typeof plan === "string") return undefined;
   const linked = plan.link !== undefined && thereIs(plan.link);
   if (kept === undefined && !thereIs(plan.file) && !linked) return undefined;
-  return { kept, plan, ours: kept?.home === home && fileState(plan) !== "other" };
+  return { kept, plan, home: named, ours: kept?.home === named && fileState(plan) !== "other" };
+}
+
+function sameFolder(one: string, other: string): boolean {
+  try {
+    return realpathSync.native(one) === realpathSync.native(other);
+  } catch {
+    return false;
+  }
 }
 
 // --- status ---
@@ -1159,9 +1171,9 @@ function comingBack(io: WatchIo, home: string, on: boolean) {
   const platform = io.platform ?? process.platform;
   const { node, script } = kept;
   const problems = [
-    ...keptProblems(home, kept, { platform, node, script, view }).why,
+    ...keptProblems(here.home, kept, { platform, node, script, view }).why,
     // A moved home's file is another's, and said so above.
-    ...(kept.home === home ? startProblems(plan, view) : []),
+    ...(kept.home === here.home ? startProblems(plan, view) : []),
   ];
   const comesBack = problems.length === 0;
   const stopped = on ? "" : `It is not running now. To see why: ${plan.why}\n`;

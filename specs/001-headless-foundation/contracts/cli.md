@@ -410,13 +410,15 @@ again, so that a service it started meanwhile sends nothing more. It then has th
 stop and forget the service and removes the file, also where the manager, the engine or the relay
 does not answer. The link that `enable` made is removed only where it leads to that file or to
 nothing; anything else there is left and named, and the service is then stopped without `disable`,
-which takes the link wherever it points. What it could not take away is printed as the commands that
-do it. Where another `--keep` or `off` is still at work after 25 s, `off` exits 1 and says that
+which takes the link wherever it points. No command is printed for a link that leads elsewhere,
+here or by `--keep`: one line names it, to be looked at by hand. What it could not take away is
+printed as the commands that do it. Where another `--keep` or `off` is still at work after 25 s, `off` exits 1 and says that
 sharing has stopped and does not come back, that what keeps it may still be installed, and to run it
 again.
 
-The service file is this home's only where the record names this home and the file is byte for byte
-what the record says was written, or is gone. That is looked at when `off` has finished waiting,
+The service file is this home's only where the record names this home, by the path it was given or
+another that leads to the same folder, and the file is byte for byte what the record says was
+written, or is gone. That is looked at when `off` has finished waiting,
 right before the service is stopped, and again before the file is removed. Anything else is left as
 it is: `off` gives its path and the commands that remove it by hand, and exits 0 where it left the
 service alone (1 where the file changed while the service was being stopped). This holds for a file
@@ -429,8 +431,8 @@ not where it looks. A link that points at nothing is removed.
 will not: the reasons of `watch run` above, the file gone or changed, the link that enables it not
 leading to that file, a folder of these open to other accounts, or Node or Taskville gone from where
 the record says. Where the record names another Node or Taskville than the command runs on, both
-still there, it says which would start. Where the record names a file that is not one `--keep`
-writes, no other is taken in its place: `status` names it, says so and that it cannot tell whether
+still there, it says which would start. Where the record names a file that is not the one
+`--keep` writes for the home the record names, no other is taken in its place: `status` names it, says so and that it cannot tell whether
 the sharing comes back (`comesBack` is then absent); `off` takes the yes back, removes no file of
 the system's, names that one and the commands for any under this home's own name, and exits 1.
 

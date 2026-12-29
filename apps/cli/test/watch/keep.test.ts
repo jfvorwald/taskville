@@ -5,6 +5,7 @@
 
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -1352,8 +1353,10 @@ describe("watch off, where sharing is kept", { timeout: 60_000 }, () => {
     writeFileSync(join(copy, "watch-keep.json"), JSON.stringify(record), { mode: 0o600 });
     at.manager.calls.length = 0;
     const off = at.watch(["off"], {}, copy);
-    expect(await off.done).toBe(0);
-    expect(off.said.out).toContain(`${at.unit()} is left alone`);
+    // The file's name is not the one for the home it says, so it is not taken for that home's.
+    expect(await off.done).toBe(1);
+    expect(off.said.out).toContain(`The record names ${at.unit()}, which is not a file`);
+    expect(off.said.out).toContain("Nothing of the system's was removed.");
     expect(at.manager.calls).toEqual([]);
     expect(existsSync(join(copy, "watch-keep.json"))).toBe(false);
     expect(there(at.wants())).toBe(true);
@@ -1935,12 +1938,16 @@ describe("what is looked at again after the last prompt", { timeout: 60_000 }, (
   );
 });
 
-it("takes no other file for its own where the record names one that --keep does not write", async () => {
+it.each([
+  ["mine.service"],
+  // Of the form `--keep` writes, and another home's.
+  ["taskville-watch-other-0123abcd.service"],
+])("takes no other file for its own where the record names %s", async (other) => {
   const at = await rig();
   expect(await at.keep().done).toBe(0);
   const unit = at.unit();
   const link = at.wants();
-  const named = join(at.units, "mine.service");
+  const named = join(at.units, other);
   writeFileSync(named, "mine\n");
   const record = join(at.engine.home, "watch-keep.json");
   writeFileSync(record, JSON.stringify({ ...at.kept(), file: named }), { mode: 0o600 });
@@ -1985,10 +1992,64 @@ describe("the link that enables it, pointed elsewhere by hand", { timeout: 60_00
     expect(await off.done).toBe(1);
     expect(readlinkSync(link)).toBe(target);
     expect(there(unit)).toBe(false);
-    expect(off.said.out).toMatch(/To finish by hand:\n {2}rm .*default\.target\.wants/);
+    expect(off.said.out).toMatch(
+      /To finish by hand:\n {2}# .*default\.target\.wants\S+ leads elsewhere: look at it yourself/,
+    );
+    expect(off.said.out).not.toContain(`rm ${link}`);
     // Stopped, not disabled: `disable` would have taken the link.
     expect(at.manager.calls.map((c) => c[2])).not.toContain("disable");
     expect(await at.manager.service?.done).toBe(0);
+  });
+
+  it("prints no command for it where the unit file is gone", async () => {
+    const { at, unit, link, target } = await repointed("other.service");
+    writeFileSync(target, "[Service]\n");
+    rmSync(unit);
+
+    const off = at.watch(["off"]);
+
+    expect(await off.done).toBe(1);
+    expect(off.said.out).toContain(`# ${link} leads elsewhere`);
+    expect(off.said.out).not.toContain(`rm ${link}`);
+    expect(readlinkSync(link)).toBe(target);
+  });
+
+  it("prints no command for it where --keep finds it without a record", async () => {
+    const { at, unit, link, target } = await repointed("other.service");
+    writeFileSync(target, "[Service]\n");
+    await at.manager.service?.stop();
+    rmSync(unit);
+    rmSync(join(at.engine.home, "watch-keep.json"));
+
+    const command = at.keep();
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toContain(`# ${link} leads elsewhere`);
+    expect(command.said.err).not.toContain(`rm ${link}`);
+  });
+
+  it("looks again before it removes it, after the manager was asked", async () => {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    const link = at.wants();
+    const target = join(at.units, "other.service");
+    writeFileSync(target, "[Service]\n");
+    let go = () => {};
+    at.manager.held = "is-active";
+    at.manager.holds = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    at.manager.calls.length = 0;
+
+    const off = at.watch(["off"]);
+    await vi.waitFor(() => expect(at.manager.calls.map((c) => c[2])).toContain("is-active"), WAIT);
+    // `disable` took ours, and somebody puts another in its place.
+    symlinkSync(target, link);
+    go();
+
+    expect(await off.done).toBe(1);
+    expect(readlinkSync(link)).toBe(target);
+    expect(off.said.out).toContain(`# ${link} leads elsewhere`);
   });
 
   it("removes a link that leads nowhere", async () => {
@@ -2050,5 +2111,91 @@ describe("a refused key, while another writes or takes away", { timeout: 60_000 
     at.relay.reply((): Reply => ({ status: 204 }));
     const again = at.keep();
     expect(await again.done, again.said.err).toBe(0);
+  });
+});
+
+describe("the same home by another path", { timeout: 60_000 }, () => {
+  /** Kept through a link to the folder above the home. */
+  async function keptThroughLink() {
+    const at = await rig();
+    const way = throughLink(at);
+    at.manager.home = way.home;
+    const command = at.watch(
+      ["on", "--keep", "--relay", at.relay.url],
+      { confirm: async () => true, stdoutIsTTY: true },
+      way.home,
+    );
+    expect(await command.done, command.said.err).toBe(0);
+    return { at, way };
+  }
+
+  it("is this home to `status`", async () => {
+    const { at, way } = await keptThroughLink();
+
+    const { kept } = JSON.parse(await at.status(true));
+
+    expect(kept).toEqual({ file: at.unit(), comesBack: true, problems: [] });
+    expect(await at.status()).not.toContain("moved or copied");
+    expect(at.kept().home).toBe(way.home);
+  });
+
+  it("still looks at what starts it", async () => {
+    const { at } = await keptThroughLink();
+    rmSync(at.wants());
+
+    const { kept } = JSON.parse(await at.status(true));
+
+    expect(kept.comesBack).toBe(false);
+    expect(kept.problems.join()).toContain("does not lead to");
+  });
+
+  it("does not call it moved where its file was changed", async () => {
+    const { at } = await keptThroughLink();
+    appendFileSync(at.unit(), "# changed\n");
+
+    const off = at.watch(["off"]);
+
+    expect(await off.done).toBe(0);
+    expect(off.said.out).toContain(`${at.unit()} is left alone`);
+    expect(off.said.out).not.toContain("moved or copied");
+  });
+
+  it("is this home to `off`, which takes its service away", async () => {
+    const { at } = await keptThroughLink();
+    const unit = at.unit();
+    const link = at.wants();
+
+    const off = at.watch(["off"]);
+
+    expect(await off.done, off.said.out).toBe(0);
+    expect(off.said.out).toContain(`removed ${unit}`);
+    expect([there(unit), there(link)]).toEqual([false, false]);
+    expect(at.kept()).toBeUndefined();
+  });
+});
+
+describe("a refusal that comes while the engine is asked", { timeout: 60_000 }, () => {
+  it("is not answered with a --keep that says it shares", async () => {
+    const at = await rig();
+    let first = true;
+    aroundItsQuestion(async (ask) => {
+      const response = await ask();
+      const text = await response.text();
+      if (first && (JSON.parse(text) as { sharing?: unknown }).sharing !== undefined) {
+        first = false;
+        // The relay says no to the next send, before the answer is back with the command.
+        at.relay.reply((): Reply => ({ status: 401 }));
+        await at.engine.project("lantern-shoal", "Lantern Shoal");
+        await at.manager.service?.done;
+      }
+      return new Response(text, { status: response.status });
+    });
+
+    const command = at.keep();
+
+    expect(await command.done, command.said.out).toBe(5);
+    expect(command.said.err).toContain("The relay refused this computer's key");
+    expect(at.kept()).toBeUndefined();
+    expect(at.unitNames()).toEqual([]);
   });
 });
