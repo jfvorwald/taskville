@@ -213,9 +213,7 @@ describe("watch on to a relay elsewhere, as a process", { timeout: 90_000 }, () 
     const since = sharing(at.engine.home)?.refusedSince;
     expect(away.received[0]?.headers["cf-access-client-secret"]).toBe(pass.secret);
     const status = await cli(["watch", "status", "--home", at.engine.home]);
-    expect(status.stdout).toContain(
-      `The relay's front has refused this computer's pass since ${since}.`,
-    );
+    expect(status.stdout).toContain(`The relay's front has refused this computer since ${since}.`);
     const json = await cli(["watch", "status", "--json", "--home", at.engine.home]);
     expect(JSON.parse(json.stdout)).toMatchObject({ refusedSince: since, answer: 403 });
     child.kill("SIGTERM");

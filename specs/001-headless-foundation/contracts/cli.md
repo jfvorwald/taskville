@@ -144,7 +144,7 @@ this computer `watch on` refuses it, stores nothing that was just typed and send
 pass appear in no output, log, error or state file, also not with `NODE_DEBUG` set.
 
 The edge in front of a hosted relay turns a rig without a good pass away with 403 or a redirect to
-its sign-in page. From a relay elsewhere either is reported as the relay's front having refused
+its sign-in page, and the relay answers 403 where it is set up for another address. From a relay elsewhere either is reported as the relay's front having refused
 this computer (`front_refused`), apart from a refused rig key (401). Sharing stays on and tries
 again with the usual growing pause, 15 seconds at most. After 10 such refusals in a row it tries
 once every 5 minutes, until something else is answered; one other answer brings the usual pace

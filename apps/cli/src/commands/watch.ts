@@ -551,7 +551,7 @@ async function status(io: Io, args: string[]): Promise<number> {
     io.stdout(`It last ran from ${last.since} to about ${until}, to ${last.relay}.\n`);
   }
   if (record?.refusedSince !== undefined) {
-    io.stdout(`The relay's front has refused this computer's pass since ${record.refusedSince}.\n`);
+    io.stdout(`The relay's front has refused this computer since ${record.refusedSince}.\n`);
   }
   io.stdout(
     sent === undefined
