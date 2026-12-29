@@ -1,5 +1,62 @@
 # The desktop app
 
-`pnpm desktop` opens the city in a window of its own ([what it needs](../../README.md#desktop-app)).
+The city in a window of its own, with a tray icon that counts who needs you. It is the same page as in the browser, with the same pairing. It adds no second way to answer a request.
 
-Closing that window puts the app away into the tray or menu bar; Quit there ends it (in the window's own menu too, which Alt shows on Linux and Windows), and where your desktop shows no tray, starting the app again brings the window back. A put-away app still counts as an open window, so the engine holds permission requests for it as it does for a hidden browser tab. To have it start when you log in, tick "Open at login" in either menu, and untick it to turn that off (not offered for a checkout on macOS).
+There is nothing to download yet. You run it from a checkout, or make a test build from one.
+
+## From a checkout
+
+```sh
+pnpm desktop
+```
+
+It uses the engine that is running, or starts one, and pairs by itself. The first run downloads Electron. On Linux it needs `libnss3` and `libasound2t64`. After you pull new code, rebuild the page first: `pnpm --filter @taskville/web build`.
+
+An engine that the app started ends with the app. One that was running already is left alone.
+
+If the engine runs somewhere the app cannot look, such as inside WSL2 while the app runs on Windows, the app asks for a pairing link. Press `p` in the engine's terminal and paste the link that it prints.
+
+## In the window
+
+- **Connect a project.** Pick a folder with "Connect a project..." in the menu (Ctrl+O, or Cmd+O on a Mac). The app shows every change to every file before anything is written, and writes only after your yes. On Linux and Windows, Alt shows the menu. This connects Claude Code. For Codex, run `taskville install codex --scope project` in the repository.
+- **Small window.** 480 by 360 and on top of other windows, with Ctrl+Shift+M or Cmd+Shift+M. "Full window" brings the large one back.
+- **Closing** puts the app away into the tray or menu bar, and it goes on. **Quit** in the tray or in the menu ends it. If your desktop shows no tray icon, start the app again to bring the window back.
+- **The tray icon** shows how many need you. The system tells you when somebody needs you while you are not looking: only that, never a name, a command or anything an agent wrote. You cannot answer from there. A click opens the window.
+- **Open at login**, in either menu, starts the app when you log in. Untick it to stop that. On a Mac this is offered only in a build, not from a checkout.
+
+A put-away app counts as an open window. The engine holds permission requests for it, as it does for a hidden browser tab, and Claude Code [waits up to 90 seconds](pairing-and-prompts.md) for your answer before it asks in its terminal.
+
+## A test build
+
+A build starts without Node, pnpm or the checkout. It is made on the system that it is for:
+
+```sh
+pnpm desktop:build
+```
+
+This writes a folder and one archive into `.releases/desktop/`. The archive is about 180 MB, and about 460 MB unpacked. The build is not signed, so each system has a word to say first. Keep the folder in a place that only you can change, such as your home folder, and leave it there: the hooks of the projects you connect use a program inside it.
+
+| System | Start it | What it says first |
+| --- | --- | --- |
+| Linux | `Taskville` in the folder | On Ubuntu 23.10 and later it names two `sudo` commands to run once. They let the app make its own sandbox, and it never runs without one |
+| macOS | Move `Taskville.app` to Applications, then open it | A build that came through a browser is refused until you allow it: System Settings, Privacy & Security, "Open Anyway". A build that you made on the same Mac is not. If you open it without moving it, the app asks you to move it |
+
+Windows builds are not ready yet.
+
+What has been run: every step from the start to an answer, on Ubuntu and on a Mac with Apple silicon, on GitHub's machines, with invented sessions. Intel Macs, Linux on ARM and a double click on a real desktop have not been tried.
+
+### Moving or deleting it
+
+- **Moved the folder?** Connect your projects again. Until then the start and the name of a new session are not recorded. Its tool calls and requests still are.
+- **Deleting it?** First run `taskville uninstall claude-code --scope project` in each repository that you connected, and the same with `codex` where you installed that.
+
+## If something is off
+
+| It says | Do this |
+| --- | --- |
+| The engine recorded in a file does not answer | Try again. If it stays so, end the process with the number it names |
+| To restart the engine | The engine is from an older Taskville. Stop it and start it again |
+| The city cannot be drawn | The computer offers no way to draw 3D. Requests and agents are listed instead |
+| A program or folder can be changed by other accounts | Move Taskville to a folder that only you can change. For a checkout, `chmod -R go-w` on it |
+
+Every rule behind this page is in the [desktop app's contract](../../specs/001-headless-foundation/contracts/desktop.md). Back to the [guide](README.md).
