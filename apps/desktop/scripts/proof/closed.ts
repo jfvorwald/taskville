@@ -51,6 +51,9 @@ export async function startAndQuit(build: Layout, work: string): Promise<void> {
     ok(`the engine answers /health (${health.status}, with the home's token)`, health.ok);
     ok("it runs under the build's own program", programOf(engine.pid).startsWith(build.root));
     ok("and was paired with once", pairings(who.home) === 1);
+    // Else "no process is left" below would say nothing: they are found by the program they run.
+    const running = processes(build.root).length;
+    ok(`the app and its engine are seen running (${running} processes)`, running >= 2);
     // What a session end or a shutdown sends.
     app.child.kill("SIGTERM");
     await until("the app to leave", () => app.code() !== undefined);
