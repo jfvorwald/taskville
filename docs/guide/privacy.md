@@ -24,9 +24,9 @@ To stop keeping prompt lines, reinstall without `--prompt-line` in every scope t
 
 ## The watch-only live view
 
-If you turn it on with `taskville watch on`, this computer sends to your relay: the names you chose for your projects and your sessions; for each agent whether it is a session or a helper and whose, one word for what it is doing, when a session started to the minute, and since when it needs you. Each project and agent also has a made-up ID, different on every computer, that stays the same so that the page can follow it. The computer's own name is the one you gave it at the relay. It never sends commands, code, prompts, file or folder names, messages, branch names, costs or the names your projects have here.
+If you turn it on with `taskville watch on`, this computer sends to your relay: the names you chose for your projects and your sessions; for each agent whether it is a session or a helper and whose, one word for what it is doing, when a session started to the minute, since when it needs you, and whether that is a guess. It sends at most 64 projects and 200 agents, and says so when some were left out. Each project and agent also has a made-up ID, different on every computer, that stays the same so that the page can follow it. The computer's own name is the one you gave it at the relay. It never sends commands, code, prompts, file or folder names, messages, branch names, costs or the names your projects have here.
 
-While it is on, `taskville watch status` shows exactly what the relay last took. The page says "Shared" while it is on. `taskville watch off` ends it.
+While it is on, `taskville watch status` shows the last update that the relay confirmed. If a confirmation got lost, the relay may already hold a newer one. The local page says "Shared" within seconds. An engine that serves no page has nowhere to say it, so there `taskville watch status` is the place to look. `taskville watch off` ends it.
 
 Whoever can open the page can learn when you work, how long you take to answer, how many sessions and projects you have and what kind of work each session does.
 
