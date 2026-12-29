@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { givenHome, HomeError, resolveHome } from "@taskville/engine/src/config/home.ts";
-import { app, type BrowserWindow, Menu, screen, session } from "electron";
+import { app, BrowserWindow, dialog, Menu, screen, session } from "electron";
+import { loginCommand, startFiles, startProblem } from "../rules/autostart.ts";
 import { BY_LINK, hasOwnProject, NO_CITY, NOT_PROVEN } from "../rules/connect.ts";
 import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
 import { lookOrigin } from "../rules/launch.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
-import { LEAST, placeWindow } from "../rules/place.ts";
+import { LEAST, placeSmall, placeWindow } from "../rules/place.ts";
 import {
   createRecordRule,
   ENGINE_CHANGED,
@@ -28,11 +29,14 @@ import {
   withLink,
   withoutLink,
 } from "../rules/settings.ts";
+import { titleSays } from "../rules/tray.ts";
 import { createCityWindow, loadCity, lockCitySession, readPage } from "./city.ts";
 import { createConnect } from "./connect.ts";
+import { createLogin, type Login } from "./login.ts";
 import { type OwnEngine, startOwnEngine } from "./own-engine.ts";
 import { createPageWindow, loadPage, type Page, servePage } from "./page.ts";
 import { runTaskville } from "./taskville-run.ts";
+import { createTray } from "./tray.ts";
 
 const { values: flags } = parseArgs({
   args: process.argv.slice(1),
@@ -77,6 +81,15 @@ const linkPages = new Map<BrowserWindow, { at: string; gone: Promise<void> }>();
 /** The kinds of step that requests have asked for and that have not begun. */
 const waiting = new Set<string>();
 let quitting = false;
+/** The window was closed, and the app is in the tray. */
+let away = false;
+/** The window is the small one, on top; a full screen it had is given back. */
+let small = false;
+let wasFullScreen = false;
+/** The app's own page in front says that no engine answers. */
+let unanswered = false;
+let tray: ReturnType<typeof createTray> | undefined;
+let login: Login | undefined;
 /** The address the home records. A home that is not read may name any: the saved link's then. */
 function homeAddress(): string | undefined {
   const found = readRecord(home);
@@ -102,8 +115,11 @@ function queued<T>(step: () => Promise<T>): Promise<T> {
 
 function remember(): void {
   if (shown !== undefined && !shown.isDestroyed()) {
-    settings.window = shown.getNormalBounds();
-    settings.maximized = shown.isMaximized();
+    if (small) settings.small = shown.getBounds();
+    else {
+      settings.window = shown.getNormalBounds();
+      settings.maximized = shown.isMaximized();
+    }
   }
   // A full disk must not stop a window from changing or the app from quitting.
   try {
@@ -113,15 +129,17 @@ function remember(): void {
   }
 }
 
-function windowOptions(): Electron.BrowserWindowConstructorOptions {
+/** The work area of every screen, the primary one first. */
+function workAreas(): Electron.Rectangle[] {
   const primary = screen.getPrimaryDisplay();
-  const screens = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)];
+  const others = screen.getAllDisplays().filter((display) => display.id !== primary.id);
+  return [primary, ...others].map((display) => display.workArea);
+}
+
+function windowOptions(): Electron.BrowserWindowConstructorOptions {
   const at = shown === undefined ? settings.window : shown.getNormalBounds();
   return {
-    ...placeWindow(
-      at,
-      screens.map((display) => display.workArea),
-    ),
+    ...placeWindow(at, workAreas()),
     minWidth: LEAST.width,
     minHeight: LEAST.height,
     backgroundColor: "#11141a",
@@ -143,16 +161,87 @@ function reveal(window: BrowserWindow): void {
   };
   window.on("resize", moved);
   window.on("move", moved);
-  // Closing ends the app. M13.06 keeps it running in the tray from here.
-  window.on("close", () => {
+  // Closing puts the app into the tray. With no tray there is nothing to stay in: it ends the app.
+  window.on("close", (event) => {
     clearTimeout(pending);
     remember();
-    app.quit();
+    if (quitting) return;
+    if (tray?.drawn !== true) return app.quit();
+    event.preventDefault();
+    void putAway(window);
   });
   window.on("closed", () => clearTimeout(pending));
-  if (settings.maximized === true) window.maximize();
-  window.show();
+  window.webContents.on("page-title-updated", () => {
+    if (window === shown) say();
+  });
+  if (!away) {
+    // Maximizing also shows a window, so neither is done to one that is put away.
+    if (settings.maximized === true && !small) window.maximize();
+    window.show();
+  }
+  if (small) window.setAlwaysOnTop(true);
   before?.destroy();
+  say();
+}
+
+/** Tells the tray what is in front now: a city by its title, the app's own page by its state. */
+function say(): void {
+  if (shown === undefined || shown.isDestroyed()) return;
+  if (shown === pageWindow) {
+    tray?.update(unanswered ? "lost" : 0);
+    return;
+  }
+  const count = titleSays(shown.webContents.getTitle());
+  tray?.update(count);
+  tray?.heard(count, shown.isVisible() && BrowserWindow.getFocusedWindow() !== null);
+}
+
+/** Closing the window keeps the app in the tray; the first time, that is said. */
+async function putAway(window: BrowserWindow): Promise<void> {
+  if (settings.toldAboutTray !== true) {
+    settings.toldAboutTray = true;
+    remember();
+    await dialog.showMessageBox(window, {
+      type: "info",
+      message: "Taskville keeps running.",
+      detail:
+        "It stays in the tray or menu bar, and Quit there ends it. Starting Taskville again shows the window.",
+    });
+  }
+  if (quitting) return;
+  away = true;
+  shown?.hide();
+}
+
+/** The window in front of the person again, wherever it was. */
+function bringBack(): void {
+  if (shown === undefined || shown.isDestroyed()) return;
+  if (away && !small && settings.maximized === true) shown.maximize();
+  away = false;
+  if (shown.isMinimized()) shown.restore();
+  shown.show();
+  shown.focus();
+}
+
+/** The same window at the least size and on top, or as it was: nothing is loaded again. */
+function setSmall(on: boolean): void {
+  if (shown === undefined || shown.isDestroyed() || on === small) return;
+  bringBack();
+  remember();
+  small = on;
+  if (on) {
+    wasFullScreen = shown.isFullScreen();
+    if (wasFullScreen) shown.setFullScreen(false);
+    if (shown.isMaximized()) shown.unmaximize();
+    const here = screen.getDisplayMatching(shown.getBounds()).workArea;
+    shown.setBounds(placeSmall(settings.small, here, workAreas()));
+  } else {
+    shown.setBounds(placeWindow(settings.window, workAreas()));
+    if (settings.maximized === true) shown.maximize();
+    if (wasFullScreen) shown.setFullScreen(true);
+  }
+  shown.setAlwaysOnTop(on);
+  menus();
 }
 
 let pageWindow: BrowserWindow | undefined;
@@ -162,7 +251,9 @@ async function showPage(page: Page): Promise<void> {
     pageWindow = createPageWindow(windowOptions());
   }
   await loadPage(pageWindow, page);
+  unanswered = ["stopped", "failed", "problem"].includes(page.state);
   reveal(pageWindow);
+  say();
 }
 
 /** Loads the engine's page in `store`, with the link if one is given, and shows it if paired. */
@@ -182,7 +273,8 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
   });
   if (state === "paired") {
     reveal(window);
-    if (store === HOME_STORE) void offerConnect();
+    // Not over an app that is in the tray.
+    if (store === HOME_STORE && !away) void offerConnect();
   } else {
     window.destroy();
     origin = before;
@@ -215,8 +307,9 @@ async function offerConnect(): Promise<void> {
     const step = await command.first;
     command.end();
     // Remembered only when the window comes up: a later home with no project is still offered it.
-    const offer = step.code === 0 && !quitting && !hasOwnProject(step.text);
-    if (offer && (await connect?.open()) === true) {
+    // Nor where the app has been put away meanwhile.
+    const offer = step.code === 0 && !quitting && !away && !hasOwnProject(step.text);
+    if (offer && (await connect?.open(() => !away && !quitting)) === true) {
       settings.connectOffered = true;
       remember();
     }
@@ -427,28 +520,79 @@ function once(kind: string, step: () => Promise<void>): void {
   });
 }
 
+/** What the application menu and the tray's menu both have. */
+function entries(): Electron.MenuItemConstructorOptions[] {
+  const items: Electron.MenuItemConstructorOptions[] = [
+    {
+      id: "size",
+      label: small ? "Full window" : "Small window",
+      accelerator: "CmdOrCtrl+Shift+M",
+      click: () => setSmall(!small),
+    },
+    {
+      id: "connect",
+      label: "Connect a project...",
+      accelerator: "CmdOrCtrl+O",
+      click: () => void connect?.open(),
+    },
+  ];
+  const at = login;
+  if (at !== undefined) {
+    items.push({
+      id: "login",
+      type: "checkbox",
+      label: "Open at login",
+      // What the system has set, not what was last chosen here.
+      checked: at.isOn(),
+      // What the click shows: the desktop may have switched it off since the menu was built.
+      click: (item) => {
+        const why = at.set(item.checked);
+        menus();
+        if (why !== undefined) void dialog.showMessageBox({ type: "info", message: why });
+      },
+    });
+  }
+  return items;
+}
+
 /** No more than the app needs: nothing that reloads a page or opens its tools. */
 function menu(): Menu {
   const mac = process.platform === "darwin";
-  const item: Electron.MenuItemConstructorOptions = {
-    id: "connect",
-    label: "Connect a project...",
-    accelerator: "CmdOrCtrl+O",
-    click: () => void connect?.open(),
-  };
   return Menu.buildFromTemplate([
     ...(mac ? [{ role: "appMenu" as const }] : []),
-    { label: "File", submenu: mac ? [item] : [item, { role: "quit" as const }] },
+    { label: "File", submenu: mac ? entries() : [...entries(), { role: "quit" as const }] },
     { role: "editMenu" },
     ...(mac ? [{ role: "windowMenu" as const }] : []),
   ]);
 }
 
+function menus(): void {
+  Menu.setApplicationMenu(menu());
+  tray?.refresh();
+}
+
 function start(): void {
   settingsFile = join(app.getPath("userData"), "taskville-desktop.json");
   settings = loadSettings(settingsFile);
-  connect = createConnect({ home, engine: homeCity, windowOptions });
-  Menu.setApplicationMenu(menu());
+  // Over the small window where that is on top.
+  const over = () => ({ ...windowOptions(), alwaysOnTop: small });
+  connect = createConnect({ home, engine: homeCity, windowOptions: over });
+  const startedBy = {
+    platform: process.platform,
+    packaged: app.isPackaged,
+    exe: process.execPath,
+    node: process.env.TASKVILLE_NODE,
+    launcher: join(app.getAppPath(), "scripts/desktop.ts"),
+    home,
+    port: portFlag,
+  };
+  login = createLogin(loginCommand(startedBy), () =>
+    startProblem(startFiles(startedBy), process.platform),
+  );
+  tray = createTray({ show: bringBack, entries, quit: () => app.quit() });
+  menus();
+  // Read again what may have changed outside the app.
+  app.on("browser-window-focus", menus);
   const linkStore = session.fromPartition(LINK_STORE);
   const refused = (contents: number) => {
     const window = shown;
@@ -480,6 +624,8 @@ function start(): void {
 }
 
 app.setName("Taskville");
+// Windows shows a notification only of an app it can name.
+if (process.platform === "win32" && !app.isPackaged) app.setAppUserModelId(process.execPath);
 // FedCM fetches from its provider by a way of its own, which the rules for requests do not see.
 // Added to what is switched off already: a later switch of a name takes the place of an earlier.
 const off = app.commandLine.getSwitchValue("disable-features");
@@ -498,18 +644,20 @@ if (!app.requestSingleInstanceLock()) {
   );
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (shown === undefined || shown.isDestroyed()) return;
-    if (shown.isMinimized()) shown.restore();
-    shown.show();
-    shown.focus();
-  });
+  // Started again, or its icon in the Mac's dock pressed.
+  app.on("second-instance", bringBack);
+  app.on("activate", bringBack);
   app.on("web-contents-created", (_event, contents) => {
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
   });
-  // Windows come and go while the app decides; it ends when the shown one is closed.
+  // Windows come and go while the app decides, and the shown one only hides: it ends on Quit.
   app.on("window-all-closed", () => {});
+  // `pnpm desktop` on Windows, where a terminal's Ctrl-C does not reach the app, asks here. Only
+  // the process that started the app holds this channel.
+  process.on("message", (asked) => {
+    if (asked === "quit") app.quit();
+  });
   app.on("before-quit", (event) => {
     if (quitting) return;
     quitting = true;

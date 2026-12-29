@@ -42,6 +42,12 @@ const SCREEN =
     ? []
     : ["--ozone-platform=headless", "--ozone-override-screen-size=1920,1080"];
 
+/** Whether an app started here has a tray, where no test asks for the screen of `DISPLAY`. */
+export const TRAY = SCREEN.length === 0;
+
+/** A tray can only be made where there is a screen to be had, be it a virtual one. */
+export const TRAY_RUNS = process.platform !== "linux" || Boolean(process.env.DISPLAY);
+
 export const scratch = mkdtempSync(join(tmpdir(), "tv-desktop-e2e-"));
 const cleanups: (() => unknown)[] = [];
 export async function cleanUp(): Promise<void> {
@@ -229,29 +235,48 @@ export interface Launch {
   env?: Record<string, string>;
   /** Let the app offer to connect a project by itself, as it does once for a new profile. */
   offer?: boolean;
+  /** Let the app say, at the first close, that it keeps running: a box that waits for a press. */
+  tell?: boolean;
+  /** Run on the screen `DISPLAY` names, for what the headless platform cannot: a tray. */
+  screen?: boolean;
+  /** Another main file for Electron than the app's own. */
+  main?: string;
 }
 
-/** The offer to connect a project is a window of its own: only the tests of it want it. */
-function alreadyOffered(profile: string): void {
+/** No app of a test reads or writes this account's autostart folder. */
+export const config = folder("config");
+
+/**
+ * The offer to connect a project is a window of its own, and the first close a box: only the tests
+ * of each want them.
+ */
+export function settled({ profile, offer, tell }: Launch): void {
   const file = join(profile, "taskville-desktop.json");
   const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-  writeFileSync(file, JSON.stringify({ ...kept, connectOffered: true }));
+  const seen = {
+    ...(offer === true ? {} : { connectOffered: true }),
+    ...(tell === true ? {} : { toldAboutTray: true }),
+  };
+  writeFileSync(file, JSON.stringify({ ...kept, ...seen }));
 }
 
-const argv = ({ home, port, profile, switches = [] }: Launch) => [
-  APP,
+const argv = ({ home, port, profile, switches = [], screen, main = APP }: Launch) => [
+  main,
   "--home",
   home,
   "--port",
   String(port),
   `--user-data-dir=${profile}`,
   ...switches,
-  ...SCREEN,
+  ...(screen === true && process.platform === "linux" ? ["--ozone-platform=x11"] : SCREEN),
 ];
 
 /** A second start of the app, as a person would by hand: its exit code and what it said. */
 export function startAgain(launch: Launch): Promise<{ code: number | null; said: string }> {
-  const child = spawn(ELECTRON, argv(launch), { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(ELECTRON, argv(launch), {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, XDG_CONFIG_HOME: config },
+  });
   let said = "";
   child.stdout?.on("data", (chunk) => {
     said += chunk;
@@ -418,7 +443,12 @@ export function startFromTerminal(
     detached: true,
     stdio: "ignore",
     cwd: where.cwd,
-    env: { ...process.env, ...where.env, ELECTRON_OVERRIDE_DIST_PATH: standIn(profile) },
+    env: {
+      ...process.env,
+      XDG_CONFIG_HOME: config,
+      ...where.env,
+      ELECTRON_OVERRIDE_DIST_PATH: standIn(profile),
+    },
   });
   const exited = new Promise((done) => child.once("exit", done));
   const signal = (name: NodeJS.Signals) => {
@@ -435,11 +465,11 @@ export function startFromTerminal(
 }
 
 export async function startApp(launch: Launch) {
-  if (launch.offer !== true) alreadyOffered(launch.profile);
+  settled(launch);
   const app: ElectronApplication = await _electron.launch({
     executablePath: ELECTRON,
     args: argv(launch),
-    env: environment(launch.env),
+    env: environment({ XDG_CONFIG_HOME: config, ...launch.env }),
   });
   // On Windows Playwright's child is the cmd.exe it started the app with: the app says who it is.
   const pid = await app.evaluate(() => process.pid);
@@ -542,7 +572,18 @@ export async function startApp(launch: Launch) {
         ?.webContents.session.storagePath?.split(/[\\/]/)
         .pop(),
     );
-  return { app, seen, city, ownPage, shownAddress, storeOf, close, kill, output: () => output };
+  return {
+    app,
+    appUntil,
+    seen,
+    city,
+    ownPage,
+    shownAddress,
+    storeOf,
+    close,
+    kill,
+    output: () => output,
+  };
 }
 
 /**

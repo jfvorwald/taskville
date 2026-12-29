@@ -30,6 +30,12 @@ const READS_AT_ONCE = 3;
 const TAILS_AT_ONCE = 2;
 /** A read not answered in full by then is given up and asked again. */
 const READ_LIMIT_MS = 30_000;
+/** A stream that gives no frame for this long is given up: three of the engine's heartbeats. */
+const STALL_MS = 45_000;
+/** A timer this far past its time: the computer slept, or the tab was held back. */
+const LATE_MS = 2_000;
+/** What such a timer gives the stream instead: more than one heartbeat. */
+const WAKE_MS = 20_000;
 /** How long a reconnect the page asked for may take before it counts as contact lost. */
 const RECONNECT_GRACE_MS = 1000;
 /** Stream events held for projects still being read, in all. */
@@ -535,7 +541,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   }
 
   /** One city stream until it ends; true when the engine has no city view. */
-  async function follow(signal: AbortSignal): Promise<boolean> {
+  async function follow(signal: AbortSignal, heard: () => void): Promise<boolean> {
     registered = false;
     const { selected, observer } = audience;
     const query = new URLSearchParams({ view: "city" });
@@ -556,6 +562,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     stream = signal;
     for await (const raw of readSseFrames(response.body, signal)) {
       if (signal.aborted) break;
+      heard();
       let data: unknown;
       try {
         data = raw.data === undefined ? undefined : JSON.parse(raw.data);
@@ -638,11 +645,15 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       wake = new AbortController();
       const closed = new AbortController();
       let old = false;
+      // From before the request: an engine may take a connection and send nothing.
+      const silence = watchdog(() => closed.abort());
       try {
-        old = await follow(AbortSignal.any([root.signal, wake.signal, closed.signal]));
+        const signal = AbortSignal.any([root.signal, wake.signal, closed.signal]);
+        old = await follow(signal, silence.heard);
       } catch (error) {
         if (error instanceof Unauthorized && !root.signal.aborted) revoke();
       }
+      silence.stop();
       closed.abort();
       // A stream the page closed itself, to ask again, is not contact lost, or not yet.
       const asked = wake.signal.aborted && !old && !root.signal.aborted;
@@ -695,6 +706,28 @@ function isAttentionSnapshot(data: unknown): boolean {
         row.attention.every((record) => attentionSchema.safeParse(record).success),
     )
   );
+}
+
+/** Calls `stalled` once `heard` has not been called for `STALL_MS`. */
+function watchdog(stalled: () => void) {
+  let timer: ReturnType<typeof setTimeout>;
+  // A late timer can run before the frames that wait are read, and an engine that slept too may
+  // not have sent its next one. So it does not judge, once: a hidden tab may run every timer late.
+  function arm(ms: number, mayBeLate: boolean): void {
+    const due = Date.now() + ms;
+    timer = setTimeout(() => {
+      if (mayBeLate && Date.now() - due > LATE_MS) arm(WAKE_MS, false);
+      else stalled();
+    }, ms);
+  }
+  arm(STALL_MS, true);
+  return {
+    heard() {
+      clearTimeout(timer);
+      arm(STALL_MS, true);
+    },
+    stop: () => clearTimeout(timer),
+  };
 }
 
 /** `signal`, or the end of the time one read may take. */
