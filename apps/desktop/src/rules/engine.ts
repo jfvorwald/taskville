@@ -61,8 +61,9 @@ export async function lookAtHome<Found>(home: {
 }): Promise<Found> {
   const before = home.names();
   const found = await home.live();
+  const after = home.names();
   await home.drop(before);
-  await home.drop(home.names());
+  if (after !== before) await home.drop(after);
   return found;
 }
 

@@ -211,12 +211,14 @@ describe("lookAtHome", () => {
         return undefined;
       },
       drop: async (at) => {
+        order.push("drop");
         gone.push(at);
       },
     });
     expect(found).toBeUndefined();
     expect(gone).toEqual(dropped);
-    expect(order).toEqual(["read", "live", "read"]);
+    // Both reads come first: a record can go while the first address is cleaned.
+    expect(order).toEqual(["read", "live", "read", "drop", "drop"]);
   });
 });
 
