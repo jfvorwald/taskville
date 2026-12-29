@@ -17,15 +17,39 @@ import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
 import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 
-/** The rig's key, made at the relay (`relay add`). It can write this rig's state there. */
+/**
+ * The rig's key, made at the relay (`relay add`). It can write this rig's state there. For a
+ * hosted relay the line holds the key and then the pass for machines that the edge in front of it
+ * asks for.
+ */
 export const RIG_KEY_FILE = "watch-key";
 /** Made here and nowhere else. It goes into the hashed IDs and is never sent. */
 export const ID_SECRET_FILE = "watch-id-secret";
 
-const RIG_KEY = /^tvw_[A-Za-z0-9_-]{43}$/;
+const RIG_LINE = /^(tvw_[A-Za-z0-9_-]{43})(?:,([0-9a-f]{32}\.access),([0-9a-f]{64}))?$/;
 const ID_SECRET = /^[A-Za-z0-9_-]{43,}$/;
 
 const refused = (message: string) => new CliError(EXIT.auth, message);
+
+export interface RigLine {
+  key: string;
+  /** A Cloudflare Access service token: it opens the way to the relay, and nothing else. */
+  pass?: { id: string; secret: string };
+}
+
+/** The key, and the pass where there is one, or undefined where the line is not one of the two. */
+export function rigLine(line: string): RigLine | undefined {
+  const [, key, id, secret] = RIG_LINE.exec(line) ?? [];
+  if (key === undefined) return undefined;
+  return id === undefined || secret === undefined ? { key } : { key, pass: { id, secret } };
+}
+
+/** A line with a pass goes to a relay over TLS only, or the pass would go in the clear. */
+export function passInTheClear(where: string): CliError {
+  return refused(
+    `A line with a pass for machines is only for a relay over https: ${where} for a relay on this computer`,
+  );
+}
 
 /** Throws where private files cannot be checked, so that no key is kept there. */
 function requirePrivateFiles(platform: string | undefined): void {
@@ -33,17 +57,19 @@ function requirePrivateFiles(platform: string | undefined): void {
   if (problem !== undefined) throw refused(problem);
 }
 
-export function storeRigKey(home: string, key: string, platform?: string): void {
+export function storeRigKey(home: string, line: string, platform?: string): void {
   requirePrivateFiles(platform);
-  if (!RIG_KEY.test(key)) {
-    throw refused(`Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters)`);
+  if (rigLine(line) === undefined) {
+    throw refused(
+      `Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters, alone or followed by a comma, the pass's client ID, a comma and its secret)`,
+    );
   }
   // A new file, linked into place whole, and only where there is nothing: not over an older key,
   // and not through a link.
   const path = join(home, RIG_KEY_FILE);
   const temp = `${path}.${process.pid}.tmp`;
   rmSync(temp, { force: true });
-  writeFileSync(temp, `${key}\n`, { mode: 0o600, flag: "wx" });
+  writeFileSync(temp, `${line}\n`, { mode: 0o600, flag: "wx" });
   try {
     linkSync(temp, path);
   } catch (error) {
@@ -89,11 +115,12 @@ function readKeyFile(path: string, platform: string | undefined): string {
   }
 }
 
+/** The stored line, checked: `rigLine` takes it apart. */
 export function readRigKey(home: string, platform?: string): string {
   const path = join(home, RIG_KEY_FILE);
-  const key = readKeyFile(path, platform);
-  if (!RIG_KEY.test(key)) throw refused(`The key file ${path} does not hold a rig key`);
-  return key;
+  const line = readKeyFile(path, platform);
+  if (rigLine(line) === undefined) throw refused(`The key file ${path} does not hold a rig key`);
+  return line;
 }
 
 /** At least 32 random bytes, made the first time it is asked for. */

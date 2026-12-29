@@ -1,9 +1,13 @@
 // When the publisher sends: when the bytes changed, at most four times a second with the newest
 // state winning, and every 15 seconds (M12.03). Everything happens on a fixed quarter-second
 // grid, so the time of a send does not say when exactly something happened on the rig, and a
-// change that sends nothing moves no other send.
+// change that sends nothing moves no other send. To a relay elsewhere a change goes at most every
+// 2 seconds, on marks that far apart (M12.08): a rig that is busy all day then stays within what
+// a hosted relay can take.
 
 export const TICK_MS = 250;
+/** Between two changes sent to a relay that is not on this computer. */
+export const ELSEWHERE_MS = 2_000;
 const TICKS_PER_SECOND = 1000 / TICK_MS;
 /** Unchanged bytes go again after this: the relay takes 45 s of silence for offline. */
 const REPEAT_TICKS = 15 * TICKS_PER_SECOND;
@@ -24,6 +28,8 @@ export interface SenderOptions {
   /** One request. Resolves to undefined where no answer came; never rejects. */
   send: (body: string) => Promise<Answer | undefined>;
   answered: (answer: Answer | undefined, body: string) => void;
+  /** A change goes only on marks this far apart, and no sooner than this after a send. */
+  changeMs?: number | undefined;
 }
 
 /** Ticks to wait as a 429 asks, at least one second and at most `MAX_RETRY_AFTER_S`. */
@@ -33,7 +39,9 @@ function asTold(answer: Answer): number | undefined {
   return seconds * TICKS_PER_SECOND;
 }
 
-export function startSender({ source, send, answered }: SenderOptions) {
+export function startSender({ source, send, answered, changeMs = TICK_MS }: SenderOptions) {
+  const apart = changeMs / TICK_MS;
+  let ticks = 0;
   /** The bytes the relay has, as far as is known. */
   let taken: string | undefined;
   let sinceSend = 0;
@@ -61,6 +69,7 @@ export function startSender({ source, send, answered }: SenderOptions) {
   };
 
   const timer = setInterval(() => {
+    ticks++;
     sinceSend++;
     if (pause > 0) {
       pause--;
@@ -68,7 +77,11 @@ export function startSender({ source, send, answered }: SenderOptions) {
     }
     if (sending !== undefined) return;
     const body = source();
-    if (body === undefined || (body === taken && sinceSend < REPEAT_TICKS)) return;
+    if (body === undefined) return;
+    // A repeat is timed by the send before it, so it needs no mark.
+    const due =
+      body === taken ? sinceSend >= REPEAT_TICKS : ticks % apart === 0 && sinceSend >= apart;
+    if (!due) return;
     sinceSend = 0;
     sending = send(body).then((answer) => hear(answer, body));
   }, TICK_MS);

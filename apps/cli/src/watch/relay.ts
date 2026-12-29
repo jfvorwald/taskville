@@ -2,30 +2,73 @@
 // the wire page fixes it. It goes to the address `address.ts` allowed, past any proxy that the
 // environment names, and follows no redirect. Of the answer it reads the status and Retry-After;
 // the rest is dropped unread, so a relay can tell the rig nothing.
+//
+// Over TLS the relay's certificate and name are checked before the first byte of a request. What
+// would switch that off is set here, so the environment and Node's flags cannot: the check, the
+// oldest version, and no session taken up again, which would not be checked for its name anew.
 
-import { Agent, request } from "node:http";
+import { Agent, type ClientRequest, type RequestOptions, request } from "node:http";
+import { Agent as SecureAgent, request as secureRequest } from "node:https";
+import type { LookupFunction } from "node:net";
 import type { RelayAddress } from "./address.ts";
+import type { RigLine } from "./secrets.ts";
 import type { Answer } from "./sender.ts";
 
 /** How long one request may take before it counts as unanswered. */
 const TIMEOUT_MS = 5_000;
 
-export function relayClient({ host, port }: RelayAddress, key: string) {
-  // The global agent follows the environment's proxy settings; this one does not.
-  const agent = new Agent();
+/**
+ * For the tests, and reached by no command, variable or file: the authority the test made, and
+ * where its relay's name is. Without them Node's own authorities and name service count.
+ */
+export interface RelayTrust {
+  ca?: string;
+  lookup?: LookupFunction;
+}
+
+type Send = (options: RequestOptions) => ClientRequest;
+
+/** Agents of its own: the global ones follow the environment's proxy settings. */
+function transport(tls: boolean, trust: RelayTrust): Send {
+  if (!tls) {
+    const agent = new Agent();
+    return (options) => request({ ...options, agent });
+  }
+  const agent = new SecureAgent({ maxCachedSessions: 0 });
+  return (options) =>
+    secureRequest({
+      ...options,
+      ...trust,
+      agent,
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.2",
+    });
+}
+
+export function relayClient(
+  { host, port, tls }: Pick<RelayAddress, "host" | "port" | "tls">,
+  { key, pass }: RigLine,
+  trust: RelayTrust = {},
+) {
+  const open = transport(tls, trust);
+  // Never in the clear, whatever was given.
+  const front =
+    tls && pass !== undefined
+      ? { "CF-Access-Client-Id": pass.id, "CF-Access-Client-Secret": pass.secret }
+      : {};
 
   const call = (method: "PUT" | "DELETE", body?: string, give?: AbortSignal) =>
     new Promise<Answer | undefined>((resolve) => {
       const timeout = AbortSignal.timeout(TIMEOUT_MS);
-      const sent = request({
+      const sent = open({
         host,
         port,
         method,
         path: "/v1/state",
-        agent,
         signal: give === undefined ? timeout : AbortSignal.any([give, timeout]),
         headers: {
           Authorization: `Bearer ${key}`,
+          ...front,
           ...(body === undefined
             ? {}
             : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }),

@@ -12,6 +12,7 @@ import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
 import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
@@ -20,7 +21,7 @@ import {
   problemSentence,
   start,
 } from "../watch/publisher.ts";
-import { RIG_KEY_FILE, storeRigKey } from "../watch/secrets.ts";
+import { passInTheClear, RIG_KEY_FILE, rigLine, storeRigKey } from "../watch/secrets.ts";
 import {
   isFresh,
   lockHolder,
@@ -169,7 +170,9 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const refusal = privateFilesProblem(io.platform);
   if (refusal !== undefined) fail(refusal);
   const { home } = context;
-  const relay = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
+  const typed = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
+  // As it is shown, kept and sent to. What is refused is refused by the publisher, unrepeated.
+  const relay = relayAddress(typed)?.url ?? typed;
   const running = sharing(home);
   if (running !== undefined) alreadyOn(running);
   // Before anything is read or made in the home: there may be no such home.
@@ -183,7 +186,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
       await lastOneEnded(io, home);
-      await keepKey(io, home);
+      await keepKey(io, home, relay);
       // Told to stop, or turned off, while it asked: whatever was answered counts no more.
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
     } catch (error) {
@@ -227,7 +230,11 @@ function show(
   known: ProjectsResponse["projects"],
 ): void {
   const engineName = new Map(known.map((p) => [p.id, p.name]));
-  io.stdout(`Sharing would send what this computer's agents do to ${relay}.\n\n`);
+  io.stdout(`Sharing would send what this computer's agents do to ${relay}.\n`);
+  if (relayAddress(relay)?.tls === true) {
+    io.stdout(`This leaves your computer: each state goes over TLS to ${relay}.\n`);
+  }
+  io.stdout("\n");
   io.stdout("What the others will call each project:\n");
   for (const { projectId, name: sent } of shown.projects) {
     const real = visible(`${engineName.get(projectId) ?? "?"} (${projectId})`);
@@ -249,7 +256,7 @@ function show(
 }
 
 /** Asks for the rig's key where the home has none, and stores it. */
-async function keepKey(io: WatchIo, home: string): Promise<void> {
+async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> {
   try {
     lstatSync(join(home, RIG_KEY_FILE));
     return;
@@ -263,7 +270,11 @@ async function keepKey(io: WatchIo, home: string): Promise<void> {
   io.signal?.throwIfAborted();
   // Turned off while it asked: the next one asks for its own.
   if (lockHolder(home) !== process.pid) throw new DOMException("Turned off", "AbortError");
-  storeRigKey(home, (key as string).trim());
+  const line = (key as string).trim();
+  if (rigLine(line)?.pass !== undefined && relayAddress(relay)?.tls !== true) {
+    throw passInTheClear("give the rig key alone");
+  }
+  storeRigKey(home, line);
 }
 
 /** The publisher's lock. One whose state is no longer renewed is not alive, whatever its number. */
@@ -445,6 +456,7 @@ async function off(io: Io, args: string[]): Promise<number> {
 /** What the relay's last answer says about whether it takes what is sent. */
 function taking({ answer, problems }: WatchRecord): string {
   if (answer === 204) return "The relay takes it.";
+  if (problems.includes("front_refused")) return "The relay's front refused this computer.";
   if (problems.includes("relay_unreachable")) return "The relay does not answer.";
   return answer === undefined ? "The relay has not answered yet." : `The relay answered ${answer}.`;
 }
@@ -477,6 +489,9 @@ async function status(io: Io, args: string[]): Promise<number> {
   }
   if (running !== undefined) {
     io.stdout(`Sharing is on since ${running.since}, to ${running.relay}.\n`);
+    if (relayAddress(running.relay)?.tls === true) {
+      io.stdout(`This leaves your computer: it is sent to ${running.relay}.\n`);
+    }
     io.stdout(`${taking(running)}\n`);
   } else {
     io.stdout("Sharing is off.\n");

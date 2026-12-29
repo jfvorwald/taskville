@@ -25,7 +25,7 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville events follow --project <id> [--after N]` | Streams envelopes; on `resnapshot`, takes a new snapshot and continues; prints the cursor it resumes from | 0 on SIGINT, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville events follow --all [--json]` | M11.11. Streams every project on one connection (`view=city`), starting at each project's current head; takes neither `--project` nor `--after`. Output below | 0 on SIGINT, 1 engine too old, 3 unreachable or not recorded in the home, 5 auth failure |
 | `taskville requests [--project <id>] [--all]` | Read-only list of pending requests (FR-018), below | 0 ok, 2 unknown project, 3 unreachable, 5 auth failure |
-| `taskville watch on [--relay <url>] [--yes]` | M12.05. Shares the watch-only live view, below. Shows where to and the exact bytes, asks (No is the default), then publishes in the foreground until Ctrl-C (also SIGTERM, SIGHUP) or `watch off`. The relay is `http://127.0.0.1:4790` unless told, and must be on this computer | 0 ended, 1 declined, no terminal without `--yes`, one is running or still ending, or the engine does not say that it shows the sharing, 3 engine unreachable, 5 no usable rig key or refused by the relay, 130 stopped at a question (nothing is shared) |
+| `taskville watch on [--relay <url>] [--yes]` | M12.05. Shares the watch-only live view, below. Shows where to and the exact bytes, asks (No is the default), then publishes in the foreground until Ctrl-C (also SIGTERM, SIGHUP) or `watch off`. The relay is `http://127.0.0.1:4790` unless told; `--relay` takes a relay on this computer or one elsewhere over TLS, below | 0 ended, 1 declined, no terminal without `--yes`, one is running or still ending, or the engine does not say that it shows the sharing, 3 engine unreachable, 5 no usable rig key, a pass with a relay on this computer, or refused by the relay, 130 stopped at a question (nothing is shared) |
 | `taskville watch off` | M12.05. Ends the sharing from any terminal, whether or not the relay answers, within a few seconds. When nothing is shared it says so | 0, 1 the lock cannot be removed (sharing is still on) |
 | `taskville watch status` | M12.05. On or off, since when, where to, whether the relay takes it, what was sent last and when, and each problem with what to do. Reads files of the home only, so it works while the engine is down | 0 |
 | `taskville watch name [(--project <id> \| --sessions) --name <name>]` | M12.05. Lists the names the others see, or sets one for a project or for the main sessions | 0 ok, 1 a name that may not be sent, 2 unknown project, 3 unreachable, 5 auth failure |
@@ -79,19 +79,56 @@ engine. `watch` reads the engine found in `<home>/engine.json`, as an observer a
 token; `--url` is not used. The publisher never counts as somebody who could answer a permission
 prompt.
 
+### Where it may send
+
+The relay is `http://127.0.0.1:<port>` or `http://[::1]:<port>` on this computer, or
+`https://<name>` with an optional port elsewhere. The text is matched as written. Every other form
+is refused in one sentence that does not repeat it: any other `http` or scheme; user info, a path
+(a single trailing slash too), a query or a fragment; over `https` an IP address in any spelling,
+`localhost` or a name under it, a name of one label or ending in a dot, anything that is not
+printable ASCII and a punycode (`xn--`) label. Upper case in an `https` address is taken and
+lowered, and only the lowered form is shown, kept and sent to. The engine's own address is refused.
+
+Over `https` the relay's certificate and name are checked against Node's authorities, with TLS 1.2
+or newer, before the first byte of each request; no session is taken up again. Neither
+`NODE_TLS_REJECT_UNAUTHORIZED` nor a flag for older versions changes that, and no option of
+Taskville does. `NODE_EXTRA_CA_CERTS` and Node's other ways of naming authorities are Node's own
+and count as they do for any program: an authority added that way is trusted. No redirect is
+followed, and no proxy is used, also with the proxy variables or `NODE_USE_ENV_PROXY` set. Of an
+answer only the status and `Retry-After` are read.
+
+To a relay elsewhere a change goes out at most every 2 seconds, on marks 2 seconds apart, and the
+newest state wins; on this computer it is at most every quarter second. Unchanged bytes go again
+15 seconds after the last send, either way. `watch on`, before it asks, and `watch status` say
+"This leaves your computer" with the address of a relay elsewhere.
+
+### What is shown and asked
+
 `watch on` prints, before anything is sent: the relay's address, for each project the name the
 others will see beside the engine's own name and ID and whether that name was chosen, the name of
 the main sessions, and on one line the exact bytes of the state as it is now, made by the code that
 sends it. Then it asks; only `y` or `yes` typed after the question counts, and what was typed
 before it is thrown away. Unless `--yes` is given (as for `install`), it sends nothing where
 standard input is no terminal, or standard output is none. Ctrl-C, SIGTERM or SIGHUP at a
-question, or before it, prints "Nothing is shared." and exits 130. A relay address other than `http://127.0.0.1:<port>` or `http://[::1]:<port>`, or the
-engine's own, is refused.
+question, or before it, prints "Nothing is shared." and exits 130.
 
 The rig's key, made at the relay by `relay add`, is never an argument or an environment variable.
 Where `<home>/watch-key` is missing, `watch on` asks for it without showing it, or reads one line
 of standard input where that is no terminal (with `--yes`), and stores it with mode 0600, only
 where there is no such file. To use another key, remove the file.
+
+The line is the key alone (`tvw_` and 43 characters), or the key and a pass for machines (a
+Cloudflare Access service token) in one: `tvw_<43>,<client id>,<client secret>`, where the ID is
+32 hex digits and `.access` and the secret 64 hex digits, lower case. Anything else is refused
+and not repeated. With a pass, each request also carries `CF-Access-Client-Id` and
+`CF-Access-Client-Secret`. A line with a pass is for a relay over `https` only: with a relay on
+this computer `watch on` refuses it, stores nothing that was just typed and sends nothing. Key and
+pass appear in no output, log, error or state file.
+
+The edge in front of a hosted relay turns a rig without a good pass away with 403 or a redirect to
+its sign-in page. From a relay elsewhere either is reported as the relay's front having refused
+this computer (`front_refused`), apart from a refused rig key (401). Sharing stays on and tries
+again with the usual growing pause, 15 seconds at most.
 
 One publisher runs per home. It holds `<home>/watch.lock` and keeps `<home>/watch-state.json`
 (mode 0600): process number, since when, where to, the engine, the relay's last answer, the last

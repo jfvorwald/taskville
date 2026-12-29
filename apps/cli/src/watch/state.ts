@@ -53,6 +53,7 @@ const PROBLEMS = {
   relay_refused: true,
   relay_too_fast: true,
   bad_key: true,
+  front_refused: true,
   not_shown: true,
 } satisfies Record<PublisherProblem, true>;
 
