@@ -202,6 +202,17 @@ describe("start", () => {
     expect(await projects()).toEqual(["kept", "unsorted"]);
   });
 
+  it("names that one where its own record of the schema is gone, also with no engine", async () => {
+    change(evidence, "PRAGMA user_version = 0");
+    expect((await start()).stderr).toContain(`${evidence} is damaged`);
+    expect((await run(["status", "--project", "kept"])).stderr).toContain(`${evidence} is damaged`);
+    expect((await run(["doctor"])).stdout).toContain(`${evidence} is damaged`);
+    // An empty one is as good as none: a start writes into it.
+    writeFileSync(evidence, "");
+    expect((await run(["doctor"])).stdout).not.toContain("is damaged");
+    expect(await projects()).toEqual(["kept", "unsorted"]);
+  });
+
   it("names that one too where it is of a newer Taskville", async () => {
     change(evidence, "PRAGMA user_version = 9");
     const result = await start();

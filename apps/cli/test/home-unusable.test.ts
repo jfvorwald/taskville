@@ -191,6 +191,17 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     expect(result.stderr).toContain("permission denied");
   });
 
+  // On Windows a link may name a share, and a look at what it leads to signs in there.
+  it("has `watch status` look at no more than the link, where its lock is one", async () => {
+    const home = folder("home", 0o700);
+    const shut = folder("elsewhere", 0o000);
+    symlinkSync(join(shut, "target"), join(home, "watch.lock"));
+    const result = await cli(["watch", "status", "--home", home], { cwd: dir.path });
+    // Had it been followed, the shut folder would have refused the look.
+    expect(result.stderr).not.toContain("permission denied");
+    expect(result.code).toBe(0);
+  });
+
   it("is not said by `watch status` to be sharing nothing, where it cannot be opened", async () => {
     const home = folder("home", 0o000);
     const result = await cli(["watch", "status", "--home", home], { cwd: dir.path });

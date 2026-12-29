@@ -42,6 +42,17 @@ const commands = (message: string): string[] =>
     .filter((line) => line.startsWith("  taskville "))
     .map((line) => line.trim());
 
+/** Adds a project that has no root, which the engine takes and the command does not offer. */
+async function rootless(id: string) {
+  const token = readFileSync(join(home, "token"), "utf8").trim();
+  const made = await fetch(`${engine.url}/v1/projects`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ id, name: id, roots: [] }),
+  });
+  expect(made.status).toBe(201);
+}
+
 /** Runs every command of a message, in order, as printed. */
 async function follow(message: string, cwd = nowhere) {
   const done: string[] = [];
@@ -264,6 +275,39 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(await follow(taken.stderr)).toHaveLength(2);
   });
 
+  // A command is pasted into PowerShell or the Command Prompt, and nothing says which. To the
+  // second an apostrophe quotes nothing, so `&` ends the command and starts what follows it.
+  it.each([
+    ["an ampersand", "one & echo two", undefined],
+    ["a percent sign", "one %OS% two", undefined],
+    ["a caret", "one ^ two", undefined],
+    ["a space and other letters", "my répo (1)", "'"],
+  ])(
+    "on Windows prints a command for a name with %s only where both shells take it",
+    async (_, name, quote) => {
+      const odd = repository(name);
+      const id = `shell-${Buffer.from(name).toString("hex").slice(0, 24)}`;
+      expect((await run(["project", "add", "--id", id, "--name", id, "--root", odd])).code).toBe(0);
+      mkdirSync(join(odd, "inside"));
+      const refused = await cli(
+        ["import", "git", "--project", "configured", "--root", join(odd, "inside")].concat([
+          "--home",
+          home,
+          "--url",
+          engine.url,
+        ]),
+        { cwd: nowhere, platform: "win32" },
+      );
+      expect(refused.code).toBe(1);
+      if (quote !== undefined) {
+        expect(commands(refused.stderr)[0]).toContain(`--root ${quote}${odd}${quote}`);
+        return;
+      }
+      expect(commands(refused.stderr)).toEqual([]);
+      expect(refused.stderr).toContain("holds a character that cannot be pasted safely");
+    },
+  );
+
   it("takes for a repository what Git does", { timeout: 20_000 }, async () => {
     const asking = (root: string) =>
       run(["import", "git", "--project", "configured", "--root", root]);
@@ -286,6 +330,22 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     const bare = join(dir.path, "only-history.git");
     execFileSync("git", ["clone", "-q", "--bare", repository("to-be-bare"), bare]);
     expect(await follow((await asking(bare)).stderr.split("Or give")[1] as string)).toHaveLength(2);
+  });
+
+  it("offers it too where it is asked for in it, by a project without a root", async () => {
+    const plain = join(dir.path, "plain-workspace");
+    mkdirSync(plain);
+    const add = ["project", "add", "--id", "plain", "--name", "plain", "--root", plain];
+    expect((await run(add)).code).toBe(0);
+    const inner = join(plain, "repo");
+    execFileSync("cp", ["-R", repository("to-be-asked-in"), inner]);
+    mkdirSync(join(inner, "src"));
+    await rootless("without-root");
+
+    const refused = await run(["import", "git", "--project", "without-root"], join(inner, "src"));
+
+    expect(commands(refused.stderr)[0]).toContain(`--root ${inner}`);
+    expect(await follow(refused.stderr)).toHaveLength(2);
   });
 
   it("offers a repository in a root that is none a project of its own", async () => {
@@ -330,13 +390,7 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     const add = (id: string, ...rest: string[]) =>
       run(["project", "add", "--id", id, "--name", id, ...rest]);
     expect((await add("another", "--root", owned)).code).toBe(0);
-    const token = readFileSync(join(home, "token"), "utf8").trim();
-    const made = await fetch(`${engine.url}/v1/projects`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ id: "rootless", name: "rootless", roots: [] }),
-    });
-    expect(made.status).toBe(201);
+    await rootless("rootless");
     mkdirSync(join(owned, "inside"));
 
     for (const kind of ["git", "transcripts"]) {

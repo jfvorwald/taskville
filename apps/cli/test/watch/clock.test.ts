@@ -3,7 +3,7 @@
 // runs. Everything is invented and lives in a temporary home.
 
 import { spawn, spawnSync } from "node:child_process";
-import { utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -82,6 +82,24 @@ describe("watch status after the clock was set", { timeout: 60_000 }, () => {
     cleanup.push(() => clearTimeout(later));
     expect(await at.status()).toContain(`Sharing is on since ${SINCE}, to ${at.relay.url}.`);
   });
+
+  // Root may read anything, and Windows has an access list instead.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "does not say off where the lock can no longer be read while it waits",
+    async () => {
+      const at = await rig();
+      held(at, sleeper());
+      dated(at.engine.home, DAY_MS);
+      const lock = join(at.engine.home, WATCH_LOCK_FILE);
+      const later = setTimeout(() => chmodSync(lock, 0o000), 500);
+      cleanup.push(() => clearTimeout(later));
+      const command = at.watch(["status"]);
+      expect(await command.done).toBe(1);
+      expect(command.said.out).toBe("");
+      expect(command.said.err).toContain("Cannot tell whether this computer is shared");
+      expect(command.said.err).toContain(lock);
+    },
+  );
 
   it("claims neither on nor off where the state dated ahead is not renewed", async () => {
     const at = await rig();

@@ -172,8 +172,8 @@ const unwritten = (home: string, file: string, error: unknown): unknown => {
 function unlookable(home: string): string | undefined {
   const lock = join(home, WATCH_LOCK_FILE);
   try {
-    lstatSync(lock);
-    accessSync(lock, constants.R_OK);
+    // What a link leads to is not looked at: on Windows that may be a share.
+    if (lstatSync(lock).isFile()) accessSync(lock, constants.R_OK);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code !== "ENOENT") {
@@ -1285,11 +1285,16 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
   // Only a lock that is not there says that there is none.
-  const closed = unlookable(home);
-  if (closed !== undefined) fail(`Cannot tell whether this computer is shared: ${closed}`);
+  const refuseUnlookable = () => {
+    const closed = unlookable(home);
+    if (closed !== undefined) fail(`Cannot tell whether this computer is shared: ${closed}`);
+  };
+  refuseUnlookable();
   // A state dated ahead when first looked at may no longer seem so after the wait for its beat.
   const looked = Date.now();
   const { on, record } = await lookForSharing(home, io.signal);
+  // It may have been closed while the beat was waited for.
+  if (on === false) refuseUnlookable();
   // Where the clock is why it cannot be told more, that is said in one sentence.
   // The 10 s are for one that runs. Of one that has ended, no time after now is its end.
   const ahead =

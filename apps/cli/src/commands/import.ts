@@ -113,19 +113,27 @@ class Unpasteable extends Error {}
 const flag = (name: string, value: string): string[] =>
   value.startsWith("-") ? [`--${name}=${value}`] : [`--${name}`, value];
 
+/**
+ * What PowerShell and the Command Prompt both leave alone in a quoted word. To the second an
+ * apostrophe quotes nothing: `&`, `|`, `<`, `>`, `^` and `%` act there.
+ */
+const BOTH_SHELLS = /^[\p{L}\p{N}\p{M} ._:@+=,~#'()[\]{}\\/-]*$/u;
+
 /** A command on a line of its own, as it can be pasted. */
 function command({ io, values }: Asked, words: string[]): string {
-  const quote =
-    (io.platform ?? process.platform) === "win32"
-      ? (word: string) => (/^[A-Za-z0-9@+=:.\\/_-]+$/.test(word) ? word : powershellQuote(word))
-      : shellWord;
+  const windows = (io.platform ?? process.platform) === "win32";
+  const quote = windows
+    ? (word: string) => (/^[A-Za-z0-9@+=:.\\/_-]+$/.test(word) ? word : powershellQuote(word))
+    : shellWord;
   const given = (["home", "url"] as const).flatMap((name) => {
     const value = values[name];
     return typeof value === "string" ? flag(name, value) : [];
   });
   const all = [...words, ...given];
   // The last such word: a folder's path, which says more than the name made from it.
-  const odd = all.findLast((word) => visible(word) !== word);
+  const odd = all.findLast(
+    (word) => visible(word) !== word || (windows && !BOTH_SHELLS.test(word)),
+  );
   if (odd !== undefined) throw new Unpasteable(odd);
   return `  taskville ${all.map(quote).join(" ")}`;
 }
@@ -166,12 +174,16 @@ async function itsOwn(
 
 const OWN = "that folder a project of its own, then import it:";
 
-/** Why the engine takes `root` for no root of the project, and what does work. */
+/**
+ * Why the engine takes `root` for no root of the project, and what does work. `whole` is what
+ * would be a project of its own where `root` is only the folder that the command was typed in.
+ */
 async function otherRoot(
   asked: Asked,
   projects: Projects,
   projectId: string,
   root: string,
+  whole = root,
 ): Promise<string> {
   const named = `the project "${visible(projectId)}"`;
   // One that can be imported: a root that was deleted or moved is refused too, and `git` needs a
@@ -210,13 +222,13 @@ async function otherRoot(
     if (none !== undefined) {
       const why = `${visible(root)} ${what}. ${none}`;
       // A repository inside a plain folder has a history of its own.
-      const made = same ? undefined : await itsOwn(asked, projects, root);
+      const made = same ? undefined : await itsOwn(asked, projects, whole);
       return made === undefined || "not" in made ? why : `${why} Give ${OWN}\n${made.commands}`;
     }
     return `${visible(root)} ${what}:\n${importing(asked, found.projectId, found.root)}`;
   }
   const why = `${visible(root)} is not a root of ${named}, and no command changes a project's roots.`;
-  const made = await itsOwn(asked, projects, root);
+  const made = await itsOwn(asked, projects, whole);
   if ("not" in made) return `${why} ${made.not}${has}`;
   return has === ""
     ? `${why} Give ${OWN}\n${made.commands}`
@@ -313,7 +325,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       const message = await withCommands(why, async () => {
         // The named project has no root at all, and another has this folder.
         if (flagProject !== undefined && elsewhere !== undefined) {
-          return otherRoot(asked, projects, flagProject, elsewhere.root);
+          return otherRoot(asked, projects, flagProject, flagRoot ?? io.cwd, folder);
         }
         const made =
           folder !== undefined && isFolder(folder)

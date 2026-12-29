@@ -122,6 +122,13 @@ function header(file: string): Buffer | undefined {
   }
 }
 
+const hasTable = (db: DatabaseSync, names: readonly string[]): boolean =>
+  names.some(
+    (name) =>
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !==
+      undefined,
+  );
+
 function look(home: string, file: string, kind: Kind): Trouble | undefined {
   let journal = false;
   try {
@@ -140,6 +147,8 @@ function look(home: string, file: string, kind: Kind): Trouble | undefined {
       const version = Number(Object.values(db.prepare(kind.version).get() ?? {})[0] ?? 0);
       if (version > kind.latest) return newer(home, file, kind, version);
       if (journal) return undefined;
+      // Such a file is taken for a new one, and its tables are then in the way of the new ones.
+      if (version === 0 && hasTable(db, kind.tables(kind.latest))) return damaged(home, file, kind);
       for (const table of kind.tables(version)) {
         db.prepare(`SELECT * FROM ${table} NOT INDEXED LIMIT 1`).get();
       }
