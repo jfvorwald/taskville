@@ -120,8 +120,11 @@ test("History says that requests are answered in the terminal, and Back to live 
   const page = await openCity(browser);
   const said = page.getByText("While History is open, requests are answered in the terminal.");
   await expect(said).toHaveCount(0);
+  // The window says so a moment before it leaves the live city, and until then it can answer.
+  const left = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/events?view=city"));
   await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(said).toBeVisible({ timeout: 15_000 });
+  await left;
 
   // Nothing is held for a window that replays: the hook is back at once, unanswered.
   const hook = raiseRequest();
