@@ -1,0 +1,78 @@
+/* The look of the page's "Not paired" card, on the city's tokens. */
+.page {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 16px;
+}
+
+.card {
+  width: 100%;
+  max-width: 28rem;
+  padding: 24px;
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.body {
+  margin: 0 0 12px;
+  color: var(--tv-text-muted);
+  line-height: 1.5;
+}
+
+label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--tv-text-muted);
+  border-radius: var(--tv-radius);
+  background: var(--tv-scene-bg);
+  color: var(--tv-text);
+  font: 0.875rem var(--tv-mono);
+}
+
+.error {
+  margin: 8px 0 0;
+  color: var(--tv-need-text);
+  line-height: 1.5;
+}
+
+.error:empty {
+  margin: 0;
+}
+
+button {
+  margin-top: 12px;
+  margin-right: 8px;
+  padding: 8px 16px;
+  border: 1px solid var(--tv-accent);
+  border-radius: var(--tv-radius);
+  background: transparent;
+  color: var(--tv-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+:focus-visible {
+  outline: 2px solid var(--tv-focus);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none;
+}

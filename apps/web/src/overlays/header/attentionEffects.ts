@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import type { Fed } from "../../data/citySource.ts";
 import { GUESSED_NEED } from "../../data/describe.ts";
 import type { ProjectState } from "../../data/domain.ts";
 import { localTime } from "../../data/identity.ts";
@@ -23,19 +24,24 @@ import {
   type NewRequest,
 } from "./attention.ts";
 import { type AttentionStore, attentionStore, useNeedsYouTotal } from "./attentionSync.ts";
+import { createFlood, HANDFUL } from "./flood.ts";
 
 /** Puts the number of agents that need you, in every project, in the tab title: `(2) Taskville`. */
-export function useAttentionTabTitle(store: AttentionStore = attentionStore): void {
+export function useAttentionTabTitle(
+  store: AttentionStore = attentionStore,
+  /** What the page is called, where that is not the usual. */
+  name?: string,
+): void {
   const total = useNeedsYouTotal(store);
   useEffect(() => {
-    document.title = formatTabTitle(total);
-  }, [total]);
+    document.title = formatTabTitle(total, name);
+  }, [total, name]);
   // Leaving must not keep the last count on the tab.
   useEffect(
     () => () => {
-      document.title = formatTabTitle(0);
+      document.title = formatTabTitle(0, name);
     },
-    [],
+    [name],
   );
 }
 
@@ -93,6 +99,8 @@ const idsOf = ({ requestId, mergedRequestIds = [] }: FeedRecord) =>
 /** What the page holds of each project, for a notification to say who. */
 export interface Known {
   stateOf(projectId: string): ProjectState | null;
+  /** The page is told that somebody is needed, not for what. */
+  readonly untold?: boolean;
 }
 
 const NOTHING_KNOWN: Known = { stateOf: () => null };
@@ -118,8 +126,12 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
   const agent = state?.agents[agentId];
   if (identity === undefined || agent === undefined) return "Unknown";
   const given = agent.kind === "subagent" || agent.kind === "teammate";
+  // A fed page says no kind that was not sent.
+  const unsaid = agent.kind === "unknown" && rigOf(known, projectId, agentId) !== undefined;
   const name = !given
-    ? (RUNTIMES.get(agent.sourceId) ?? "Session")
+    ? unsaid
+      ? identity.name
+      : (RUNTIMES.get(agent.sourceId) ?? "Session")
     : identity.name === "Unknown"
       ? identity.name
       : (agent.displayName?.trim() ?? identity.name);
@@ -154,6 +166,10 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
   return told(`#${hash.slice(-length)}`);
 }
 
+/** The computer an agent runs on, where the page is fed by several. */
+const rigOf = (known: Known, projectId: string, agentId: string): string | undefined =>
+  (known.stateOf(projectId)?.agents[agentId] as Fed | undefined)?.rig;
+
 function raise(notification: NewRequest, known: Known, silent: boolean): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const { projectId, agentId, heuristic } = notification;
@@ -165,9 +181,14 @@ function raise(notification: NewRequest, known: Known, silent: boolean): Raised 
     : identity === undefined
       ? "An agent"
       : privateName(identity);
+  // Two computers can each have a project of one name: a fed page says which.
+  const rig = rigOf(known, projectId, agentId);
+  const where = rig === undefined ? "" : ` on ${plainText(rig)}`;
   // A guess is never told as a fact: it is said in the card's own words.
   const shown = new Notification(heuristic ? name : `${name} needs you`, {
-    body: heuristic ? `${GUESSED_NEED} · ${who}` : `${who} is waiting for your answer`,
+    body: heuristic
+      ? `${GUESSED_NEED} · ${who}${where}`
+      : `${who} is waiting for ${known.untold ? "you" : "your answer"}${where}`,
     // One per request: another request's shows beside it, and only its own takes its place.
     tag: notification.key,
     silent,
@@ -177,6 +198,30 @@ function raise(notification: NewRequest, known: Known, silent: boolean): Raised 
     news: notification,
     named: !privacyMode,
   };
+}
+
+/**
+ * One notice for many requests: how many ask, how many of them only possibly, and where. No names
+ * of agents or projects.
+ */
+function raiseMany(requests: readonly NewRequest[], known: Known): Notification {
+  const rigs = new Set(requests.map((r) => rigOf(known, r.projectId, r.agentId)));
+  const [rig] = rigs;
+  const all = requests.length;
+  const guessed = requests.filter((r) => r.heuristic).length;
+  const title =
+    guessed === all
+      ? `${all} agents possibly need you`
+      : `${all} agents need you${guessed > 0 ? `, ${guessed} of them possibly` : ""}`;
+  const shown = new Notification(title, {
+    body: rigs.size === 1 && rig !== undefined ? `On ${plainText(rig)}` : `On ${rigs.size} rigs`,
+    tag: "taskville:many",
+  });
+  shown.onclick = () => {
+    window.focus();
+    shown.close();
+  };
+  return shown;
 }
 
 /**
@@ -291,14 +336,43 @@ export function useDesktopNotifications(
       hidden = privacyMode;
       review();
     });
+    // A fed page is put into the city one project after another, each with its own news: what one
+    // view brings is told of together, once all of it is in.
+    const once = createFlood();
+    let waiting: NewRequest[] = [];
+    let many: { notification: Notification; news: readonly NewRequest[] } | undefined;
+    let gone = false;
+    const tellTogether = () => {
+      const due = once(allowed(waiting));
+      waiting = [];
+      if (gone) return;
+      if (due.length <= HANDFUL) {
+        for (const request of due) show(request, false);
+      } else many = { notification: raiseMany(due, held.current), news: due };
+    };
+    /** The notice of many goes when none of them asks any longer. */
+    const reviewMany = () => {
+      if (many === undefined || !store.getState().ready) return;
+      if (many.news.some((news) => recordOf({ news } as Raised) !== undefined)) return;
+      many.notification.close();
+      many = undefined;
+    };
     const offFeed = store.subscribe((state, before) => {
       if (state === before) return;
       // Followed while notifications are off too, so turning them on announces nothing old.
       const fresh = news(state, strict());
       review();
-      for (const request of allowed(fresh)) show(request, false);
+      reviewMany();
+      if (!held.current.untold) {
+        for (const request of allowed(fresh)) show(request, false);
+      } else if (fresh.length > 0) {
+        if (waiting.length === 0) queueMicrotask(tellTogether);
+        waiting.push(...fresh);
+      }
     });
     return () => {
+      gone = true;
+      many?.notification.close();
       offSettings();
       offFeed();
       for (const key of [...raised.keys()]) close(key);

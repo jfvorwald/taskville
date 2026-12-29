@@ -5,15 +5,26 @@ Global options: `--home <dir>` (default `$TASKVILLE_HOME` or `~/.taskville`),
 `$TASKVILLE_URL`, the `url` in `<home>/engine.json` (M7.08) when it is an `http:` URL on
 exactly `127.0.0.1` or `localhost` with an explicit port and no userinfo, and its `pid` is
 alive (`process.kill(pid, 0)`; EPERM counts as alive; the pid must be a positive integer up to 2147483647, since 0 and negatives signal whole process groups), then `http://127.0.0.1:4807`. A missing,
-malformed, stale or non-loopback `engine.json` is ignored silently. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
+malformed, stale or non-loopback `engine.json` is ignored silently. The file is read as
+`taskville start` reads it (below), without waiting on what is no plain file and no further than
+64 KiB. Only a file or home that is not there counts as missing: any other failure to look at or
+read it is a refusal that names the file. A file that is read and is not a record (no JSON, over
+64 KiB, no loopback URL) is ignored: the engine writes a record whole, by a rename, so a broken one
+is nothing it left, and refusing it would stop every command until someone removed it. One that `start` would refuse is not taken for a missing one: a command that would send the
+token stops with the reason (exit 1) and sends nothing, and `doctor` says the reason; `--url` and
+`$TASKVILLE_URL` are taken as given. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
 and the message names the base URL and `taskville start`. `--url` and `$TASKVILLE_URL` must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (no userinfo, path or query); anything else exits 1 before any request, so the CLI token is never sent off the machine (M7.10). Under `pnpm taskville`, the working directory is `$INIT_CWD` (the folder pnpm was run from) when the process runs in the checkout root; elsewhere `INIT_CWD` is ignored.
+`--piped`, first of all arguments, is for a program that shows a command to a person and passes on
+the answer (the desktop app, M13.05): stdout is JSON lines, `{"text": ...}` for what is printed and
+`{"ask": ...}` for the question, so nothing shown can pass for the question. Only the line `yes` on
+stdin is a yes; the end of stdin is a no. stderr stays plain text.
 Human output to stdout, diagnostics to stderr. Every request sends
 `Authorization: Bearer <token>` from `<home>/token` ([http-api.md](http-api.md)).
 
 | Command | Behavior | Exit codes |
 | --- | --- | --- |
-| `taskville start [--port N] [--no-open] [--verbose]` | M7.08. The engine in the foreground for a person at a terminal; same engine as `serve --headless`. Builds the web client once (one "Building..." line) when it is missing and the CLI runs from a source checkout, and otherwise fails with one sentence mentioning the web client. Opens the one-time pairing URL in the default browser when stdout is a terminal (not with `--no-open`; the link is printed if the browser cannot be opened). Console output is a short banner (URL, home, how to pair again, Ctrl-C) and plain-sentence warnings; JSON log lines go to `<home>/logs/engine.log` (file 0600, folder 0700), and `--verbose` also prints them to stderr. If `<home>/engine.json` names a live engine (pid alive and `/health` answers), prints its URL and "press p" for a new link and exits without starting another. A port in use fails with one sentence naming the port and `--port` | 0 on clean shutdown or when an engine is already running, 1 on startup failure |
-| `taskville serve --headless [--port N] [--verbose]` | Runs the engine in the foreground on `127.0.0.1` (any other host is refused); creates home, DB, token, the built-in Unsorted project on first run; rebuilds stale projections before listening; prints the one-time browser pairing URL `http://127.0.0.1:<port>/#pair=<code>` and that it is valid for 10 minutes. Without a terminal on stdout, JSON log lines go to stderr; on a terminal it is quiet like `start` (log file, `--verbose`). Writes `<home>/engine.json` (`{url, pid, startedAt}`, 0600) once listening and removes it on clean shutdown, as `start` does. Reports a live engine instead of starting a second one | 0 on clean shutdown (SIGINT/SIGTERM), 1 on startup failure |
+| `taskville start [--port N] [--no-open] [--verbose]` | M7.08. The engine in the foreground for a person at a terminal; same engine as `serve --headless`. Builds the web client once (one "Building..." line) when it is missing and the CLI runs from a source checkout, and otherwise fails with one sentence mentioning the web client. Opens the one-time pairing URL in the default browser when stdout is a terminal (not with `--no-open`; the link is printed if the browser cannot be opened). Console output is a short banner (URL, home, how to pair again, Ctrl-C) and plain-sentence warnings; JSON log lines go to `<home>/logs/engine.log` (file 0600, folder 0700), and `--verbose` also prints them to stderr. If `<home>/engine.json` names a live engine (M13.04: its pid may be signalled, or on Windows exists, on Linux has not ended unreaped, and the engine at the URL proves it holds the record's `proof` ([desktop.md](desktop.md#the-proof)); an engine whose record has none, from before M13.04, is taken by `/health` there refusing a caller with no credential with `401` and `error.code` `unauthorized`; no redirect is followed; `localhost` is read as `127.0.0.1`), prints its URL and "press p" for a new link and exits without starting another. Where the recorded process runs and `/health` gives no answer within 2 s, asked twice, it says that the engine recorded in that file does not answer, to try again, and to end the process of that number if it stays so and is Taskville's engine; no engine starts (exit 1, `serve` too); any other answer that is not the engine's counts as not live. On Linux and macOS a home that is not this account's own folder or is a link, and an `engine.json` that another account could have written (the home writable by others; the file not this account's own plain file, writable by others or a link), are refused with why, as is a home or record that cannot be looked at for another reason than not being there; no engine starts (exit 1, `serve` too). A home of this account that others can write and that holds no `engine.json` is used, and tightened to 0700. A port in use fails with one sentence naming the port and `--port` | 0 on clean shutdown or when an engine is already running, 1 on startup failure |
+| `taskville serve --headless [--port N] [--verbose]` | Runs the engine in the foreground on `127.0.0.1` (any other host is refused); creates home, DB, token, the built-in Unsorted project on first run; rebuilds stale projections before listening; prints the one-time browser pairing URL `http://127.0.0.1:<port>/#pair=<code>` and that it is valid for 10 minutes. Without a terminal on stdout, JSON log lines go to stderr; on a terminal it is quiet like `start` (log file, `--verbose`). Writes `<home>/engine.json` (one line, `{url, pid, startedAt, keyListener, proof}`, 0600; `proof` is this start's key, 32 random bytes in base64url, never logged or printed) once listening and removes it on clean shutdown, as `start` does. Reports a live engine instead of starting a second one | 0 on clean shutdown (SIGINT/SIGTERM), 1 on startup failure |
 | `taskville project add --name <name> [--id <id>] [--root <dir>]...` | Adds a project (FR-011) through `POST /v1/projects`; `--root` repeats; relative roots are resolved to absolute paths | 0 ok, 2 project exists, 3 unreachable, 5 auth failure |
 | `taskville project list` | One line per project: id, name, roots, head; Unsorted is always listed | 0 ok, 3 unreachable, 5 auth failure |
 | `taskville status --project <id> [--all]` | Indented tree (FR-012, below) | 0 ok, 2 unknown project, 3 unreachable, 5 auth failure |
@@ -21,15 +32,165 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville events follow --project <id> [--after N]` | Streams envelopes; on `resnapshot`, takes a new snapshot and continues; prints the cursor it resumes from | 0 on SIGINT, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville events follow --all [--json]` | M11.11. Streams every project on one connection (`view=city`), starting at each project's current head; takes neither `--project` nor `--after`. Output below | 0 on SIGINT, 1 engine too old, 3 unreachable or not recorded in the home, 5 auth failure |
 | `taskville requests [--project <id>] [--all]` | Read-only list of pending requests (FR-018), below | 0 ok, 2 unknown project, 3 unreachable, 5 auth failure |
+| `taskville watch on [--relay <url>] [--yes]` | M12.05. Shares the watch-only live view, below. Shows where to and the exact bytes, asks (No is the default), then publishes in the foreground until Ctrl-C (also SIGTERM, SIGHUP) or `watch off`. The relay is `http://127.0.0.1:4790` unless told; `--relay` takes a relay on this computer or one elsewhere over TLS, below | 0 ended, 1 declined, no terminal without `--yes`, one is running or still ending, or the engine does not say that it shows the sharing, 3 engine unreachable, 5 no usable rig key, a pass with a relay on this computer, or refused by the relay, 130 stopped at a question (nothing is shared) |
+| `taskville watch off` | M12.05. Ends the sharing from any terminal, whether or not the relay answers, within a few seconds. When nothing is shared it says so | 0, 1 the lock cannot be removed (sharing is still on) |
+| `taskville watch status` | M12.05. On or off, since when, where to, whether the relay takes it, what was sent last and when, and each problem with what to do. Reads files of the home only, so it works while the engine is down | 0 |
+| `taskville watch name [(--project <id> \| --sessions) --name <name>]` | M12.05. Lists the names the others see, or sets one for a project or for the main sessions | 0 ok, 1 a name that may not be sent, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville unpair` | Revokes every paired browser session (`POST /v1/pairing/revoke`) and prints the count | 0 ok, 3 unreachable, 5 auth failure |
 | `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
 | `taskville uninstall claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | Removes only the hook entries install wrote, recognized by their exact command. Restores the original byte for byte from `<settings>.taskville-backup` when nothing else changed since install, and otherwise rewrites the file without Taskville's entries. Leaves the shim copy in place | 0 ok or not installed, 1 refused or declined |
-| `taskville init [--name <name>] [--yes] [--no-hooks]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later | 0 ok, 1 not a Git repository, 3 unreachable or 5 auth failure (points at `taskville start`) |
+| `taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later. `--ask-first` (M13.05): the new project is part of what is shown and asked for, and a no, or nobody to ask, writes nothing at all and exits 1 (with `--yes` it shows everything first and then writes) | 0 ok, 1 not a Git repository or, with `--ask-first`, declined, 3 unreachable or 5 auth failure (points at `taskville start`) |
 | `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL | 0 no check failed, 1 any failed |
 | `taskville demo [start] [--project <id>] [--seed <n>] [--pace <pace>] [--speed <x>] [--duration <sim-time>]` | Runs the seeded producer against the engine; `--speed` multiplies the virtual clock. `--project` defaults to `unsorted`; `--seed` defaults to a random safe integer, printed as `Demo seed <n>` (batches carry sourceId `demo:<seed>`, so the printed seed reproduces the run). `demo` alone or with only options runs `demo start`; an unknown subcommand exits 1 | 0 when duration ends or SIGINT, 2 unknown project, 3 unreachable |
 | `taskville demo run --seed <n> --duration <sim-time> --offline [--pace <pace>]` | Runs the scenario through the reducer in-process without an engine and prints the final `stateHash` (determinism check) | 0 |
 
 Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host).
+
+## Windows
+
+The engine does not run on Windows itself yet (inside WSL2 the rules for Linux apply). Windows
+has no file modes, so Taskville cannot check that only your account may open its token and
+settings files. `start` and `serve` make and build nothing and exit 1 with:
+
+> Taskville does not run on Windows itself yet: Windows has no file modes, so it cannot check that only your account may open its token and settings files. Run it inside WSL2.
+
+With the same sentence, no rig key is stored or read, `watch on` ends at once, and a `config.json`
+is refused.
+
+Folders follow the rules of Windows wherever two are compared (which project a session belongs
+to, `init`, `doctor`, `import`):
+
+- The case of the letters and the kind of slash do not matter, and only whole folder names count.
+  `\\?\C:\...` is the same folder as `C:\...`. A path that starts with one `/` keeps the rules of
+  Linux.
+- A folder that is not certain matches nothing: drive-relative (`C:foo`), no drive, a device or
+  volume path, a name that ends in a dot or a space, a colon after the drive, a character Windows
+  allows in no name (`< > " | ? *`), and `.`, `..` or `/` behind `\\?\`.
+- A network folder that a hook, a transcript or a request names is looked up on disk only when its
+  text places it under a configured root: looking it up signs in to the server it names. A short
+  name such as `LONGNA~1` is looked up before the text decides.
+- `project add --root` resolves what was typed from the folder the command was typed in; a path
+  typed whole is also judged as typed. A root that could never match exits 1 with "--root number
+  `<n>` cannot be matched against the folder of a session; name a folder on a drive or a network
+  share, without a name ending in a dot or a space". The argument is not repeated.
+- A root that starts with a drive is kept and judged with `\`, however it was typed. Where the
+  secret filter would mask part of it, the project is refused with "The project root looks like it
+  contains a secret: a folder name in it" and then "looks like a key or a password. Rename that
+  folder." or "is long (20 characters or more) and looks random, as a key does. Rename that
+  folder." The name is not repeated.
+
+## `watch`
+
+What may be sent is the safe list of `packages/protocol/src/watch.ts`; nothing else leaves the
+engine. `watch` reads the engine found in `<home>/engine.json`, as an observer and under the CLI
+token; `--url` is not used. The publisher never counts as somebody who could answer a permission
+prompt.
+
+### Where it may send
+
+The relay is `http://127.0.0.1:<port>` or `http://[::1]:<port>` on this computer, or
+`https://<name>` with an optional port elsewhere. The text is matched as written. Every other form
+is refused in one sentence that does not repeat it: any other `http` or scheme; user info, a path
+(a single trailing slash too), a query or a fragment; over `https` an IP address in any spelling,
+`localhost` or a name under it, a name of one label or ending in a dot, anything that is not
+printable ASCII and a punycode (`xn--`) label. Upper case in an `https` address is taken and
+lowered, and the port 443 is left out: only that form is shown, kept, compared and sent to. The
+engine's own address is refused.
+
+Over `https` the relay's certificate and name are checked against Node's authorities, with TLS 1.2
+or newer, before the first byte of each request; no session is taken up again. Neither
+`NODE_TLS_REJECT_UNAUTHORIZED` nor a flag for older versions changes that, and no option of
+Taskville does. `NODE_EXTRA_CA_CERTS` and Node's other ways of naming authorities are Node's own
+and count as they do for any program: an authority added that way is trusted. No redirect is
+followed, and no proxy is used, also with the proxy variables or `NODE_USE_ENV_PROXY` set. Of an
+answer only the status and `Retry-After` are read.
+
+Where nothing left the computer (no connection, or over `https` a certificate that is not
+accepted), `status` says that nothing is sent (`relay_unreachable`). Where a request had left and
+no answer came, the relay may have taken it: it says that this could not be confirmed
+(`relay_unconfirmed`). Both are tried again. What `status` shows as last sent is the last bytes
+the relay confirmed.
+
+To a relay elsewhere a change goes out at most every 4 seconds, on marks 4 seconds apart, and the
+newest state wins; on this computer it is at most every quarter second. Unchanged bytes go again
+15 seconds after the last send, either way. `watch on`, before it asks, and `watch status` say
+"This leaves your computer" with the address of a relay elsewhere.
+
+### What is shown and asked
+
+`watch on` prints, before anything is sent: the relay's address, for each project the name the
+others will see beside the engine's own name and ID and whether that name was chosen, the name of
+the main sessions, and on one line the exact bytes of the state as it is now, made by the code that
+sends it. Then it asks; only `y` or `yes` typed after the question counts, and what was typed
+before it is thrown away. Unless `--yes` is given (as for `install`), it sends nothing where
+standard input is no terminal, or standard output is none. Ctrl-C, SIGTERM or SIGHUP at a
+question, or before it, prints "Nothing is shared." and exits 130.
+
+The rig's key, made at the relay by `relay add`, is never an argument or an environment variable.
+Where `<home>/watch-key` is missing, `watch on` asks for it without showing it, or reads one line
+of standard input where that is no terminal (with `--yes`), and stores it with mode 0600. The
+question names the relay it will be kept for. To use another key with the same relay, remove the
+file. While `NODE_DEBUG` is set, a key is not asked for: Node's debug output would write out what
+is typed or piped. `watch on` says so and exits 5 before it reads anything; with a key already
+stored for the relay it goes on.
+
+The key and the pass belong to that relay. Its address is the second line of `<home>/watch-key`,
+in its one spelling (above). Every start of the publisher reads it, also with `--yes`, and refuses
+another address before anything connects, naming both. `watch on` then says so in one sentence and
+asks for the line of the new relay, which takes the old one's place; where none comes, the file
+stays as it was and nothing is sent. A file without a second line, as older versions wrote it,
+counts for a relay on this computer only. A file whose second line cannot be read is refused.
+`watch off` leaves the file.
+
+The line is the key alone (`tvw_` and 43 characters), or the key and a pass for machines (a
+Cloudflare Access service token) in one: `tvw_<43>,<client id>,<client secret>`, where the ID is
+32 hex digits and `.access` and the secret 64 hex digits, lower case. Anything else is refused
+and not repeated. With a pass, each request also carries `CF-Access-Client-Id` and
+`CF-Access-Client-Secret`. A line with a pass is for a relay over `https` only: with a relay on
+this computer `watch on` refuses it, stores nothing that was just typed and sends nothing. Key and
+pass appear in no output, log, error or state file, also not with `NODE_DEBUG` set.
+
+The edge in front of a hosted relay turns a rig without a good pass away with 403 or a redirect to
+its sign-in page, and the relay answers 403 where it is set up for another address. From a relay elsewhere either is reported as the relay's front having refused
+this computer (`front_refused`), apart from a refused rig key (401). Sharing stays on and tries
+again with the usual growing pause, 15 seconds at most. After 10 such refusals in a row it tries
+once every 5 minutes, until something else is answered; one other answer brings the usual pace
+back, and a try that gets no answer changes nothing. `status` says since when the front has
+refused. So to cancel a rig, cancel its key first, and its pass once the rig has stopped: a refused
+key stops it at once, a refused pass only slows it. A front that answers 401 for a bad pass makes
+the rig stop with the words for a refused key, so the front must answer 403 or a redirect for a
+bad pass.
+
+One publisher runs per home. It holds `<home>/watch.lock` and keeps `<home>/watch-state.json`
+(mode 0600): process number, since when, where to, the engine, the relay's last answer, the last
+bytes the relay took and when, and the problems; never the key. Something is shared while the lock
+and the state are one live process's and the state was renewed in the last 10 s (a state dated
+10 s or more ahead of the clock counts as not renewed). The lock, the state and the names count only as plain
+files of this user that nobody else can read or write. The engine reads the lock and the state for
+`GET /health` (`"sharing": { "since": "<time>", "run": "<id>" }`, absent otherwise), and the local
+page shows "Shared" from that. `watch off` removes the lock, so nothing more is sent from then on.
+Nothing about sharing goes into the event log or to the relay, and no credential gains a right.
+Sharing does not start again by itself after a restart of the computer.
+
+A state is sent only while the engine's `/health` names this very run (`run`): the publisher asks
+once a second and after each new stream to the engine, and waits 5 s at most for an answer. A yes
+holds for 2.5 s. No answer, no `sharing` or another run's holds every send, and `status` says so. Where the engine
+does not name the run at the start (an older build, or one that serves another home), `watch on`
+sends nothing, no goodbye either, and says to restart the engine. When it is on, it says to reload
+a Taskville page that is already open, or that the engine has no web client. A `watch on` that
+follows `watch off` waits for the one that was turned off to end, 6 s at most.
+
+`watch name` keeps the names in `<home>/watch-names.json` (mode 0600). A name has 1 to 24
+characters that can all be seen; it is checked when it is set. A running publisher takes a new
+name by itself, without going offline. A project without a chosen name is shown as "Project" and a
+number, the main sessions as "Session". The engine's names of projects appear in the terminal of
+`watch on` and `watch name` only, and are never sent. Nothing else that the program at the
+engine's address answers is repeated: an error or an unreadable answer gives a fixed sentence.
+
+`status --json` prints `{ "sharing", "since"?, "relay"?, "answer"?, "refusedSince"?,
+"sent"?: { "at", "body" },
+"problems": [{ "code", "message" }] }`. After a publisher that was not ended by `off` or a signal
+(a crash, `kill -9`, a refused key), `status` says off and what it last sent.
 
 ## `events follow --all` output
 

@@ -1,5 +1,7 @@
 import {
   type ReactNode,
+  useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -16,10 +18,11 @@ import type { ProjectsSource } from "../../wiring/agentWords.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
+import { Page } from "../page.ts";
 import { WaitingCount } from "./counts.tsx";
 import { useCovered } from "./covered.ts";
 import { CardFace } from "./faces.tsx";
-import { useFrames } from "./frame.ts";
+import { useFrames, useResized } from "./frame.ts";
 import { useCardList, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
 import { askers } from "./marks.ts";
@@ -49,12 +52,20 @@ export interface ReadingProps
 /** How often the ages move on. */
 const TICK_MS = 1000;
 const nothing = () => {};
+const unfollowed = () => () => {};
+const untroubled = () => false;
 
 export function Reading(props: ReadingProps) {
   const { size, alone, store, projects, connectionOf, selection, mode, recent } = props;
   const { surface, anchors } = props;
   const { settingsOpen = false } = props;
   const { selectedId } = selection;
+  // A fed page that hears nothing does not say that nobody needs anything.
+  const page = useContext(Page);
+  const deaf = useSyncExternalStore(
+    page?.troubled.subscribe ?? unfollowed,
+    page?.troubled.getSnapshot ?? untroubled,
+  );
   const { rows, breakTime, listed } = useCardList({
     store,
     projects,
@@ -104,7 +115,13 @@ export function Reading(props: ReadingProps) {
   const asking = alone ? [] : askers(cards);
   const layer = useRef<HTMLDivElement>(null);
   const draw = useRef(() => {});
-  useFrames(anchors, layer, draw);
+  const measured = useFrames(anchors, layer, draw);
+  const watch = useResized(
+    useCallback(() => {
+      measured.current.mark = undefined;
+      draw.current();
+    }, [measured]),
+  );
   useLayoutEffect(() => {
     draw.current = () => {
       const view = anchors.getViewport();
@@ -114,13 +131,13 @@ export function Reading(props: ReadingProps) {
         const found = person(anchors, row.id, row.urgent);
         if (found !== undefined) people.set(row.id, found);
       }
-      writeMarks(layer.current, asking, people, view);
+      writeMarks(layer.current, asking, people, view, measured.current);
     };
     draw.current();
   });
   const marks = (
     <div ref={layer} className={`${styles.layer} ${styles.small}`}>
-      <Marks asking={asking} />
+      <Marks asking={asking} watch={watch} />
     </div>
   );
   // Who has a row or a slot here has a card: the city's signs give way to it.
@@ -183,7 +200,7 @@ export function Reading(props: ReadingProps) {
         >
           <div className={styles.slots} data-testid="compact-slots">
             {requests.slice(0, 2).map((card) => face(card))}
-            {requests.length === 0 && <p className={styles.quiet}>Nothing needs you</p>}
+            {requests.length === 0 && !deaf && <p className={styles.quiet}>Nothing needs you</p>}
           </div>
           <div className={styles.foot}>
             <div className={styles.change}>{recent}</div>
@@ -220,6 +237,7 @@ export function Reading(props: ReadingProps) {
         {undrawn}
         {waiting}
         {cards.map((card) => face(card))}
+        {page !== undefined && <page.More />}
         {recent}
       </div>
     </>

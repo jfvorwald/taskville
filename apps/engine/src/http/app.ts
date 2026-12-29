@@ -13,6 +13,7 @@ import {
   hostCheck,
   noStore,
   originCheck,
+  prove,
   requireCredential,
   requireOrigin,
   requireScope,
@@ -38,6 +39,13 @@ export interface AppOptions {
   version?: string;
   /** Reported on /health. Without it the dev identity. */
   release?: ReleaseIdentity;
+  /**
+   * Since when this computer is shared with others (`taskville watch`, M12.05), or undefined.
+   * Asked for each /health, which the local page reads to show it.
+   */
+  sharing?: () => { since: string; run: string } | undefined;
+  /** The key of this start's `engine.json`, proved to whoever challenges `/health` (M13.04). */
+  proof?: string;
 }
 
 const PAIRING_EXCHANGE = "/v1/pairing";
@@ -72,6 +80,10 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
   app.use(secureHeaders({ strictTransportSecurity: false }));
   app.use(hostCheck(new Set([`127.0.0.1:${port}`, `localhost:${port}`])));
   app.use(originCheck(new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`])));
+  // After the Host and Origin checks, and before the credential: also a caller with none is shown.
+  if (options.proof !== undefined) {
+    app.on("GET", "/health", prove(options.proof, `http://127.0.0.1:${port}`));
+  }
   app.use(authenticate({ cliToken, bridgeToken, pairing }));
   app.use("/v1/*", noStore, requireCredential(PUBLIC_ROUTES));
   app.use("/health", noStore);
@@ -79,6 +91,7 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
   app.get("/health", requireScope("read"), (c) => {
     const storage = options.health?.();
     const healthy = storage === undefined || storage.db === "ok";
+    const shared = options.sharing?.();
     return c.json(
       {
         status: healthy ? "ok" : "error",
@@ -86,6 +99,8 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
         uptimeSeconds: Math.floor(process.uptime()),
         ...(options.version === undefined ? {} : { version: options.version }),
         release: options.release ?? devRelease(options.version ?? "0.0.0"),
+        // By name: nothing else of what the publisher keeps belongs here.
+        ...(shared === undefined ? {} : { sharing: { since: shared.since, run: shared.run } }),
       },
       healthy ? 200 : 503,
     );

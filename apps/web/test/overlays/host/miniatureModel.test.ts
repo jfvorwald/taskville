@@ -82,6 +82,38 @@ describe("createCardModel", () => {
   });
 });
 
+// M11.50: a card cuts the name before what tells it apart, so it has to know where that begins.
+describe("the sign that tells a card's name apart", () => {
+  const emit = eventLog("p");
+  const session = (id: string, folder: string) => [
+    register(emit, id),
+    emit("session.started", { workingDirectory: `/w/${folder}` }, { agentId: id, sessionId: id }),
+  ];
+  const state = [...session("a", "red integration"), ...session("b", "blue integration")]
+    .map((e) =>
+      e.type === "agent.registered" ? { ...e, payload: { ...e.payload, displayName: "Ada" } } : e,
+    )
+    .reduce(reduce, initialState("p"));
+  const projects = [{ projectId: "p", name: "Kite Fen", state, attention: [] }];
+  const card = (name: string) =>
+    createCardModel()(input({ projects, rows: [{ ...(rows[0] as MovementLabel), name }] }))[0];
+
+  it("is the whole folder, without the time that stands apart", () => {
+    expect(card("Ada red integration")).toMatchObject({ sign: "red integration" });
+    expect(card("Ada red integration 11:55")).toMatchObject({
+      name: "Ada red integration",
+      sign: "red integration",
+      time: "11:55",
+    });
+  });
+
+  it("is absent where the name is not followed by one", () => {
+    for (const name of ["Ada", "Session 3", "Adam red integration"]) {
+      expect(card(name)?.sign, name).toBeUndefined();
+    }
+  });
+});
+
 describe("what a request card offers (the review card's own rules)", () => {
   /** One agent with one open request, as a source told it. */
   const asking = (request: Record<string, unknown>, sourceId = "claude-code"): DescribedProject => {

@@ -15,11 +15,15 @@
     "perf": "node tests/perf/run.ts",
     "perf:unit": "node --test tests/perf/",
     "release": "node scripts/release/src/main.ts",
+    "release:watch": "node scripts/release/src/watch-main.ts",
     "test:release": "vitest run --root scripts/release",
     "test:release:install": "node tests/e2e/release/clean-install.ts",
+    "rehearse:watch": "exec node tests/e2e/watch/main.ts",
     "bootstrap": "node scripts/bootstrap/src/main.ts",
     "retro": "node scripts/retro/src/main.ts",
     "taskville": "node --max-semi-space-size=8 apps/cli/src/main.ts",
+    "desktop": "node apps/desktop/scripts/desktop.ts",
+    "test:desktop": "node apps/desktop/scripts/test.ts",
     "test:e2e:web": "VITE_TV_TEST_HOOKS=1 pnpm --filter @taskville/web exec vite build && pnpm --filter @taskville/web exec playwright test -c ../../tests/e2e/web/playwright.config.ts"
   },
   "devDependencies": {

@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { Logger } from "pino";
 import type { PairingStore } from "../auth/pairing.ts";
+import { engineProof, PROOF_BYTES } from "../auth/proof.ts";
 import { allows, type CredentialKind, type Scope } from "../auth/scopes.ts";
 import { safeEqual } from "../auth/secrets.ts";
 import { apiError } from "./errors.ts";
@@ -10,11 +11,14 @@ export type AppEnv = { Variables: { credential: CredentialKind | null } };
 const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const BEARER = /^Bearer\s+(\S+)$/i;
 
-/** One structured line per request. Logs method, path (no query), status and duration only. */
+/** One structured line per request, less a `/health` that is well. Logs method, path (no query), status and duration only. */
 export function accessLog(logger: Logger): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const started = performance.now();
     await next();
+    // The page asks every few seconds, and `taskville watch` every second: only a /health that is
+    // not well is worth a line.
+    if (c.req.path === "/health" && c.res.status === 200) return;
     logger.info(
       {
         method: c.req.method,
@@ -124,6 +128,17 @@ export function requireScope(scope: Scope): MiddlewareHandler<AppEnv> {
       return apiError(c, 403, "credential_not_allowed", "This credential cannot use this route");
     }
     return next();
+  };
+}
+
+/** Adds `Taskville-Proof` to whatever is answered to a challenge; one of another form is ignored. */
+export function prove(key: string, origin: string): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    await next();
+    const challenge = c.req.header("taskville-challenge");
+    if (challenge !== undefined && PROOF_BYTES.test(challenge)) {
+      c.res.headers.set("Taskville-Proof", engineProof(key, origin, challenge));
+    }
   };
 }
 

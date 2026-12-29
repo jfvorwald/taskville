@@ -2,6 +2,7 @@ import { testRunOf } from "../../../../packages/adapters/src/claude-code/core/ac
 import type { Activity } from "../../../../packages/protocol/src/index.ts";
 import { INPUT_PREVIEW_MAX_CHARS } from "../../../../packages/protocol/src/index.ts";
 import { type Surface, withholds } from "./capabilities.ts";
+import type { Untold } from "./citySource.ts";
 import type { ScopedAgent } from "./cityTypes.ts";
 import {
   type Attention,
@@ -287,6 +288,9 @@ export const setAside = (
 /** How a request whose agent was guessed is said to need the viewer. */
 export const GUESSED_NEED = "Possibly needs you";
 
+/** How a request is said to need the viewer where nobody was told what it asks. */
+const NEED = "Needs you";
+
 /** Ends the line of a request when nothing can be read from its recorded input. */
 export const INPUT_UNKNOWN = " · Input unknown";
 
@@ -294,15 +298,18 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   const [first] = [...agent.requests].sort(
     (a, b) => compareTimestamps(a.openedAt, b.openedAt) || (a.id < b.id ? -1 : 1),
   ) as [PendingRequest];
+  // Of a request a source was told only that there is one, neither kind nor input is said.
+  const { untold } = first as PendingRequest & Untold;
   const need = first.kind === "permission" ? "Permission needed" : "Answer needed";
-  const input = options.privacy ? undefined : requestInput(first, options);
+  const input = untold || options.privacy ? undefined : requestInput(first, options);
   const operation = input === undefined ? INPUT_UNKNOWN : ` · ${input}`;
   const line = options.privacy ? need : `${need}${operation}`;
   const guessed = first.heuristic === true;
+  const told = guessed ? `${GUESSED_NEED} · ${line}` : line;
   return {
     state: "needs_you",
     input: guessed ? undefined : input,
-    line: guessed ? `${GUESSED_NEED} · ${line}` : line,
+    line: untold ? (guessed ? GUESSED_NEED : NEED) : told,
     guessed,
     object: true,
     waitedMs: Math.max(0, options.now - Date.parse(first.openedAt)),
@@ -317,6 +324,8 @@ const failureWords = (reason: string | undefined, privacy: boolean): string => {
 };
 
 function running(call: CalledWith, options: DescriptionOptions): Doing {
+  // A source that was told only that somebody works.
+  if ((call as CalledWith & Untold).untold) return { state: "working", line: "Working" };
   const { privacy } = options;
   const category = categoryOf(call.toolName);
   const quote = privacy ? undefined : localQuote(call.summary);
@@ -607,7 +616,7 @@ function happened(change: Change, options: DescriptionOptions): string {
 }
 
 /** One line about one change: project, who, what and how long ago. Git is credited to nobody. */
-export function describeChange(change: Change, options: DescriptionOptions): string {
+export function changeParts(change: Change, options: DescriptionOptions) {
   const { privacy, identities } = options;
   const project = (): string | undefined => {
     if (!privacy) return shownName(options.projectName, 48);
@@ -628,7 +637,13 @@ export function describeChange(change: Change, options: DescriptionOptions): str
       ? `Possibly ${name}`
       : name;
   };
-  return joined(project(), who(), what, age(options.now, change.receivedAt));
+  return { who: joined(project(), who()), what, age: age(options.now, change.receivedAt) };
+}
+
+/** The whole sentence of one recent change. */
+export function describeChange(change: Change, options: DescriptionOptions): string {
+  const { who, what, age } = changeParts(change, options);
+  return joined(who, what, age);
 }
 
 /** The shortest time an ambient sentence stays before the next one may replace it. */

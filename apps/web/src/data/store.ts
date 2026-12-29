@@ -51,6 +51,9 @@ export interface DataState {
   cursor: number;
   connection: Connection;
   error: SyncError | null;
+  /** Kept by the city's store of one project: while that is not live, until when it was last known
+   * to be up to date (M11.45). */
+  knownAt?: number | undefined;
   agents: readonly Agent[];
   attention: readonly Attention[];
   counts: AttentionCounts;
@@ -95,6 +98,7 @@ function fresh(projectId: string | null) {
     cursor: 0,
     connection: "connecting" as Connection,
     error: null,
+    knownAt: undefined,
     agents: NO_AGENTS,
     attention: NO_ATTENTION,
     counts: NO_COUNTS,

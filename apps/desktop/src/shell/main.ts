@@ -1,0 +1,453 @@
+// Taskville's desktop app: a window around the page the engine serves (docs/tasks/M13.04.md,
+// specs/001-headless-foundation/contracts/desktop.md). `pnpm desktop` starts it.
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
+import { resolveHome } from "@taskville/engine/src/config/home.ts";
+import { app, type BrowserWindow, Menu, screen, session } from "electron";
+import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
+import { lookOrigin } from "../rules/launch.ts";
+import { type PairingLink, parsePairingLink } from "../rules/link.ts";
+import { type PageState, whyNotPaired } from "../rules/page.ts";
+import { LEAST, placeWindow } from "../rules/place.ts";
+import {
+  createRecordRule,
+  ENGINE_CHANGED,
+  homeStore,
+  LINK_STORE,
+  OLD_ENGINE,
+  RECORD_NOT_LIVE,
+  RECORD_UNPROVEN,
+} from "../rules/record.ts";
+import {
+  linkFor,
+  loadSettings,
+  type Settings,
+  saveSettings,
+  withLink,
+  withoutLink,
+} from "../rules/settings.ts";
+import { createCityWindow, loadCity, lockCitySession, readPage } from "./city.ts";
+import { type OwnEngine, startOwnEngine } from "./own-engine.ts";
+import { createPageWindow, loadPage, type Page, servePage } from "./page.ts";
+
+const { values: flags } = parseArgs({
+  args: process.argv.slice(1),
+  strict: false,
+  options: { home: { type: "string" }, port: { type: "string" } },
+});
+const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+const home = resolveHome({ flag: text(flags.home), env: process.env, cwd: process.cwd() });
+const portFlag = text(flags.port);
+const HOME_STORE = homeStore(home);
+
+/** Whatever is printed may repeat an address, so a link is cut out of it. */
+const redact = (message: string) => message.replace(/#pair=[^\s'"]+/g, "#pair=...");
+// Electron puts the address of a failed load into a warning, and it may carry the code.
+process.removeAllListeners("warning");
+process.on("warning", (warning) => console.warn(redact(`${warning.name}: ${warning.message}`)));
+
+let settings: Settings = {};
+let settingsFile = "";
+/** The window the person sees. */
+let shown: BrowserWindow | undefined;
+/** The city that `shown` or a window on its way shows. */
+let origin = "";
+let own: OwnEngine | undefined;
+/** Addresses the link store sends nothing to, until what it keeps of them is gone. */
+const turnedAway = new Set<string>();
+/** The link store's windows and the address of each, until their pages are gone. */
+const linkPages = new Map<BrowserWindow, { at: string; gone: Promise<void> }>();
+/** The kinds of step that requests have asked for and that have not begun. */
+const waiting = new Set<string>();
+let quitting = false;
+/** The address the home records. A home that is not read may name any: the saved link's then. */
+function homeAddress(): string | undefined {
+  const found = readRecord(home);
+  if (found !== undefined && "refused" in found) return linkFor(settings, HOME_STORE);
+  return found?.origin;
+}
+
+const record = createRecordRule({
+  read: () => readRecord(home),
+  runs: (pid) => processRuns(pid),
+  proves: async (found) => (await proves(found)) === "proved",
+});
+
+/** Whatever changes what the window shows runs one after another. */
+let work: Promise<unknown> = Promise.resolve();
+function queued<T>(step: () => Promise<T>): Promise<T> {
+  const done = work.then(step);
+  work = done.catch((error: unknown) => {
+    console.error(redact(`taskville desktop: ${String(error)}`));
+  });
+  return done;
+}
+
+function remember(): void {
+  if (shown !== undefined && !shown.isDestroyed()) {
+    settings.window = shown.getNormalBounds();
+    settings.maximized = shown.isMaximized();
+  }
+  // A full disk must not stop a window from changing or the app from quitting.
+  try {
+    saveSettings(settingsFile, settings);
+  } catch (error) {
+    console.error(`taskville desktop: the settings were not saved: ${(error as Error).message}`);
+  }
+}
+
+function windowOptions(): Electron.BrowserWindowConstructorOptions {
+  const primary = screen.getPrimaryDisplay();
+  const screens = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)];
+  const at = shown === undefined ? settings.window : shown.getNormalBounds();
+  return {
+    ...placeWindow(
+      at,
+      screens.map((display) => display.workArea),
+    ),
+    minWidth: LEAST.width,
+    minHeight: LEAST.height,
+    backgroundColor: "#11141a",
+  };
+}
+
+/** Puts `window` in front of the person in place of the one before it. */
+function reveal(window: BrowserWindow): void {
+  if (window === shown) return;
+  const before = shown;
+  if (before !== undefined) remember();
+  shown = window;
+  let pending: NodeJS.Timeout | undefined;
+  const moved = () => {
+    clearTimeout(pending);
+    pending = setTimeout(remember, 500);
+  };
+  window.on("resize", moved);
+  window.on("move", moved);
+  // Closing ends the app. M13.06 keeps it running in the tray from here.
+  window.on("close", () => {
+    clearTimeout(pending);
+    remember();
+    app.quit();
+  });
+  window.on("closed", () => clearTimeout(pending));
+  if (settings.maximized === true) window.maximize();
+  window.show();
+  before?.destroy();
+}
+
+let pageWindow: BrowserWindow | undefined;
+
+async function showPage(page: Page): Promise<void> {
+  if (pageWindow === undefined || pageWindow.isDestroyed()) {
+    pageWindow = createPageWindow(windowOptions());
+  }
+  await loadPage(pageWindow, page);
+  reveal(pageWindow);
+}
+
+/** Loads the engine's page in `store`, with the link if one is given, and shows it if paired. */
+async function showCity(at: string, store: string, link?: string): Promise<PageState> {
+  const before = origin;
+  origin = at;
+  const window = createCityWindow(at, store, windowOptions());
+  if (store === LINK_STORE) {
+    const gone = new Promise<void>((done) => window.webContents.once("destroyed", () => done()));
+    linkPages.set(window, { at, gone });
+    void gone.then(() => linkPages.delete(window));
+  }
+  const state = await loadCity(window, link ?? `${at}/`).catch((error: unknown) => {
+    window.destroy();
+    origin = before;
+    throw error;
+  });
+  if (state === "paired") reveal(window);
+  else {
+    window.destroy();
+    origin = before;
+  }
+  return state;
+}
+
+/**
+ * Shows the city of `link`. A pairing that still holds is used as it is; the link goes only to a
+ * Taskville page that says it has no session.
+ */
+async function pairWith(link: PairingLink, store: string): Promise<PageState> {
+  const kept = await showCity(link.origin, store);
+  if (kept !== "unpaired") return kept;
+  return showCity(link.origin, store, link.url);
+}
+
+/**
+ * The home records the engine at `at`: its record finds it from now on, so a saved link to it goes,
+ * and with it whatever the link store holds of that address.
+ */
+async function dropLink(at: string | undefined): Promise<void> {
+  if (at === undefined) return;
+  const kept = withoutLink(settings, HOME_STORE, at);
+  if (kept !== settings) {
+    settings = kept;
+    remember();
+  }
+  turnedAway.add(at);
+  // A page holds its session in memory too: it is gone before what is stored of it.
+  for (const [window, page] of linkPages) {
+    if (page.at !== at) continue;
+    if (window === shown) await showPage({ state: "looking" });
+    else if (!window.isDestroyed()) window.destroy();
+    await page.gone;
+  }
+  await session.fromPartition(LINK_STORE).clearStorageData({ origin: at });
+  turnedAway.delete(at);
+}
+
+/** `liveEngine`, and whatever the home names meanwhile loses its link: it is the home's. */
+const lookHome = () =>
+  lookAtHome({ names: homeAddress, live: () => liveEngine(home), drop: dropLink });
+
+/**
+ * After a load from the link store, whatever came of it: a record may name the address by now, or
+ * the home be refused. Then the link and what it left go, and an engine is chosen again.
+ */
+async function takenByHome(at: string): Promise<boolean> {
+  if (!turnedAway.has(at) && record.leaves(at)) return false;
+  await dropLink(at);
+  await decide();
+  return true;
+}
+
+async function stopOwn(): Promise<void> {
+  const engine = own;
+  own = undefined;
+  await engine?.stop();
+}
+
+/** Says that the app's own engine stopped, if that is still so of what is in front. */
+async function sayStopped(engine: OwnEngine): Promise<void> {
+  if (!saysStopped(engine, own, shown === pageWindow ? undefined : origin)) return;
+  own = undefined;
+  await showPage({ state: "stopped" });
+}
+
+async function startAndShow(): Promise<void> {
+  const slow = setTimeout(() => void showPage({ state: "starting" }), 800);
+  try {
+    const engine: OwnEngine = await startOwnEngine(
+      ["--home", home, ...(portFlag === undefined ? [] : ["--port", portFlag])],
+      () => {
+        // Ctrl-C in the terminal reaches the engine as well as the app.
+        if (!quitting) void queued(() => sayStopped(engine));
+      },
+    );
+    own = engine;
+  } catch (error) {
+    clearTimeout(slow);
+    // Another start may have won: then there is an engine to show after all.
+    if ((await lookHome()) !== undefined) return decide();
+    return showPage({ state: "failed", message: (error as Error).message });
+  }
+  clearTimeout(slow);
+  // Started and not yet paired: whatever comes of the next steps, it stays only if its city shows.
+  let state: PageState | undefined;
+  try {
+    // Whatever a link left of this address, and the link, goes before the app's own engine pairs.
+    await dropLink(own.link.origin);
+    // The engine wrote its record before it printed the link.
+    state = await pairWith(own.link, HOME_STORE);
+  } finally {
+    if (state !== "paired") await stopOwn();
+  }
+  if (state === "paired") return;
+  await showPage({
+    state: "failed",
+    message: `The engine started, but its page did not pair. ${whyNotPaired(state)}`,
+  });
+}
+
+/** Runs a step that shows something: where it fails, that is said, and nothing is loaded. */
+const orSay = (step: () => Promise<void>): Promise<void> =>
+  step().catch((error: unknown) =>
+    showPage({ state: "problem", message: redact(`Nothing was loaded. ${String(error)}`) }),
+  );
+
+const decide = (again = 0): Promise<void> => orSay(() => choose(again));
+
+/** Which engine to show, and shows it. */
+async function choose(again: number): Promise<void> {
+  await stopOwn();
+  await dropLink(homeAddress());
+  for (const at of turnedAway) await dropLink(at);
+  const choice = await chooseEngine({
+    recorded: lookHome,
+    remembered: () => linkFor(settings, HOME_STORE),
+    fallback: lookOrigin(home, portFlag),
+    answers: answersAsTaskville,
+  });
+  if (choice.kind === "refused") return showPage({ state: "problem", message: choice.why });
+  if (choice.kind === "old") return showPage({ state: "problem", message: OLD_ENGINE });
+  if (choice.kind === "start") return startAndShow();
+  if (choice.kind === "ask") return showPage({ state: "ask" });
+  const state = await showCity(choice.origin, choice.recorded ? HOME_STORE : LINK_STORE);
+  if (!choice.recorded && (await takenByHome(choice.origin))) return;
+  if (state === "paired") return;
+  // The record went before the page was loaded: look for the engine again.
+  if (choice.recorded && again < 2 && !record.live(choice.origin)) return decide(again + 1);
+  // Nothing was sent: the record no longer names a start that proves itself.
+  if (choice.recorded && !(await record.allows(choice.origin))) {
+    return showPage({ state: "problem", message: ENGINE_CHANGED });
+  }
+  // Only a page that says it holds no session wants a link.
+  if (state === "unpaired") {
+    return showPage({ state: "ask", keys: record.keyListener(choice.origin) });
+  }
+  await showPage({ state: "problem", message: whyNotPaired(state) });
+}
+
+/** A link from the person. Returns what was wrong with it, or nothing. */
+async function useLink(given: string): Promise<string | undefined> {
+  const link = parsePairingLink(given);
+  if (link === undefined) {
+    return "That is not a pairing link. It looks like http://127.0.0.1:4807/#pair=...";
+  }
+  // Looked at before anything is asked: a record that goes while an engine answers is still minded.
+  const ofHome = record.names(link.origin);
+  // Seen to name the address: the link to it goes now, whatever is answered below.
+  if (ofHome) await dropLink(link.origin);
+  // A home that is refused, or whose engine gives no answer, takes no link at all.
+  const found = await lookHome();
+  if (found !== undefined && "refused" in found) return found.refused;
+  // An engine from before keys is restarted first: a link to another one is no way round that.
+  if (found?.proven === false) return OLD_ENGINE;
+  /** What is said where nothing was sent to the home's address. */
+  const unsent = (running: string) => (record.live(link.origin) ? running : RECORD_NOT_LIVE);
+  // An address the home records is the home's: its store, and only for an engine that proves itself.
+  if (ofHome) {
+    if (record.old(link.origin)) return OLD_ENGINE;
+    if (!(await record.allows(link.origin))) return unsent(RECORD_UNPROVEN);
+  } else if (!(await answersAsTaskville(link.origin))) {
+    return "Nothing answers as Taskville at that address. Is it still running?";
+  }
+  const state = await pairWith(link, ofHome ? HOME_STORE : LINK_STORE);
+  if (!ofHome && (await takenByHome(link.origin))) return undefined;
+  if (state !== "paired") {
+    if (ofHome && !(await record.allows(link.origin))) return unsent(ENGINE_CHANGED);
+    return whyNotPaired(state);
+  }
+  if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
+  if (!ofHome) {
+    settings = withLink(settings, HOME_STORE, link.origin);
+    remember();
+  }
+  return undefined;
+}
+
+/** The engine turned the shown page away: if its pairing has ended, pair again. */
+async function pairAgain(window: BrowserWindow): Promise<void> {
+  // The page hears of it a moment after the request does.
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && window === shown) {
+    if ((await readPage(window, deadline - Date.now())) === "unpaired") {
+      if (own !== undefined && own.link.origin === origin) {
+        await stopOwn();
+        return orSay(startAndShow);
+      }
+      return showPage({ state: "revoked", keys: record.keyListener(origin) });
+    }
+    await new Promise((done) => setTimeout(done, 200));
+  }
+}
+
+/**
+ * Puts `step` in line, unless one of its kind waits there already, however many requests ask. One
+ * that has begun may have looked before what is asked for now, so another can wait behind it.
+ */
+function once(kind: string, step: () => Promise<void>): void {
+  if (waiting.has(kind)) return;
+  waiting.add(kind);
+  void queued(() => {
+    waiting.delete(kind);
+    return step();
+  });
+}
+
+function start(): void {
+  settingsFile = join(app.getPath("userData"), "taskville-desktop.json");
+  settings = loadSettings(settingsFile);
+  Menu.setApplicationMenu(
+    process.platform === "darwin"
+      ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }])
+      : null,
+  );
+  const linkStore = session.fromPartition(LINK_STORE);
+  const refused = (contents: number) => {
+    const window = shown;
+    if (window === undefined || window === pageWindow) return;
+    if (window.webContents.id === contents) once(`pair ${contents}`, () => pairAgain(window));
+  };
+  /** The link store may send to whatever the home does not record, in a home that is read. */
+  const linkAllows = async (at: string) => {
+    if (!turnedAway.has(at) && record.leaves(at)) return true;
+    // Recorded or refused since its link: the home's, also if the record goes again. The home
+    // decides what is shown, unless a choice has seen to the address by then.
+    turnedAway.add(at);
+    once("choose", async () => {
+      if (turnedAway.size > 0) await decide();
+    });
+    return false;
+  };
+  lockCitySession(session.fromPartition(HOME_STORE), () => origin, record.allows, refused);
+  // What a page leaves behind (a worker) outlives it: the store has an address only while a page of
+  // its own is there.
+  const linkOrigin = () =>
+    [...linkPages.values()].some((page) => page.at === origin) ? origin : "";
+  lockCitySession(linkStore, linkOrigin, linkAllows, refused);
+  servePage({
+    link: (given) => queued(() => useLink(given)),
+    retry: () => void queued(decide),
+  });
+  void queued(decide);
+}
+
+app.setName("Taskville");
+// FedCM fetches from its provider by a way of its own, which the rules for requests do not see.
+// Added to what is switched off already: a later switch of a name takes the place of an earlier.
+const off = app.commandLine.getSwitchValue("disable-features");
+app.commandLine.appendSwitch("disable-features", [off, "FedCm"].filter(Boolean).join(","));
+// No name is looked up: the app needs none, and a page's prefetch would tell a resolver of it.
+app.commandLine.appendSwitch(
+  "host-resolver-rules",
+  "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+);
+// Chromium would fetch a spelling dictionary from the internet as soon as a session exists;
+// turning the checker off later comes too late.
+app.on("session-created", (created) => created.setSpellCheckerLanguages([]));
+if (!app.requestSingleInstanceLock()) {
+  process.stdout.write(
+    "Taskville is running already; its window was brought forward. To use another --home or --port, close it first.\n",
+  );
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (shown === undefined || shown.isDestroyed()) return;
+    if (shown.isMinimized()) shown.restore();
+    shown.show();
+    shown.focus();
+  });
+  app.on("web-contents-created", (_event, contents) => {
+    contents.on("will-attach-webview", (event) => event.preventDefault());
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  });
+  // Windows come and go while the app decides; it ends when the shown one is closed.
+  app.on("window-all-closed", () => {});
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    quitting = true;
+    if (shown !== undefined) remember();
+    if (own === undefined) return;
+    event.preventDefault();
+    void stopOwn().finally(() => app.quit());
+  });
+  void app.whenReady().then(start);
+}

@@ -1,3 +1,4 @@
+import { toNamespacedPath } from "node:path";
 import { redactText } from "@taskville/adapters/redact";
 import { ID_MAX_LENGTH } from "@taskville/protocol";
 import type { Logger } from "pino";
@@ -376,7 +377,10 @@ export function openEvidenceStore(path: string, options: EvidenceStoreOptions = 
     throw new RangeError("archiveCapBytes must be a positive whole number of bytes");
   }
   secureDatabaseFiles(path);
-  const db = new Database(path, { timeout: options.busyTimeoutMs ?? 5000, defensive: true });
+  const db = new Database(toNamespacedPath(path), {
+    timeout: options.busyTimeoutMs ?? 5000,
+    defensive: true,
+  });
   try {
     const mode = db.prepare("PRAGMA journal_mode = WAL").get()?.journal_mode;
     if (mode !== "wal") {

@@ -1,0 +1,111 @@
+// M12.07: `pnpm rehearse:watch` as a person runs it: it uses no proxy, ends quietly on Ctrl-C and
+// leaves nothing behind, also in the middle of a measurement.
+
+import { readdirSync } from "node:fs";
+import { createServer } from "node:http";
+import { afterAll, describe, expect, it } from "vitest";
+import { Stack, until } from "./lib/proc.ts";
+import { nothingLeft, processes, run } from "./lib/runner.ts";
+
+const stack = new Stack();
+afterAll(() => stack.close());
+
+describe("with a proxy set for this computer's programs", () => {
+  it("starts, serves and ends without asking the proxy for anything", async () => {
+    const asked: string[] = [];
+    const proxy = createServer((req, res) => {
+      asked.push(`${req.method} ${req.url}`);
+      res.writeHead(502).end();
+    });
+    proxy.on("connect", (req, socket) => {
+      asked.push(`CONNECT ${req.url}`);
+      socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    stack.add(() => {
+      proxy.closeAllConnections();
+      proxy.close();
+    });
+    const url = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    const demo = run(stack, [], {
+      NODE_USE_ENV_PROXY: "1",
+      HTTP_PROXY: url,
+      HTTPS_PROXY: url,
+      http_proxy: url,
+      https_proxy: url,
+      NO_PROXY: "",
+      no_proxy: "",
+    });
+    await demo.said("Ctrl-C ends it all.");
+    const link = /http:\/\/127\.0\.0\.1:\d+\//.exec(demo.out())?.[0] as string;
+    expect((await fetch(link)).status).toBe(200);
+    demo.signal("SIGINT");
+    expect(await demo.ended()).toEqual({ code: 0 });
+    expect(asked).toEqual([]);
+    expect(demo.out()).toContain("Ending.");
+    await nothingLeft(demo.tmp);
+  }, 90_000);
+});
+
+describe("Ctrl-C", () => {
+  it("while the demonstration starts leaves nothing and ends quietly", async () => {
+    const demo = run(stack, []);
+    await until("an engine", () => processes(demo.tmp).length > 0, 30_000, 5);
+    demo.signal("SIGINT");
+    // Twice, as through `pnpm`, which passes on what the terminal already sent.
+    demo.signal("SIGINT");
+    expect(await demo.ended()).toEqual({ code: 0 });
+    await nothingLeft(demo.tmp);
+  }, 90_000);
+
+  it.each(process.platform === "linux" ? ["--measure", "--memory"] : ["--measure"])(
+    "in the middle of %s stops the playing and leaves nothing",
+    async (what) => {
+      const measuring = run(stack, [what]);
+      const publishers = what === "--measure" ? 3 : 1;
+      await until(
+        "the publishers",
+        () => processes(measuring.tmp).filter((l) => l.includes("watch on")).length >= publishers,
+        60_000,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      measuring.signal("SIGINT");
+      measuring.signal("SIGINT");
+      expect(await measuring.ended()).toEqual({ code: 130 });
+      expect(measuring.out()).not.toMatch(/Error|at async/);
+      await nothingLeft(measuring.tmp);
+    },
+    120_000,
+  );
+});
+
+describe("Ctrl-C on the checks", () => {
+  it.each(["the terminal's whole group", "the runner's process alone"])(
+    "sent to %s ends them and leaves nothing",
+    async (to) => {
+      const check = run(stack, ["--check", "off.test"]);
+      await until(
+        "a publisher",
+        () => processes(check.tmp).some((line) => line.includes("watch on")),
+        60_000,
+      );
+      if (to === "the runner's process alone") check.alone("SIGINT");
+      else check.signal("SIGINT");
+      expect(await check.ended()).toEqual({ code: 130 });
+      await nothingLeft(check.tmp);
+    },
+    90_000,
+  );
+});
+
+describe("--memory on another system than Linux", () => {
+  it("says so and starts nothing", async () => {
+    const elsewhere =
+      'data:text/javascript,Object.defineProperty(process,"platform",{value:"darwin"})';
+    const memory = run(stack, ["--memory"], {}, ["--import", elsewhere]);
+    expect(await memory.ended()).toEqual({ code: 1 });
+    expect(memory.out()).toContain("Linux only");
+    expect(readdirSync(memory.tmp)).toEqual([]);
+    expect(processes(memory.tmp)).toEqual([]);
+  }, 30_000);
+});

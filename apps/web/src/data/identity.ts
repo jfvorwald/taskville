@@ -172,13 +172,21 @@ function disambiguate(
  * lives, so that cards, filters, lists and notices all say the same one.
  */
 const projectNumbers = new Map<string, number>();
+let lastProjectNumber = 0;
 export function projectNumber(projectId: string): number {
   let held = projectNumbers.get(projectId);
   if (held === undefined) {
-    held = projectNumbers.size + 1;
+    held = ++lastProjectNumber;
     projectNumbers.set(projectId, held);
   }
   return held;
+}
+
+/** Forgets the numbers of projects that are not to stay; no number is given twice (M12.06). */
+export function forgetProjectNumbers(stays: (projectId: string) => boolean): void {
+  for (const projectId of projectNumbers.keys()) {
+    if (!stays(projectId)) projectNumbers.delete(projectId);
+  }
 }
 
 /** Names and numbers for `agents`, keeping what `previous` assigned. No `previous` is a cold start. */

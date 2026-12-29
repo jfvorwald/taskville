@@ -20,6 +20,216 @@ Entry format:
 
 ## Entries
 
+### L-315. On Windows a process number says nothing about whose process it is
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #713 · **Recorded by** lead
+- **What happened** The hook took a process that it may signal for the owner's engine. On Linux and macOS another account's process always answers EPERM. On Windows the process's own access list decides, and its owner can open it to everyone. Another account could have received the hook's tokens and answered "allow". A review that asked what the rule rests on found it before the merge.
+- **Lesson** When a safety rule moves to another system, look up what it rests on there. A rule that proves who somebody is needs a secret, not a number.
+- **Action** The Windows hook asks the engine for its proof (#714) before it sends anything.
+
+### L-314. A folder's group may be nobody but its owner
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #735 · **Recorded by** lead
+- **What happened** What starts by itself after a restart must not be replaceable by another account, so `--keep` refused every folder its group may write to. Ubuntu gives each account a group of its own and makes new folders writable for it. The rule refused a normal checkout, and nobody else could have written there.
+- **Lesson** Try a safety rule on an ordinary home, not only on one made for the test. A refusal that everybody meets teaches people to switch it off.
+- **Action** #735 accepts a group that has no other member, as OpenSSH does on Ubuntu.
+
+### L-313. A layout rule needs to be told what matters in a text
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #745 · **Recorded by** lead
+- **What happened** A card shortened a long name but tried to spare the part that tells two agents apart. It guessed that part from the last space in the name. Nine reviews in a row found names for which the row cut the wrong part.
+- **Lesson** Where a rule has to spare one part of a text, pass that part along with the text. Then write down the order in which everything in the row gives way, before writing the styles.
+- **Action** #756: the card gets the folder as its own value.
+
+### L-312. A side effect that a report names has to be thought through
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** A report said that commands fall back to the default port where the engine's record is refused. The lead read it and went on. The review then showed what that means: the token goes to whoever listens on that port.
+- **Lesson** For each "falls back to" in a report, ask what is sent there and who may be listening.
+- **Action** #755 stops such a command; #738 covers every other one.
+
+### L-311. A test that fails only on GitHub may need its neighbours, not a slower machine
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #752 · **Recorded by** lead
+- **What happened** One browser test failed in 11 of 30 runs on GitHub and in none of 27 here, even on busy cores. The browser test files of one run share the browser's storage, and another file had remembered a filter there. The page caught the error and showed a general sentence, so the cause stayed out of sight.
+- **Lesson** Run the whole group of files, not the one that fails. Print a swallowed error before guessing at it.
+- **Action** #753: each file has its own storage. 30 of 30 runs then passed.
+
+### L-310. A branch "merges cleanly" only after somebody has merged it
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** A report said that `main` merges cleanly into the Windows branches. Another ticket had been merged since. The merge had conflicts in the command, the key file and three tests, where both sides had added a rule of safety.
+- **Lesson** Try the merge just before the review, not when the report is written. Who wrote the rules settles the conflict, so that neither rule is lost.
+- **Action** None, awareness only.
+
+### L-309. To know who listens, ask for a proof, not for more signs
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The desktop app decided from the recorded port, the process and its start time whether the engine it had found was its own. Each review found another moment in which a stranger on that port would have been given the app's session.
+- **Lesson** After the second gap of the same kind, change the question. The engine now answers a random challenge with a key from a file that only its owner can read, and nothing is sent before that.
+- **Action** #714; every command follows in #738.
+
+### L-308. A control that edits source text goes stale without a sound
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #733 · **Recorded by** lead
+- **What happened** The rehearsal's leak control breaks a line of the publisher on purpose, to show that a leak would be found. M12.08 rewrote that line. The control stopped working, and no check on GitHub ran it.
+- **Lesson** A check that proves another check belongs in CI with it.
+- **Action** Repaired in #749; a `watch` job runs the rehearsal in #740.
+
+### L-307. A flaky app test may be too short for the first drawing
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #742 · **Recorded by** lead
+- **What happened** A lighting test failed on GitHub on a branch that touched no light. On two busy cores `main` failed the same way in 2 of 10 runs: the city's first drawing took longer than Playwright's 5 seconds.
+- **Lesson** Run `main` under the same load before looking for the fault in the branch. Runs side by side in one checkout share the pairing codes and fail for that reason alone.
+- **Action** 20 seconds for each wait of the app tests, #748; 16 of 16 passed.
+
+### L-306. A limit that ends hung tests must not time slow ones
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** Three GitHub runs failed on three different unit tests, each at 5 seconds, Vitest's default. None hung: they walk every way through the town, and GitHub's machine takes two to three times as long as ours.
+- **Lesson** Read the slowest passing tests of a run, not only the failing one. Where several sit close to the limit, raise the limit for all of them.
+- **Action** 20 seconds for every unit test, #746.
+
+### L-305. Look for a machine's fault in every workflow that uses the machine
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** The checks got a Node that only their own account can change (#741). The release check runs in another file and still used the runner's open folder, so `taskville init` rightly refused there. The first repair copied only Node and would have lost npm, which the harness takes from beside it.
+- **Lesson** After repairing one workflow, search the others for the same step. Try a changed step with the environment that the next step really gets.
+- **Action** #746.
+
+### L-304. Two copies of a page policy hide what one of them blocks
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #734 · **Recorded by** lead
+- **What happened** The rehearsal served the watch page with one content policy and the hosted front with another. The browser test ran only against the rehearsal, so a block by the hosted policy could not show.
+- **Lesson** Keep a security policy in one place, and let the test serve it from there.
+- **Action** One policy file for both, in #744.
+
+### L-303. Keep nothing for a server that nobody vouches for
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The app kept a list of addresses to distrust. Three reviews in a row found a way for another program to get a session before its address was on that list.
+- **Lesson** A list of what to distrust is always one case behind. Let a store open only for what is vouched for now, and refuse everything else.
+- **Action** The app's sessions are being rebuilt that way on `m13/app` (#714).
+
+### L-302. Read a person's file strictly, and back up its bytes
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #713 · **Recorded by** lead
+- **What happened** The hook installer read settings as text. A file in another encoding would have been read with replacement characters, and the backup would have been made from that text, not from the file.
+- **Lesson** Decode with an error on the first wrong byte, stop there, and copy a backup as raw bytes.
+- **Action** Being fixed on `m13/windows-hooks` (#713).
+
+### L-301. A test that fails once in ten slow runs can be right
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** A keyboard test failed now and then on GitHub's machine. The cause was real: the agent list took the keyboard back one frame after it opened, also from someone who had already moved on.
+- **Lesson** Before calling a test flaky, ask what a slow person would see. Make it fail on purpose by waiting for real frames.
+- **Action** Fixed in #743.
+
+### L-300. A key belongs to the address it was given for
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #733 · **Recorded by** lead
+- **What happened** The publisher kept a rig's key and pass, and sent them to whatever address the next start named. A mistyped address would have received both, and the question before sending spoke only of the state. A security review proved it with two relays.
+- **Lesson** Store a secret together with the address it is for, and compare before connecting. A sentence in a question is no guard, because a flag can skip the question.
+- **Action** Being fixed on `m12/tls` (#733).
+
+### L-299. Count a shared allowance for everyone who draws on it
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #734 · **Recorded by** lead
+- **What happened** The pace of one rig fitted the free daily allowance well. Three busy rigs together could have used up all of it, and other sites of the same account draw on it too.
+- **Lesson** When a limit is counted per account, multiply by everything that uses it, on its busiest day, before choosing a pace.
+- **Action** A rig sends a change at most every 4 seconds instead of 2.
+
+### L-298. On a new kind of machine, run the suite several times at once
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** The browser suite had never run on GitHub's machines, which draw the city without a graphics card. Each run showed one more fragile test, and each fix cost another full run.
+- **Lesson** Run the whole suite several times side by side on a throwaway branch, collect all the failures, and fix them together. One of them hid a habit worth dropping: a row was found by its full name, which holds a running clock.
+- **Action** Tests find the row anew at each click (`clickRow`), on `m13/ci-node`.
+
+### L-297. A virtual Mac sleeps longer than it is told
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** Four time limits failed on GitHub's Macs only. Measured there, a nap of 5 ms took up to 25 ms and a database wait of 250 ms took 530 to 670 ms.
+- **Lesson** Measure a new system's clock before calling a failure there a fault, and widen a limit for that system only, with the measurement beside it.
+- **Action** Four limits are wider on macOS; on Linux they stay as they were.
+
+### L-296. The machine that runs the checks is not your machine
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** When GitHub's checks ran again, the hook tests failed because the runner keeps Node in a folder that every account may write to, which our hooks refuse. The refusal was right.
+- **Lesson** Give the checks a machine that meets the product's rules. Do not soften the rule so that the checks pass.
+- **Action** The checks use a private copy of Node.
+
+### L-295. A new rule of the city is looked for in every suite that takes pictures
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
+- **What happened** #682 lets a badly placed card move once after two seconds, and two browser tests had to learn it. A crew scenario compares pictures too. It passed once by luck, and `main` then failed it in 3 of 4 runs. The three merges after it ran no browser at all, so the next ticket met the failure.
+- **Lesson** Before calling a failure somebody else's, run the same test on `main` without the change, several times. When a rule about movement changes, look for every test that compares two moments, in all suites, and run each several times.
+- **Action** The scenario waits until the cards rest (#730).
+
+### L-294. An app may load only what is vouched for
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The desktop app looked for the engine at its usual port and opened whatever answered there. Any other program on the computer could have had that port, and with it a window that looks like Taskville. A review found it.
+- **Lesson** An answer on a known port proves nothing. Load a page only from an engine that the app started itself or that the user named, and test it with a stranger on the port.
+- **Action** Fixed on `m13/app` (#714), with that test.
+
+### L-293. Where work is capped, the order of the tries decides
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
+- **What happened** Placing 25 cards took a third of a second, so the search got a limit. The first version tried the gentlest rearrangements first, as small crowds do, and never came to the ones that seat the most: 16 cards where 22 fit. The pause between two searches also counted from their start, so a slow one was followed by the next at once until React gave up.
+- **Lesson** Limit work by counting steps, not time, so that every computer shows the same. Put first what matters most. Count a pause from the end of the work. Start a simulated crowd from a history of places, since an empty view hides the gap.
+- **Action** `apps/web/test/overlays/host/miniatureLayout.test.ts`, "with a big crowd" (#730).
+
+### L-292. A path somebody else wrote is judged before it is looked up
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** On Windows, asking the file system about `\\server\share` signs in to that server. The engine did so with folders that a hook, a transcript or a request named, before it compared them with the projects' folders.
+- **Lesson** Judge such a path by its text first. Hold every place that looks with one table of paths, so that a new place is one more row.
+- **Action** `apps/engine/test/named-paths.test.ts` (#726).
+
+### L-291. A preview is whole only when a test compares everything at the question
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #715 · **Recorded by** lead
+- **What happened** `init` added the project before it asked, and `install` left the backup out of what it showed. Every test looked at the end, none at the moment of the question. Then two reviews found that what was shown could change while a person read it.
+- **Lesson** Where a program asks before it writes, compare every byte at the question and after a no, and look again at what was shown right before writing.
+- **Action** `apps/cli/test/connect.test.ts` (#727).
+
+### L-290. Rest is a rule of the city, not a number in a test
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #682 · **Recorded by** lead
+- **What happened** The full browser run failed in two tests. One waited two seconds for the cards to stand still, and a new rule lets a badly placed card move once after about three. The other took its first picture when 9 of 12 projects were there. Neither was a fault of the page, and only a busy machine showed them.
+- **Lesson** A test that compares before and after waits for the state it names: everybody is there, nothing moved for longer than any rule of the city waits. Before calling such a failure a flake, watch the page without the step under test.
+- **Action** Both tests wait for that state (#722).
+
+### L-289. A server that must end ends its connections itself
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #720 · **Recorded by** lead
+- **What happened** Ctrl-C did not end the engine while a city was open. Node closes connections that are idle when a server closes, but the page opened its stream again on one it still had, and the server waited for it for good. No test had closed a server with a client that comes back.
+- **Lesson** Give open answers a short time, then close every connection. Test the end of a program with a client that reconnects.
+- **Action** #723.
+
+### L-288. Measure again after the fixes of a review
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #682 · **Recorded by** lead
+- **What happened** A replay of recorded crowds promised far more than the running page gave. Later a fix from a review, right by itself, undid half the gain, and only a new measurement showed it.
+- **Lesson** Measure the running page several times, and measure again after the last fix. The numbers in the report are of the commit that merges.
+- **Action** The report's numbers are from the last code change.
+
+### L-287. Who hands somebody over takes back what they said
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #705 · **Recorded by** lead
+- **What happened** One part of the city moves a helper until the crew layer draws it. The helper stayed "walking" for good in the first part's words, so names and cards made room for somebody who stood elsewhere.
+- **Lesson** When one part hands a thing to another, it takes back everything it said about it, and a test looks at what is still said after the handover.
+- **Action** #721.
+
+### L-286. What empties has to be tried empty
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #688 · **Recorded by** lead
+- **What happened** When a viewer's sign-in ended, the watch page took everybody off, and "+35 waiting" stood on it for good. A test counted the cards and found none. The city had never been emptied before: the local page always has a project.
+- **Lesson** Where a page must show nothing, look at all of its text, not only at what was thought of. Start the emptied part anew rather than clearing it piece by piece.
+- **Action** The drawn city starts anew when it empties, and the tests read the whole page (#706).
+
+### L-285. Try a crowd ten times the one in the pictures
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
+- **What happened** Every picture, test and measurement of the cards had at most 14 agents. With 25 the page stops for a moment while it places them, with 50 for much longer. Nobody had tried until a security review asked what one computer could do to the page.
+- **Lesson** For anything whose work grows with the number of agents, measure ten times the usual number once, and set a bound.
+- **Action** #704.
+
+### L-284. A check made once guards only the start
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #687 · **Recorded by** lead
+- **What happened** The command that shares asked the engine once, at the start, whether its page shows the sharing. An engine replaced by an older one while it ran took the mark away, and the states went on.
+- **Lesson** What must be true for as long as something runs is asked for as long as it runs, about this very run, and a late answer counts as a no.
+- **Action** The engine is asked every second and after each new connection; a yes holds for 2.5 seconds (#702).
+
+### L-283. A required field is a claim
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #684 · **Recorded by** lead
+- **What happened** A second source for the page had to fill in fields it knows nothing about: since when somebody waits, what kind of request it is, whether the engine is there. Each filled-in value was read somewhere and shown as a fact, such as "Needs you for 0s".
+- **Lesson** For every field a type demands from a source that may not know it, find who reads it and what they would say. Give "not known" a value of its own.
+- **Action** A table of the false claims and a test for each (#700); the rest is in #688.
+
+### L-282. A bound for all together lets one shut out the rest
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #686 · **Recorded by** lead
+- **What happened** The relay had a limit on connections and a limit on each computer's rate. One computer's key could still take every connection with requests it never finished, because nothing counted how many of its own were open.
+- **Lesson** For every bound that all share, ask what one of them can take of it.
+- **Action** Two requests at once per computer, with a test (#695).
+
+### L-281. Bytes that arrive are no sign of life
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #685 · **Recorded by** lead
+- **What happened** The publisher would have gone on sending the last state of an engine that hangs with its connection open. Watching for heartbeats alone would have missed one hanging answer behind them.
+- **Lesson** Count what was taken in, not what came, and send nothing while a part is being read again.
+- **Action** 45 seconds without anything taken in end the stream (#696).
+
 ### L-280. The status of a check is only as good as its list
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #588 · **Recorded by** lead
 - **What happened** The smoke test in a real browser had been red on `main` since #676. The lead's full check ran the app and crews scenarios but never the root web configuration, so later merges were called green over it.

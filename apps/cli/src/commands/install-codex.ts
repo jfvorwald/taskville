@@ -15,6 +15,7 @@ import {
 import { settingsDiff } from "./install-diff.ts";
 import {
   backupPath,
+  backupPreview,
   checkShim,
   installShim,
   readBackup,
@@ -145,6 +146,10 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
     return EXIT.ok;
   }
   const next = settingsDone ? state.text : serialize(planned, detectIndent(state.text ?? ""));
+  // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
+  // already in the file (then the first install's backup, if any, is the original).
+  const backUp =
+    !settingsDone && removeTaskvilleHooks(settings, isTaskvilleCodexHook).removed === 0;
   const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [
     `Hook command: ${commands.shim("PreToolUse")}`,
@@ -154,6 +159,7 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
       ? `Permission forwarder: copy to ${permission.path} (0755)`
       : `Permission forwarder: ${permission.path} is current`,
     ...filter.preview,
+    ...(backUp ? backupPreview(p.target.path, state) : []),
   ];
   if (!(await approve(p, diff, extra, `Write these hooks to ${p.target.shown}?`))) {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
@@ -164,11 +170,7 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   installShim(p.home, CODEX_SHIM_NAME, shimSource);
   installShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
   if (!settingsDone && next !== undefined) {
-    // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
-    // already in the file (then the first install's backup, if any, is the original).
-    if (removeTaskvilleHooks(settings, isTaskvilleCodexHook).removed === 0) {
-      writeBackupOnce(p.target.path, state);
-    }
+    if (backUp) writeBackupOnce(p.target.path, state);
     writeAtomic(p.target.path, next, state.mode);
   }
   io.stdout(
