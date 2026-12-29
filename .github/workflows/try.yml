@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: diag, run: "$env:pnpm test:desktop zz-diag --reporter=verbose --disableConsoleIntercept" }
+          - { part: diag, run: "pnpm test:desktop zz-diag --reporter=verbose --disableConsoleIntercept" }
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 20
