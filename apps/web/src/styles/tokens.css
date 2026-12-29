@@ -46,6 +46,11 @@
     --tv-city: max(80px, calc(100vh - 44px - 44px - 148px));
   }
 
+  /* Nobody asks: the room for two requests is the city's, all but the line that says so (M13.17). */
+  :root[data-nobody-asks] {
+    --tv-city: max(80px, calc(100vh - 44px - 44px - 34px));
+  }
+
   /* In History the recording's controls take the foot, so the city gives them room. */
   :root[data-history="true"] {
     --tv-city: 64px;
