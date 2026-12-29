@@ -1,7 +1,7 @@
 // The window, the hooks and the answer, on the copy of the build that a driver can attach to; and
 // the same home used by this copy and by a checkout. Every session and request here is made up.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
@@ -138,6 +138,26 @@ const appCli = (app: ElectronApplication, cwd: string, args: string[], last: str
     { cwd, args, last },
   );
 
+/**
+ * Connects `project` as a person does: the menu, the folder, the yes. The system's own dialog to
+ * choose a folder cannot be driven, so it is stood in for.
+ */
+async function connectInWindow(app: ElectronApplication, project: string): Promise<void> {
+  await app.evaluate(({ Menu, dialog }, chosen) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [chosen] });
+    Menu.getApplicationMenu()?.getMenuItemById("connect")?.click();
+  }, project);
+  const page = await until("the window that connects", () =>
+    app.windows().find((one) => one.url().endsWith("/connect.html")),
+  );
+  await page.getByRole("button", { name: "Choose a folder..." }).click();
+  await page.getByRole("button", { name: "Yes, connect" }).click();
+  await until("the window to say it is connected", async () =>
+    (await page.getByRole("status").textContent())?.includes("show up in Taskville"),
+  );
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+}
+
 /** Runs an installed hook command as the coding tool does: in a shell, the hook's JSON on stdin. */
 function hook(command: string, payload: object, cwd: string, env: Record<string, string>) {
   return new Promise<{ out: string; complaints: string }>((done, fail) => {
@@ -223,13 +243,18 @@ export async function driven(
     const project = join(who.dir, "synthetic-project");
     mkdirSync(project, { mode: 0o700 });
     execFileSync("git", ["init", "-q"], { cwd: project, env: who.env });
-    // What a person with no Node of their own can type today: the build's Node and command line.
-    execFileSync(
-      build.node,
-      [join(build.app, "engine/bin/taskville.js"), "init", "--yes", "--home", who.home],
-      { cwd: project, env: who.env, stdio: "pipe" },
-    );
-    ok("`init` ran on the Node and the command line that the build brings", true);
+    if (existsSync(join(build.app, "apps/desktop/src/shell/page/connect.html"))) {
+      await connectInWindow(app, project);
+      ok("the project was connected in the app's own window", true);
+    } else {
+      // A build from before that window: what a person with no Node of their own can type.
+      execFileSync(
+        build.node,
+        [join(build.app, "engine/bin/taskville.js"), "init", "--yes", "--home", who.home],
+        { cwd: project, env: who.env, stdio: "pipe" },
+      );
+      ok("`init` ran on the Node and the command line that the build brings", true);
+    }
     // And what a screen of the app would do.
     const url = `http://127.0.0.1:${port}`;
     const install = ["install", "codex", "--scope", "project", "--yes", "--home", who.home];
