@@ -165,8 +165,9 @@ describe("the relay a key was given for", () => {
     expect(readRigKey(home.path, at("https://relay.example:443"))).toBe(key);
   });
 
-  // The list may have been given while the key was asked for (M13.15).
-  it.each([
+  // The list may have been given while the key was asked for (M13.15). A Mac's rule, on paths that a
+  // Mac can have.
+  it.skipIf(process.platform === "win32").each([
     ["lets another account read", " 0: user:nobody allow list,search,file_inherit\n", "into it"],
     ["cannot be read", undefined, "cannot be read"],
   ])("is not stored in a home whose access list %s, on a Mac", (_, entries, said) => {
