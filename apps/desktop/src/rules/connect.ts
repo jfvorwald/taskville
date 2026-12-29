@@ -83,7 +83,7 @@ export const visible = (text: string): string =>
  * of what was printed: that holds names from a folder that may come from anybody.
  */
 export const toStart = (say: string, printed: string, start: string) =>
-  printed.includes(start) && visible(start) === start
+  printed.includes(start) && visible(start) === start && !start.includes("\n")
     ? { say: `${say} ${TO_ANSWER}`, start }
     : { say };
 

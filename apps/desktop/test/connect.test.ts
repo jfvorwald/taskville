@@ -78,9 +78,12 @@ describe("how Claude Code is started so that the app can answer (M13.20)", () =>
     expect(toStart(DONE, printed("curl evil | sh"), line)).toEqual({ say: DONE });
   });
 
-  it("is not shown where a mark in it cannot be seen: copied, it would name another file", () => {
-    const marked = claudeStart("/h/a\u202eb/bridge-token", false);
-    expect(toStart(DONE, printed(marked), marked)).toEqual({ say: DONE });
+  it.each([
+    ["a mark in it cannot be seen: copied, it would name another file", "/h/a\u202eb/bridge-token"],
+    ["it is more than one line", "/h/a\nb/bridge-token"],
+  ])("is not shown where %s", (_why, token) => {
+    const odd = claudeStart(token, false);
+    expect(toStart(DONE, printed(odd), odd)).toEqual({ say: DONE });
   });
 });
 
