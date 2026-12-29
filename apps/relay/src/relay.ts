@@ -11,10 +11,10 @@ import {
   watchViewSchema,
 } from "@taskville/protocol";
 import { Hono } from "hono";
-import { digestOf, RIG_KEY, sameDigest } from "./keys.ts";
+import { digestOf, keyIn, sameDigest } from "./keys.ts";
 import { LIMITS } from "./limits.ts";
 import type { Rig, Rigs } from "./rigs.ts";
-import { type AccessOptions, createSignIn, type SignedIn } from "./signin.ts";
+import { type AccessOptions, createSignIn, isListed, type SignedIn } from "./signin.ts";
 
 export interface Clock {
   now(): number;
@@ -79,9 +79,9 @@ interface Viewer extends SignedIn {
   end(): void;
 }
 
-// Nothing may frame, sniff or keep an answer, and no answer loads anything. The watch page (#688)
-// needs a policy of its own for its files; this is the place for it.
-const SECURITY_HEADERS = {
+// Nothing may frame, sniff or keep an answer, and no answer loads anything. The watch page's files
+// have a policy of their own, in the Worker that serves them (`worker/front.ts`).
+export const SECURITY_HEADERS = {
   "cache-control": "no-store",
   "content-security-policy":
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -91,12 +91,6 @@ const SECURITY_HEADERS = {
   "x-frame-options": "DENY",
 };
 
-const BEARER = /^Bearer\s+(\S+)$/i;
-
-// Addresses are compared whole and only in ASCII: lowering the case turns some other letters into
-// ASCII ones, the Kelvin sign into k.
-const ASCII = /^\p{ASCII}*$/u;
-
 /** UTC, to the second, as the view has it. */
 const second = (at: number): string => `${new Date(at).toISOString().slice(0, 19)}Z`;
 
@@ -104,7 +98,7 @@ const second = (at: number): string => `${new Date(at).toISOString().slice(0, 19
  * The body, or undefined when it is over the bound. A declared length over it is refused without
  * reading; otherwise it is counted as it comes and dropped as soon as it is too long.
  */
-async function readBody(request: Request): Promise<Uint8Array | undefined> {
+export async function readBody(request: Request): Promise<Uint8Array | undefined> {
   if (Number(request.headers.get("content-length") ?? 0) > WATCH_MAX_BYTES) return undefined;
   const bytes = new Uint8Array(WATCH_MAX_BYTES);
   let length = 0;
@@ -149,8 +143,8 @@ export function createRelay(options: RelayOptions) {
 
   /** The rig whose key the request carries, read from the store at this moment. */
   async function rigOf(request: Request): Promise<Rig | undefined> {
-    const key = BEARER.exec(request.headers.get("authorization") ?? "")?.[1];
-    if (key === undefined || !RIG_KEY.test(key)) return undefined;
+    const key = keyIn(request.headers.get("authorization"));
+    if (key === undefined) return undefined;
     const digest = await digestOf(key);
     let found: Rig | undefined;
     // Every rig is compared, so the time does not say which one matched.
@@ -297,16 +291,10 @@ export function createRelay(options: RelayOptions) {
     for (const viewer of viewers) viewer.wake?.();
   }
 
-  const isAllowed = (email: string): boolean =>
-    ASCII.test(email) &&
-    options
-      .allowed()
-      .some((one) => ASCII.test(one) && one.trim().toLowerCase() === email.toLowerCase());
-
   /** Whether the sign-in still counts and its address is still on the list. */
   function mayStill(viewer: SignedIn): boolean {
     try {
-      return clock.now() < viewer.until && isAllowed(viewer.email);
+      return clock.now() < viewer.until && isListed(viewer.email, options.allowed());
     } catch {
       return false;
     }
@@ -466,6 +454,10 @@ export function createRelay(options: RelayOptions) {
     fetch: handle,
     routes: app.routes.map(({ method, path }) => ({ method, path })),
     viewers: (): number => viewers.size,
+    /** Whether anything waits on the tick: a view to keep open, or a rig whose silence counts. A
+     * host that wants to be put away when idle runs it only then. */
+    needsTick: (): boolean =>
+      viewers.size > 0 || [...live.values()].some((rig) => rig.state !== undefined),
     async close(): Promise<void> {
       stop();
       for (const viewer of viewers) viewer.end();
