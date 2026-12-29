@@ -10,13 +10,14 @@ import { answersAsTaskville, chooseEngine } from "../rules/engine.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
-import { createRecordGuard, RECORD_NOT_LIVE } from "../rules/record.ts";
+import { createRecordRule, homeStore, LINK_STORE, RECORD_NOT_LIVE } from "../rules/record.ts";
 import {
-  forgetLink,
-  keepLink,
+  linkFor,
   loadSettings,
   type Settings,
   saveSettings,
+  withLink,
+  withoutLink,
 } from "../rules/settings.ts";
 import { createCityWindow, loadCity, lockCitySession, readPage } from "./city.ts";
 import { type OwnEngine, startOwnEngine } from "./own-engine.ts";
@@ -30,6 +31,7 @@ const { values: flags } = parseArgs({
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const home = resolveHome({ flag: text(flags.home), env: process.env, cwd: process.cwd() });
 const portFlag = text(flags.port);
+const HOME_STORE = homeStore(home);
 
 /** Whatever is printed may repeat an address, so a link is cut out of it. */
 const redact = (message: string) => message.replace(/#pair=[^\s'"]+/g, "#pair=...");
@@ -56,12 +58,10 @@ let origin = "";
 let own: OwnEngine | undefined;
 let checking = false;
 let quitting = false;
-const guard = createRecordGuard({
+const record = createRecordRule({
   read: () => readRecord(home),
   runs: (pid) => processRuns(pid),
   answers: answersAsTaskville,
-  // Its record finds that engine from now on: a saved address would outlive the record.
-  guarded: (at) => forget(at),
 });
 
 /** Whatever changes what the window shows runs one after another. */
@@ -137,15 +137,11 @@ async function showPage(page: Page): Promise<void> {
   reveal(pageWindow);
 }
 
-/**
- * Loads the engine's page, with the link if one is given, and shows it if it ends up paired.
- * `recorded` says the address came from a record: it is guarded before anything is loaded.
- */
-async function showCity(at: string, recorded: boolean, link?: string): Promise<PageState> {
+/** Loads the engine's page in `store`, with the link if one is given, and shows it if paired. */
+async function showCity(at: string, store: string, link?: string): Promise<PageState> {
   const before = origin;
   origin = at;
-  if (recorded) guard.guard(at);
-  const window = createCityWindow(at, windowOptions());
+  const window = createCityWindow(at, store, windowOptions());
   const state = await loadCity(window, link ?? `${at}/`);
   if (state === "paired") reveal(window);
   else {
@@ -159,18 +155,24 @@ async function showCity(at: string, recorded: boolean, link?: string): Promise<P
  * Shows the city of `link`. A pairing that still holds is used as it is; the link goes only to a
  * Taskville page that says it has no session.
  */
-async function pairWith(link: PairingLink, recorded: boolean): Promise<PageState> {
-  const kept = await showCity(link.origin, recorded);
+async function pairWith(link: PairingLink, store: string): Promise<PageState> {
+  const kept = await showCity(link.origin, store);
   if (kept !== "unpaired") return kept;
-  return showCity(link.origin, recorded, link.url);
+  return showCity(link.origin, store, link.url);
 }
 
-/** Drops a saved link address that a record, or the app itself, names now. */
-function forget(at: string | undefined): void {
-  const kept = forgetLink(settings, at);
-  if (kept === settings) return;
-  settings = kept;
-  remember();
+/**
+ * The home records the engine at `at`: its record finds it from now on, so a saved link to it goes,
+ * and with it whatever the link store holds of that address.
+ */
+async function dropLink(at: string | undefined): Promise<void> {
+  if (at === undefined) return;
+  const kept = withoutLink(settings, HOME_STORE, at);
+  if (kept !== settings) {
+    settings = kept;
+    remember();
+  }
+  await session.fromPartition(LINK_STORE).clearStorageData({ origin: at });
 }
 
 async function stopOwn(): Promise<void> {
@@ -198,7 +200,7 @@ async function startAndShow(): Promise<void> {
   }
   clearTimeout(slow);
   // The engine wrote its record before it printed the link.
-  const state = await pairWith(own.link, true);
+  const state = await pairWith(own.link, HOME_STORE);
   if (state === "paired") return;
   await stopOwn();
   await showPage({
@@ -210,22 +212,23 @@ async function startAndShow(): Promise<void> {
 /** Which engine to show, and shows it. */
 async function decide(again = 0): Promise<void> {
   await stopOwn();
-  forget(readRecord(home)?.origin);
+  await dropLink(readRecord(home)?.origin);
   const choice = await chooseEngine({
     recorded: () => liveEngine(home),
-    remembered: settings.linkOrigin,
+    remembered: linkFor(settings, HOME_STORE),
     fallback: `http://127.0.0.1:${port()}`,
     answers: answersAsTaskville,
   });
   if (choice.kind === "start") return startAndShow();
   if (choice.kind === "ask") return showPage({ state: "ask" });
-  const state = await showCity(choice.origin, choice.recorded);
+  const state = await showCity(choice.origin, choice.recorded ? HOME_STORE : LINK_STORE);
   if (state === "paired") return;
-  // The record went before the page was loaded: nothing was sent, so look for the engine again.
-  if (again < 2 && guard.blocks(choice.origin)) return decide(again + 1);
+  // The record went, or came, before the page was loaded: look for the engine again.
+  const moved = choice.recorded ? !record.live(choice.origin) : record.names(choice.origin);
+  if (again < 2 && moved) return decide(again + 1);
   // Only a page that says it holds no session wants a link.
   if (state === "unpaired") {
-    return showPage({ state: "ask", keys: guard.keyListener(choice.origin) });
+    return showPage({ state: "ask", keys: record.keyListener(choice.origin) });
   }
   await showPage({ state: "problem", message: whyNotPaired(state) });
 }
@@ -236,18 +239,21 @@ async function useLink(given: string): Promise<string | undefined> {
   if (link === undefined) {
     return "That is not a pairing link. It looks like http://127.0.0.1:4807/#pair=...";
   }
-  if (guard.blocks(link.origin)) return RECORD_NOT_LIVE;
+  // An address the home records is the home's: its store, and only while the record is live.
+  const recorded = record.names(link.origin);
+  const dead = () => recorded && !record.live(link.origin);
+  if (dead()) return RECORD_NOT_LIVE;
   if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
-  const state = await pairWith(link, false);
-  if (state !== "paired") {
-    return guard.blocks(link.origin) ? RECORD_NOT_LIVE : whyNotPaired(state);
-  }
+  if (recorded) await dropLink(link.origin);
+  const state = await pairWith(link, recorded ? HOME_STORE : LINK_STORE);
+  if (state !== "paired") return dead() ? RECORD_NOT_LIVE : whyNotPaired(state);
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
-  const guarded = guard.knows(link.origin) ? link.origin : undefined;
-  settings = keepLink(settings, link, [guarded, readRecord(home)?.origin]);
-  remember();
+  if (!recorded) {
+    settings = withLink(settings, HOME_STORE, link.origin);
+    remember();
+  }
   return undefined;
 }
 
@@ -261,10 +267,19 @@ async function pairAgain(window: BrowserWindow): Promise<void> {
         await stopOwn();
         return startAndShow();
       }
-      return showPage({ state: "revoked", keys: guard.keyListener(origin) });
+      return showPage({ state: "revoked", keys: record.keyListener(origin) });
     }
     await new Promise((done) => setTimeout(done, 200));
   }
+}
+
+/** One new look at the shown page at a time, however many of its requests ask for one. */
+function once(step: () => Promise<void>): void {
+  if (checking) return;
+  checking = true;
+  void queued(step).finally(() => {
+    checking = false;
+  });
 }
 
 function start(): void {
@@ -275,20 +290,21 @@ function start(): void {
       ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }])
       : null,
   );
-  lockCitySession(
-    session.defaultSession,
-    () => origin,
-    guard,
-    (contents) => {
-      const window = shown;
-      if (checking || window === undefined || window === pageWindow) return;
-      if (window.webContents.id !== contents) return;
-      checking = true;
-      void queued(() => pairAgain(window)).finally(() => {
-        checking = false;
-      });
-    },
-  );
+  const linkStore = session.fromPartition(LINK_STORE);
+  const refused = (contents: number) => {
+    const window = shown;
+    if (window === undefined || window === pageWindow) return;
+    if (window.webContents.id === contents) once(() => pairAgain(window));
+  };
+  /** The link store may send to whatever the home does not record. */
+  const linkAllows = async (at: string) => {
+    if (!record.names(at)) return true;
+    // Recorded since its link: the page shown there has to come through the record.
+    if (shown?.webContents.session === linkStore) once(decide);
+    return false;
+  };
+  lockCitySession(session.fromPartition(HOME_STORE), () => origin, record.allows, refused);
+  lockCitySession(linkStore, () => origin, linkAllows, refused);
   servePage({
     link: (given) => queued(() => useLink(given)),
     retry: () => void queued(decide),

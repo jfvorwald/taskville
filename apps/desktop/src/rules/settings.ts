@@ -4,8 +4,8 @@ import { isLoopbackUrl } from "@taskville/cli/src/context.ts";
 
 /** All the app keeps of its own, beside the profile. No secret: the pairing is the page's. */
 export interface Settings {
-  /** The origin of the last link that was given to the app. */
-  linkOrigin?: string;
+  /** The origin of the last link of the link store, for each home (by its store's name). */
+  links?: Record<string, string>;
   window?: unknown;
   maximized?: boolean;
 }
@@ -18,11 +18,15 @@ export function loadSettings(path: string): Settings {
   } catch {
     return {};
   }
-  const { linkOrigin, window, maximized } = raw;
+  const { links, window, maximized } = raw;
+  const kept = Object.entries(typeof links === "object" && links !== null ? links : {}).flatMap(
+    ([home, origin]) =>
+      typeof origin === "string" && isLoopbackUrl(origin)
+        ? [[home, origin.replace("//localhost:", "//127.0.0.1:")]]
+        : [],
+  );
   return {
-    ...(typeof linkOrigin === "string" && isLoopbackUrl(linkOrigin)
-      ? { linkOrigin: linkOrigin.replace("//localhost:", "//127.0.0.1:") }
-      : {}),
+    ...(kept.length === 0 ? {} : { links: Object.fromEntries(kept) }),
     ...(window === undefined ? {} : { window }),
     ...(maximized === true ? { maximized } : {}),
   };
@@ -35,23 +39,21 @@ export function saveSettings(path: string, settings: Settings): void {
   renameSync(temp, path);
 }
 
-/** The saved address of a link, dropped where it is `origin`. */
-export function forgetLink(settings: Settings, origin: string | undefined): Settings {
-  if (origin === undefined || settings.linkOrigin !== origin) return settings;
-  const { linkOrigin: _origin, ...rest } = settings;
-  return rest;
-}
+export const linkFor = (settings: Settings, home: string): string | undefined =>
+  settings.links?.[home];
 
-/**
- * Saves the address of a link, except where a record of this home names it or has named it
- * (`named`): such an engine is found by its record. A saved address would outlive the record, and
- * the app would then load whoever takes the port.
- */
-export function keepLink(
+export const withLink = (settings: Settings, home: string, origin: string): Settings => ({
+  ...settings,
+  links: { ...settings.links, [home]: origin },
+});
+
+/** The home's link, dropped where it is `origin`: the very same settings where it is not. */
+export function withoutLink(
   settings: Settings,
-  link: { origin: string },
-  named: readonly (string | undefined)[],
+  home: string,
+  origin: string | undefined,
 ): Settings {
-  if (named.includes(link.origin)) return forgetLink(settings, link.origin);
-  return { ...settings, linkOrigin: link.origin };
+  if (origin === undefined || linkFor(settings, home) !== origin) return settings;
+  const { [home]: _dropped, ...links } = settings.links ?? {};
+  return { ...settings, links };
 }

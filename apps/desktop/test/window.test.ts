@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { placeWindow } from "../src/rules/place.ts";
-import { forgetLink, keepLink, loadSettings, saveSettings } from "../src/rules/settings.ts";
+import {
+  linkFor,
+  loadSettings,
+  saveSettings,
+  withLink,
+  withoutLink,
+} from "../src/rules/settings.ts";
 
 const left = { x: 0, y: 0, width: 1920, height: 1040 };
 const right = { x: 1920, y: 0, width: 2560, height: 1400 };
@@ -87,10 +93,10 @@ describe("settings", () => {
     return join(folder, "profile", "settings.json");
   };
 
-  it("keeps the engine's address and the window, readable by this account only", () => {
+  it("keeps each home's link address and the window, readable by this account only", () => {
     const path = file();
     const settings = {
-      linkOrigin: "http://127.0.0.1:4807",
+      links: { "persist:home-a": "http://127.0.0.1:4807", "persist:home-b": "http://127.0.0.1:2" },
       window: { x: 1, y: 2, width: 800, height: 600 },
       maximized: true,
     };
@@ -110,56 +116,50 @@ describe("settings", () => {
   it("drops an address that is not a loopback origin, so a changed file opens nothing", () => {
     const path = file();
     saveSettings(path, {});
-    for (const linkOrigin of [
-      "https://example.com",
-      "http://127.0.0.1:1/#pair=x",
-      "file:///etc",
-      7,
-    ]) {
-      writeFileSync(path, JSON.stringify({ linkOrigin }));
+    for (const bad of ["https://example.com", "http://127.0.0.1:1/#pair=x", "file:///etc", 7]) {
+      writeFileSync(path, JSON.stringify({ links: { "persist:home-a": bad } }));
       expect(loadSettings(path)).toEqual({});
     }
+    // Nor what an older app kept for the whole profile.
+    writeFileSync(path, JSON.stringify({ linkOrigin: "http://127.0.0.1:4807", links: 7 }));
+    expect(loadSettings(path)).toEqual({});
   });
 
   it("reads localhost as 127.0.0.1, where the engine listens", () => {
     const path = file();
     saveSettings(path, {});
-    writeFileSync(path, JSON.stringify({ linkOrigin: "http://localhost:4807" }));
-    expect(loadSettings(path)).toEqual({ linkOrigin: "http://127.0.0.1:4807" });
+    writeFileSync(path, JSON.stringify({ links: { h: "http://localhost:4807" } }));
+    expect(loadSettings(path)).toEqual({ links: { h: "http://127.0.0.1:4807" } });
   });
 
   it("stores only what it was made for", () => {
     const path = file();
-    saveSettings(path, { linkOrigin: "http://127.0.0.1:4807" });
+    saveSettings(path, { links: { h: "http://127.0.0.1:4807" } });
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
-      linkOrigin: "http://127.0.0.1:4807",
+      links: { h: "http://127.0.0.1:4807" },
     });
   });
 });
 
-// Only an address nothing else vouches for is saved: once the home's engine stops, its record is
-// gone, and a saved address would have the app load whoever takes the port.
-describe("the address of a link", () => {
-  const link = { origin: "http://127.0.0.1:4807" };
+describe("the address of a link, kept for each home", () => {
+  const at = "http://127.0.0.1:4807";
   const other = "http://127.0.0.1:5000";
 
-  it("is kept where this home names no engine there", () => {
-    expect(keepLink({ maximized: true }, link, [undefined, other])).toEqual({
-      maximized: true,
-      linkOrigin: link.origin,
-    });
+  it("is one home's own", () => {
+    const settings = withLink(withLink({ maximized: true }, "a", at), "b", other);
+    expect([linkFor(settings, "a"), linkFor(settings, "b"), linkFor(settings, "c")]).toEqual([
+      at,
+      other,
+      undefined,
+    ]);
+    expect(settings.maximized).toBe(true);
   });
 
-  it("is not kept, and an older one is dropped, where a record or the own engine names it", () => {
-    const saved = { linkOrigin: link.origin, maximized: true };
-    expect(keepLink(saved, link, [link.origin, undefined])).toEqual({ maximized: true });
-    expect(keepLink({}, link, [undefined, link.origin])).toEqual({});
-  });
-
-  it("leaves a saved address of another engine alone", () => {
-    const saved = { linkOrigin: other };
-    expect(keepLink(saved, link, [link.origin])).toEqual(saved);
-    expect(forgetLink(saved, link.origin)).toEqual(saved);
-    expect(forgetLink(saved, other)).toEqual({});
+  it("is dropped only when it is the address that is named", () => {
+    const settings = { links: { a: at, b: at } };
+    expect(withoutLink(settings, "a", other)).toBe(settings);
+    expect(withoutLink(settings, "a", undefined)).toBe(settings);
+    expect(withoutLink(settings, "c", at)).toBe(settings);
+    expect(withoutLink(settings, "a", at)).toEqual({ links: { b: at } });
   });
 });

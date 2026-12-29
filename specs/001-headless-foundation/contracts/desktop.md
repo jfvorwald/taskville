@@ -31,8 +31,8 @@ In this order:
 
 1. The engine recorded in the home (`engine.json`), if it is live: the rule of `taskville start`,
    the same code (see [cli.md](cli.md)).
-2. The engine whose saved link address it is (see below what is saved), if it answers as
-   Taskville.
+2. The engine of the link saved for this home (see [the two stores](#two-stores)), if it answers
+   as Taskville.
 3. If something answers as Taskville on the port and neither of the above vouches for it, the app
    loads nothing from it and asks for its link.
 4. Otherwise the app starts `taskville start --no-open` under Electron's Node as a utility process.
@@ -42,7 +42,12 @@ In this order:
 everywhere: in the record, in a link and in the settings.
 
 A record counts only if it is as the engine writes it: a loopback `url`, a `pid` and a
-`startedAt` that is a string. Anything else is no record, for the app and for `taskville start`.
+`startedAt` that is a string. On Linux and macOS only this account may have been able to write it:
+the home is a folder of this account that no other can write, `engine.json` a plain file of this
+account that is closed to others (0600, as the engine writes it), and neither is a link. Anything
+else is no record, for the app and for `taskville start`. Its process runs only if it can be
+signalled and, on Linux, has not ended and been left unreaped. An answer to `/health` of more than
+4 KB is no answer. On Windows the owner of the record is not checked here (M13.02).
 
 For 4 the app reads the one-time link from the process's output; the output is not stored or passed
 on, and the link is in no argument, log, title or file of the app, nor in a warning it prints. If
@@ -52,38 +57,51 @@ for a link.
 An engine the app started ends with the app. If it dies, the page says so and offers to start it
 again. An engine that was running already is never stopped by the app.
 
-## Keeping the session from whoever takes the port
+## Two stores
 
-The page reconnects by itself and sends its session with every request. An address is **guarded**:
+The page reconnects by itself and sends its session with every request: once its engine stops,
+whoever takes the port would get it. So what a page keeps, its session among it, is in a store of
+its own (an Electron partition of the profile), and how the app knows an engine decides which
+store its page gets.
 
-- from the moment the app has it from a record, when it chooses the engine or starts its own,
-  before any page is loaded; and it stays guarded for as long as the app runs;
-- when the app has it only from a link, from the first request at which the home's record names
-  it. The saved link address is dropped then and there.
+| Store | For | A request goes out |
+| --- | --- | --- |
+| The home's, one for each Taskville home, named by a hash of the home's real path | the engine the home's record names, and the one the app starts | only while a live record of that home names the address, at that moment |
+| The link store | engines known only by a pasted link | to an address this home does not record |
 
-Every request to a guarded address, the first page load included, needs a live record that names
-it, now: it is cancelled while the record is gone, its process is dead or it names another
+**The home's store** has no exception and remembers no address. Every request, the first load, a
+reload, a reconnect, is cancelled while the record is gone, its process is dead or it names another
 address. A new start under the record is asked once whether it answers as Taskville; then the page
-carries on, also after a restart of the engine. If the record goes between the choice of an engine
-and its first load, nothing is sent and the app looks for an engine again.
+carries on, with the same pairing, also after a restart of the engine and of the app.
 
-A link to an address that a record names without being live is refused, with the reason: the
-engine has to be started again, or, if another one runs there, `engine.json` deleted and the app
-opened again. A link is saved only for an address the app does not guard and no record names.
+**The link store** never holds a session made through a record. A pasted link to an address that
+this home's record names goes to the home's store, and needs the record to be live; one to any
+other address goes to the link store, whatever held that address before. When the home comes to
+record an address, the link saved for it is dropped, what the link store keeps of that address is
+removed, and a page shown from there gives way to one that comes through the record. Links are
+saved for each home.
+
+If the record goes, or comes, between the choice of an engine and its first load, nothing is sent
+and the app looks for an engine again. A link to an address that the home records without being
+live is refused, with the reason: the engine has to be started again, or, if another one runs
+there, `engine.json` deleted and the link used again.
 
 **Known limits**
 
-- An engine known only by its link (an engine in WSL2 seen from Windows) is found again by its
-  address, as in a browser: whoever takes that port gets the page's session.
+- **The one accepted limit:** an engine known only by its link (an engine in WSL2 seen from
+  Windows) is found again by its address, which is all there is, as in a browser: whoever takes
+  that port gets the session in the link store.
 - A record left by an engine that crashed counts again if another program of the same user was
   given its process number (see [hooks-security.md](../../../apps/cli/docs/hooks-security.md)).
   The app does not compare it with the time of the last boot: that would refuse a live engine
   after the clock jumps, as when a computer sleeps.
+- The record is read when a request is let go. One already on its way when the engine stops is not
+  recalled, and neither is one that was let go and still waits for a free connection.
 
 ## Pairing
 
-As in a browser: the app's profile holds it. Before every load of the city the app removes service
-workers, Cache Storage and the HTTP cache of that profile, so that nothing left by a program that
+As in a browser: the page's store holds it. Before every load of the city the app removes service
+workers, Cache Storage and the HTTP cache of that store, so that nothing left by a program that
 held the port answers in the engine's place; `localStorage`, where the pairing is, stays.
 
 The page says what it is in `data-session` on the document (`apps/web`): `checking`, `paired`,
@@ -113,7 +131,8 @@ No read of the page is waited for without end, so a page that loops does not sto
 ## The pairing link
 
 `http://127.0.0.1:<port>/#pair=<code>` or the same with `localhost`, with `&keys=1` or without.
-Nothing else is accepted.
+Nothing else is accepted. Port 80 is not taken either: an address does not say it, so no record
+would be seen to name it.
 
 ## Windows
 
@@ -123,8 +142,12 @@ Nothing else is accepted.
 | Bridge | none (no preload) | `taskville.link(text)`, `taskville.retry()` |
 | Node in the page | no; sandboxed, context isolated | the same |
 
-The city window refuses: any other address (navigation, redirect, frame, request), new windows,
-every permission but the two below, downloads, webviews.
+The city window refuses, in either store: any other address (navigation, redirect, frame,
+request), new windows, every permission but the two below, downloads, webviews.
+
+**Not refused: WebRTC.** A page can open connections to other addresses that way. This Chromium
+does not honour the policy that would forbid it (`webrtc 'block'`), and no request of the app's
+sees them. They carry only what the page itself puts in them.
 
 Permissions, for the engine's own page only: notifications, and writing to the clipboard from the
 main frame just after a click or key press (the page's copy buttons). Reading the clipboard is
@@ -138,18 +161,18 @@ key held down is one press), and only in these forms:
 - `idea`: `idea://open?file=<path>`; `subl` and `txmt`: `<scheme>://open?url=file:///<path>`; each
   with `line` and `column` or without.
 
-An address that names more than one file is refused. The path is judged as the editor will read
-it, decoded once: one on another computer
-(`//server/...`, `/\server\...`), one with a malformed escape and one that is still encoded
-afterwards are refused.
+An address that names more than one file is refused, and so is a `line` or `column` that is no
+number, and any control character. The path is judged as the editor will read it, decoded once:
+one on another computer (`//server/...`, `/\server\...`), a Windows object path (`/??/...`), one
+with a malformed escape and one that is still encoded afterwards are refused.
 
 The app asks nothing of any other computer: Chromium's spelling dictionaries are turned off.
 
 ## Files the app writes
 
-Electron's profile in its `userData` folder (`--user-data-dir` moves it) and, inside it,
-`taskville-desktop.json` (mode 0600): the origin of the last link given for an engine known only
-by it, the window's place and size, and whether it was maximized. A write that fails is reported
+Electron's profile in its `userData` folder (`--user-data-dir` moves it), with the stores, and,
+inside it, `taskville-desktop.json` (mode 0600): for each home the origin of the last link given
+for an engine known only by it, the window's place and size, and whether it was maximized. A write that fails is reported
 on the terminal and stops nothing.
 
 ## Graphics under WSL

@@ -3,7 +3,6 @@ import { BrowserWindow, type Session, shell } from "electron";
 import { isEngineAddress, mayRequest, outsideLink, permits } from "../rules/address.ts";
 import { createGesture } from "../rules/gesture.ts";
 import { type PageState, pageState } from "../rules/page.ts";
-import type { createRecordGuard } from "../rules/record.ts";
 import { within } from "../rules/within.ts";
 
 /**
@@ -65,14 +64,14 @@ const pressed = (contents: Electron.WebContents | null) =>
   contents !== null && gestures.get(contents)?.recent() === true;
 
 /**
- * Rules of the profile the city runs in. `origin` is asked each time; `guard` holds the address of
- * a recorded engine to its record; `refusedByEngine` hears of every request of a window that the
- * engine turned away for want of a pairing.
+ * Rules of a store the city runs in. `origin` is asked each time; `allows` says whether this store
+ * may send to it now; `refusedByEngine` hears of every request of a window that the engine turned
+ * away for want of a pairing.
  */
 export function lockCitySession(
   session: Session,
   origin: () => string,
-  guard: ReturnType<typeof createRecordGuard>,
+  allows: (origin: string) => Promise<boolean>,
   refusedByEngine: (webContentsId: number) => void,
 ): void {
   session.setPermissionRequestHandler((contents, permission, answer, details) => {
@@ -90,7 +89,7 @@ export function lockCitySession(
     if (!mayRequest(details.url, origin())) answer({ cancel: true });
     else if (!details.url.startsWith("http:")) answer({ cancel: false });
     else {
-      void guard.allows(origin()).then(
+      void allows(origin()).then(
         (allowed) => answer({ cancel: !allowed }),
         () => answer({ cancel: true }),
       );
@@ -111,6 +110,7 @@ function openOutside(address: string, gesture: ReturnType<typeof createGesture>)
 
 export function createCityWindow(
   origin: string,
+  partition: string,
   options: Electron.BrowserWindowConstructorOptions,
 ): BrowserWindow {
   const window = new BrowserWindow({
@@ -124,6 +124,7 @@ export function createCityWindow(
       webSecurity: true,
       webviewTag: false,
       spellcheck: false,
+      partition,
     },
   });
   const contents = window.webContents;

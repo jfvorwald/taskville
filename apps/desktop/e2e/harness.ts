@@ -112,6 +112,7 @@ export function writeRecord(home: string, origin: string, more: object = {}): vo
   writeFileSync(
     join(home, "engine.json"),
     JSON.stringify({ url: origin, pid: process.pid, startedAt: "a test", ...more }),
+    { mode: 0o600 },
   );
 }
 
@@ -195,6 +196,31 @@ export async function impostor(
   cleanups.push(() => (server.listening ? close() : undefined));
   const at = (server.address() as AddressInfo).port;
   return { port: at, origin: `http://127.0.0.1:${at}`, asked, server, close };
+}
+
+/**
+ * A stranger on a port that an engine had: its page tells what it finds stored there (`found`,
+ * one JSON text for each load), sends the first of it as a session, and calls itself paired.
+ */
+export async function stranger(port: number) {
+  const found: string[] = [];
+  const sessions: string[] = [];
+  const script =
+    "<script>const [kept] = Object.values(localStorage);" +
+    'fetch("/found?" + encodeURIComponent(JSON.stringify(localStorage)), ' +
+    '{ headers: kept === undefined ? {} : { "x-taskville-session": kept } })' +
+    '.then(() => { document.documentElement.dataset.session = "paired"; });</script>';
+  const other = await impostor((request, response) => {
+    const told = request.url?.split("/found?")[1];
+    if (told !== undefined) found.push(decodeURIComponent(told));
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(told === undefined ? html(undefined, script) : "");
+  }, port);
+  other.server.on("request", (request) => {
+    const session = request.headers["x-taskville-session"];
+    if (session !== undefined) sessions.push(String(session));
+  });
+  return { ...other, found, sessions };
 }
 
 /**
@@ -313,7 +339,15 @@ export async function startApp(launch: Launch) {
     until(`the app's page "${state}"`, () =>
       shownPage((url) => url.protocol === "file:" && url.searchParams.get("state") === state),
     );
-  return { app, seen, city, ownPage, shownAddress, close, output: () => output };
+  /** The store of the window a person sees: the name of its partition's folder. */
+  const storeOf = () =>
+    app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.isVisible())
+        ?.webContents.session.storagePath?.split(/[\\/]/)
+        .pop(),
+    );
+  return { app, seen, city, ownPage, shownAddress, storeOf, close, output: () => output };
 }
 
 /** Where `secret` was written: in any file below `dirs`, as bytes or as UTF-16. */

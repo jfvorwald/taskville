@@ -1,7 +1,11 @@
-// The page of an engine that this home records may talk to it only while a live record names it.
-// The page sends its session with every request: once that engine stops, whoever takes the port
-// would get it. So an address this app has had from a record is guarded for as long as it runs,
-// and one it has from a link alone is guarded from the moment a record names it.
+// How the app knows an engine decides which store its page gets. A page sends its session with
+// every request, so once its engine stops, whoever takes the port would get it. A home's store is
+// for that home's engines: every request of it needs a live record of the home that names the
+// address, at that moment. The link store is for engines known by a pasted link alone, and gives
+// way as soon as the home records one of them.
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 interface Record {
   origin: string;
@@ -16,59 +20,54 @@ interface Probes {
   runs(pid: number): boolean;
   /** Whether what listens at the address answers as Taskville. */
   answers(origin: string): Promise<boolean>;
-  /** Told once of each address that is guarded from now on. */
-  guarded(origin: string): void;
 }
+
+export const LINK_STORE = "persist:link";
+
+/** The real path, also of what is not there yet: the engine may not have made the home. */
+const realPath = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    const up = dirname(path);
+    return up === path ? path : join(realPath(up), basename(path));
+  }
+};
+
+/** The store of a Taskville home, one for each. */
+export const homeStore = (home: string): string =>
+  `persist:home-${createHash("sha256").update(realPath(home)).digest("hex").slice(0, 32)}`;
 
 /** What the person is told of a link to an address that nothing is sent to. */
 export const RECORD_NOT_LIVE =
-  "This Taskville home records an engine at that address, and it is not running, so nothing was sent there. Start it again; or, if another engine runs there, delete engine.json in the Taskville home and open the app again.";
+  "This Taskville home records an engine at that address, and it is not running, so nothing was sent there. Start it again. If another engine runs there, delete engine.json in the Taskville home and use the link again.";
 
-export function createRecordGuard(probes: Probes) {
-  /** The guarded addresses, each with the start of the engine that answered there. */
-  const guarded = new Map<string, string | undefined>();
+export function createRecordRule(probes: Probes) {
   const live = (origin: string) => {
     const record = probes.read();
     return record?.origin === origin && probes.runs(record.pid) ? record : undefined;
   };
-  const startOf = (record: Record) => `${record.pid} ${record.startedAt}`;
-  const guard = (origin: string): void => {
-    if (guarded.has(origin)) return;
-    guarded.set(origin, undefined);
-    probes.guarded(origin);
+  const startOf = (origin: string) => {
+    const record = live(origin);
+    return record && `${origin} ${record.pid} ${record.startedAt}`;
   };
+  /** The last start that answered: a new one is asked once. */
+  let answered: string | undefined;
   return {
-    /** `origin` is known from a record: guard it, also if the record has gone by now. */
-    guard,
-    knows: (origin: string): boolean => guarded.has(origin),
-    /**
-     * Whether a link to `origin` must not be used: asked before anything goes there. From a live
-     * record it is known from here on, though the record may be gone at the first request. One
-     * that is not live only stands in the way: the person can delete it.
-     */
-    blocks(origin: string): boolean {
-      const named = guarded.has(origin) || probes.read()?.origin === origin;
-      if (!named) return false;
-      if (live(origin) === undefined) return true;
-      guard(origin);
-      return false;
-    },
+    /** Whether the record names `origin`, live or not. */
+    names: (origin: string): boolean => probes.read()?.origin === origin,
+    live: (origin: string): boolean => live(origin) !== undefined,
     /** Whether the engine at `origin` reads the p key, as far as a live record says. */
     keyListener: (origin: string): boolean | undefined => live(origin)?.keyListener,
-    /** Whether a request to `origin` may go out now. Every request is asked this. */
+    /** Whether a request of the home's store to `origin` may go out now. */
     async allows(origin: string): Promise<boolean> {
-      if (probes.read()?.origin === origin) guard(origin);
-      if (!guarded.has(origin)) return true;
-      const record = live(origin);
-      if (record === undefined) return false;
-      const start = startOf(record);
-      if (guarded.get(origin) === start) return true;
-      // A new start: asked once before the page's session goes to it.
+      const start = startOf(origin);
+      if (start === undefined) return false;
+      if (start === answered) return true;
       if (!(await probes.answers(origin))) return false;
       // The engine may have gone while it was asked.
-      const still = live(origin);
-      if (still === undefined || startOf(still) !== start) return false;
-      guarded.set(origin, start);
+      if (startOf(origin) !== start) return false;
+      answered = start;
       return true;
     },
   };
