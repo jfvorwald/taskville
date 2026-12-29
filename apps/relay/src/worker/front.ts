@@ -4,7 +4,7 @@
 
 import { WATCH_MAX_BYTES } from "@taskville/protocol";
 import { keyIn } from "../keys.ts";
-import { readBody, SECURITY_HEADERS } from "../relay.ts";
+import { SECURITY_HEADERS } from "../relay.ts";
 import { type AccessOptions, addresses, createSignIn, isListed } from "../signin.ts";
 import { type Env, isOwnAddress, refusal } from "./env.ts";
 import { publicKeys } from "./object.ts";
@@ -53,7 +53,8 @@ const PAGE_CSP = [
 const RETRY_SECONDS = "10";
 
 // What goes on to the Durable Object, and nothing more: not a machine's pass, not a cookie.
-const RIG_HEADERS = ["authorization", "content-length", "content-type", "host", "origin"];
+const GOODBYE_HEADERS = ["authorization", "host", "origin"];
+const STATE_HEADERS = [...GOODBYE_HEADERS, "content-length", "content-type"];
 const VIEW_HEADERS = ["cf-access-jwt-assertion", "host", "origin"];
 
 const only = (headers: Headers, names: readonly string[]): [string, string][] =>
@@ -95,15 +96,17 @@ async function fromRig(request: Request, env: Env): Promise<Response> {
 
   const declared = request.headers.get("content-length");
   if (Number(declared ?? 0) > WATCH_MAX_BYTES) return refusal(413, "too_large");
-  // A size that is not said is counted here, so that nothing too long wakes the relay.
-  const body = declared === null && request.body !== null ? await readBody(request) : request.body;
-  if (body === undefined) return refusal(413, "too_large");
+  // No body is read here: a state read first would reach the relay after a goodbye sent later, and
+  // undo it. So one that does not say its length is refused, as it could only be bounded by reading
+  // it; the publisher always says it. A goodbye says nothing, and its body stays here.
+  const state = request.method === "PUT";
+  if (state && declared === null && request.body !== null) return refusal(411, "length_required");
   return toRelay(
     env,
     new Request(request.url, {
       method: request.method,
-      headers: only(request.headers, RIG_HEADERS),
-      body: body as NonNullable<RequestInit["body"]> | null,
+      headers: only(request.headers, state ? STATE_HEADERS : GOODBYE_HEADERS),
+      body: state ? request.body : null,
       duplex: "half",
     }),
   );

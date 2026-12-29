@@ -123,6 +123,39 @@ function onDemand(needed: () => boolean) {
   };
 }
 
+/**
+ * The body, given up where it is not whole in time, so that a stalled upload does not keep the
+ * rig's place. On Node the listener does this.
+ */
+function inTime(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let timer: ReturnType<typeof setTimeout>;
+  let late = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        timer = setTimeout(() => {
+          late = true;
+          controller.error(new Error("late"));
+          reader.cancel().catch(() => {});
+        }, LIMITS.requestMs);
+      },
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (late) return;
+        if (!done) return controller.enqueue(value);
+        clearTimeout(timer);
+        controller.close();
+      },
+      cancel(reason) {
+        clearTimeout(timer);
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 export class WatchRelay {
   readonly #env: Env;
   readonly #relay: Relay;
@@ -148,7 +181,10 @@ export class WatchRelay {
 
   async fetch(request: Request): Promise<Response> {
     if (!isOwnAddress(request, this.#env)) return refusal(403, "forbidden_host");
-    const response = await this.#relay.fetch(request);
+    const { body } = request;
+    const response = await this.#relay.fetch(
+      body === null ? request : new Request(request, { body: inTime(body), duplex: "half" }),
+    );
     this.#wake();
     return response;
   }

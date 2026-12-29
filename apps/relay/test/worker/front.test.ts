@@ -4,10 +4,19 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { WATCH_MAX_BYTES } from "@taskville/protocol";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTES } from "../../src/worker/front.ts";
 import { state, viewReader } from "../support.ts";
-import { HOST, type Hosted, makeHosted, ORIGIN, PAGE, RELEASE_ID, SCRIPT } from "./support.ts";
+import {
+  HOST,
+  type Hosted,
+  makeHosted,
+  ORIGIN,
+  PAGE,
+  RELEASE_ID,
+  SCRIPT,
+  slowBody,
+} from "./support.ts";
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
 const PATHS = [
@@ -158,37 +167,22 @@ describe("a rig's request, before the Durable Object wakes", () => {
     expect(hosted.woken).toEqual([]);
   });
 
-  it("is refused over the size, whether or not the size is said", async () => {
+  it("is refused over the size it says", async () => {
     const hosted = await makeHosted();
-    const authorization = `Bearer ${hosted.desk.key}`;
     const long = "x".repeat(WATCH_MAX_BYTES + 1);
-    const said = await hosted.call("/v1/state", {
-      method: "PUT",
-      headers: { authorization, "content-length": String(long.length) },
-      body: long,
-    });
-    const unsaid = await hosted.call("/v1/state", {
-      method: "PUT",
-      headers: { authorization },
-      body: new Blob([long]).stream(),
-      duplex: "half",
-    });
-    for (const response of [said, unsaid]) {
-      expect(response.status).toBe(413);
+    for (const method of ["PUT", "DELETE"]) {
+      const response = await hosted.call("/v1/state", {
+        method,
+        headers: {
+          authorization: `Bearer ${hosted.desk.key}`,
+          "content-length": String(long.length),
+        },
+        body: long,
+      });
+      expect(response.status, method).toBe(413);
       expect(await response.text()).toBe('{"error":"too_large"}');
     }
     expect(hosted.woken).toEqual([]);
-  });
-
-  it("is passed on whole when the size is not said", async () => {
-    const hosted = await makeHosted();
-    const response = await hosted.call("/v1/state", {
-      method: "PUT",
-      headers: { authorization: `Bearer ${hosted.desk.key}` },
-      body: new Blob([JSON.stringify(state())]).stream(),
-      duplex: "half",
-    });
-    expect(response.status).toBe(204);
   });
 
   it("is held to a rate for each address", async () => {
@@ -244,11 +238,100 @@ describe("a rig's request, before the Durable Object wakes", () => {
     const wrong = await answerOf(await hosted.send("nonsense", state(), pass));
     expect(sent.status).toBe(204);
     for (const request of hosted.woken) {
-      expect([...request.headers.keys()].sort()).toEqual(["authorization", "content-type", "host"]);
+      expect([...request.headers.keys()].sort()).toEqual([
+        "authorization",
+        "content-length",
+        "content-type",
+        "host",
+      ]);
     }
     const kept = JSON.stringify([sent, wrong, [...hosted.storage.map], logged.mock.calls]);
     expect(kept).not.toContain("canary");
     logged.mockRestore();
+  });
+});
+
+const onlineOf = async (hosted: Hosted) => {
+  const reader = viewReader(await hosted.view());
+  const view = await reader.view();
+  await reader.cancel();
+  return view.rigs[0]?.online;
+};
+
+/** A state whose body has not all arrived, saying its length or not. */
+function upload(hosted: Hosted, said = true) {
+  const text = JSON.stringify(state());
+  const slow = slowBody(text);
+  const response = hosted.call("/v1/state", {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${hosted.desk.key}`,
+      ...(said && { "content-length": String(Buffer.byteLength(text)) }),
+    },
+    body: slow.body,
+    duplex: "half",
+  });
+  return { ...slow, response };
+}
+
+describe("a body and a goodbye", () => {
+  for (const said of [true, false]) {
+    const length = said ? "said" : "not said";
+    it(`never undoes a goodbye sent after it, its length ${length}`, async () => {
+      const hosted = await makeHosted();
+      const slow = upload(hosted, said);
+      await Promise.race([slow.reading, slow.response]);
+      expect((await hosted.bye(hosted.desk.key)).status).toBe(204);
+      slow.finish();
+      const response = await slow.response;
+      expect(await onlineOf(hosted)).toBe(false);
+      expect(response.status).toBe(said ? 204 : 411);
+      expect(await response.text()).toBe(said ? "" : '{"error":"length_required"}');
+      // What does not say its length never wakes the relay.
+      expect(hosted.woken.filter((r) => r.method === "PUT")).toHaveLength(said ? 1 : 0);
+    });
+  }
+
+  it("is neither read nor passed on where it is the goodbye's", async () => {
+    const hosted = await makeHosted();
+    await hosted.send(hosted.desk.key, state());
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulled++;
+          controller.enqueue(new Uint8Array(1024));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const response = await hosted.call("/v1/state", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${hosted.desk.key}` },
+      body: endless,
+      duplex: "half",
+    });
+    expect(response.status).toBe(204);
+    expect(pulled).toBe(0);
+    expect(await onlineOf(hosted)).toBe(false);
+  });
+});
+
+describe("a body that stalls", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("is given up when Node's listener would, and the goodbye gets through", async () => {
+    const hosted = await makeHosted();
+    const both = [upload(hosted), upload(hosted)];
+    await Promise.all(both.map((one) => one.reading));
+    expect((await hosted.bye(hosted.desk.key)).status).toBe(429);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect((await hosted.bye(hosted.desk.key)).status).toBe(429);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await hosted.bye(hosted.desk.key)).status).toBe(204);
+    for (const one of both) expect((await one.response).status).toBe(400);
+    expect(await onlineOf(hosted)).toBe(false);
   });
 });
 

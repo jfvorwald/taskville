@@ -98,7 +98,7 @@ const second = (at: number): string => `${new Date(at).toISOString().slice(0, 19
  * The body, or undefined when it is over the bound. A declared length over it is refused without
  * reading; otherwise it is counted as it comes and dropped as soon as it is too long.
  */
-export async function readBody(request: Request): Promise<Uint8Array | undefined> {
+async function readBody(request: Request): Promise<Uint8Array | undefined> {
   if (Number(request.headers.get("content-length") ?? 0) > WATCH_MAX_BYTES) return undefined;
   const bytes = new Uint8Array(WATCH_MAX_BYTES);
   let length = 0;
@@ -454,10 +454,12 @@ export function createRelay(options: RelayOptions) {
     fetch: handle,
     routes: app.routes.map(({ method, path }) => ({ method, path })),
     viewers: (): number => viewers.size,
-    /** Whether anything waits on the tick: a view to keep open, or a rig whose silence counts. A
-     * host that wants to be put away when idle runs it only then. */
+    /** Whether anything waits on the tick: a view to keep open, a rig whose silence counts, or a
+     * "last heard" still to be written. A host that wants to be put away when idle runs it only
+     * then. */
     needsTick: (): boolean =>
-      viewers.size > 0 || [...live.values()].some((rig) => rig.state !== undefined),
+      viewers.size > 0 ||
+      [...live.values()].some((rig) => rig.state !== undefined || rig.at !== rig.saved),
     async close(): Promise<void> {
       stop();
       for (const viewer of viewers) viewer.end();

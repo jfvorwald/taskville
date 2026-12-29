@@ -14,6 +14,9 @@ export const LIMITS = {
    * at most four a second. */
   burst: 20,
   perSecond: 5,
+  /** A request has to be whole within this long, its body too. Node's listener holds to it; the
+   * hosted relay has none, so its Durable Object does. */
+  requestMs: 10_000,
   /** A rig not heard for this long is offline and its state is dropped. */
   silentMs: 45_000,
   /** A comment line this often keeps a view stream open. */

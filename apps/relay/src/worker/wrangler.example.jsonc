@@ -13,6 +13,8 @@
   "main": "worker.js",
   // The file as it was tested, not bundled again.
   "no_bundle": true,
+  // And nothing beside it: otherwise the page's HTML goes into the Worker as a module too.
+  "find_additional_modules": false,
   "compatibility_date": "2026-09-10",
   // Without it the runtime does not say that a viewer's connection is gone, so their place among
   // the viewers is held until their view ends by itself.

@@ -269,6 +269,19 @@ describe("the tick", () => {
     expect(running()).toBe(0);
   });
 
+  it("goes on until a 'last heard' that could not be saved is saved", async () => {
+    const hosted = await makeObject();
+    await hosted.send(hosted.desk.key);
+    await later(2_000);
+    hosted.storage.put.mockRejectedValueOnce(new Error("no storage"));
+    await hosted.bye(hosted.desk.key);
+    expect(running()).toBe(1);
+    await later(LIMITS.savedMs + LIMITS.tickMs);
+    expect(running()).toBe(0);
+    hosted.restart();
+    expect((await hosted.look()).rigs[0]).toMatchObject({ lastHeard: "2026-12-28T12:00:02Z" });
+  });
+
   it("starts again when a rig comes back", async () => {
     const hosted = await makeObject();
     await hosted.send(hosted.desk.key);

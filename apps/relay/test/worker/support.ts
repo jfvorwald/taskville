@@ -31,6 +31,35 @@ export type TestRig = Awaited<ReturnType<typeof rig>>;
 
 export const secretOf = (...rigs: TestRig[]) => JSON.stringify({ rigs: rigs.map((r) => r.record) });
 
+/** A body whose end waits until `finish` is called. `reading` says somebody is waiting for it. */
+export function slowBody(text: string) {
+  let finish = () => {};
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let waiting = () => {};
+  const reading = new Promise<void>((resolve) => {
+    waiting = resolve;
+  });
+  let sent = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        if (!sent) {
+          sent = true;
+          controller.enqueue(new TextEncoder().encode(text));
+          return;
+        }
+        waiting();
+        await done;
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { body, finish, reading };
+}
+
 export function fakeStorage() {
   const map = new Map<string, unknown>();
   return {
@@ -67,7 +96,7 @@ export async function makeHosted(overrides: Partial<Env> = {}) {
   const storage = fakeStorage();
   const assets = fakeAssets();
   const rate = { limit: vi.fn(async (_: { key: string }) => ({ success: true })) };
-  /** Every request that reached the Durable Object. */
+  /** Every request that reached the Durable Object, without its body. */
   const woken: Request[] = [];
   const env = {
     ASSETS: assets,
@@ -86,7 +115,8 @@ export async function makeHosted(overrides: Partial<Env> = {}) {
     idFromName: (name: string) => name,
     get: () => ({
       fetch: (request: Request) => {
-        woken.push(request.clone());
+        // Not a clone: a second reader of the body would keep a cancel from coming about.
+        woken.push(new Request(request.url, { method: request.method, headers: request.headers }));
         object ??= new WatchRelay({ storage }, env, signIn.fetch);
         return object.fetch(request);
       },
@@ -104,12 +134,20 @@ export async function makeHosted(overrides: Partial<Env> = {}) {
   const signed = async (claims: Record<string, unknown> = {}) => ({
     "cf-access-jwt-assertion": await signIn.token(claims, Date.now()),
   });
-  const send = (key: string, body: unknown, headers: Record<string, string> = {}) =>
-    call("/v1/state", {
+  /** A state as the publisher sends it, its length said. */
+  const send = (key: string, body: unknown, headers: Record<string, string> = {}) => {
+    const text = JSON.stringify(body);
+    return call("/v1/state", {
       method: "PUT",
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(text)),
+        ...headers,
+      },
+      body: text,
     });
+  };
   const bye = (key: string) =>
     call("/v1/state", { method: "DELETE", headers: { authorization: `Bearer ${key}` } });
   const view = async () => call("/v1/view", { headers: await signed() });

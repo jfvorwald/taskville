@@ -5,12 +5,13 @@
 // Requests go over real connections on 127.0.0.1: the runtime then builds each address from the
 // `Host` header, as the edge does, so a foreign one is really foreign.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { WATCH_MAX_BYTES, type WatchView } from "@taskville/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -46,6 +47,9 @@ interface Wrangler {
 
 let scratch: string;
 let runtime: Runtime;
+/** The frozen folder's config, and the wrangler that would upload it. */
+let config: string;
+let wranglerBin: string;
 let options: (rigs: string, secure?: boolean) => unknown;
 let start: (options: unknown) => Runtime;
 let token: (claims?: Record<string, unknown>) => Promise<string>;
@@ -82,7 +86,8 @@ beforeAll(async () => {
   const miniflare = createRequire(staging.resolve("wrangler/package.json"))(
     "miniflare",
   ) as Miniflare;
-  const config = join(release.directory, "wrangler.example.jsonc");
+  config = join(release.directory, "wrangler.example.jsonc");
+  wranglerBin = join(dirname(staging.resolve("wrangler/package.json")), "bin/wrangler.js");
   const { workerOptions } = wrangler.unstable_getMiniflareWorkerOptions(config);
 
   const signIn = await signInKey();
@@ -143,7 +148,12 @@ interface Init {
 
 /** One request over its own connection, answered as a `Response` whose body streams. */
 async function call(path: string, init: Init = {}): Promise<Response> {
-  const { method = "GET", headers = {}, body, to = runtime } = init;
+  const { method = "GET", body, to = runtime } = init;
+  let { headers = {} } = init;
+  // A body's length is said, as the publisher says it, unless the test sends it in chunks.
+  if (body !== undefined && headers["transfer-encoding"] === undefined) {
+    headers = { "content-length": String(Buffer.byteLength(body)), ...headers };
+  }
   const { protocol, port } = await to.ready;
   return new Promise((resolve, reject) => {
     const answered = (answer: IncomingMessage) => {
@@ -191,6 +201,43 @@ const send = (key: string, headers: Record<string, string> = {}, body = JSON.str
     },
     body,
   });
+
+const bye = async (key: string) => {
+  const headers = { authorization: `Bearer ${key}`, "cf-connecting-ip": from() };
+  return (await call("/v1/state", { method: "DELETE", headers })).status;
+};
+
+/** A state whose last byte is held back until `finish`, as a stalling link leaves it. */
+async function upload(key: string) {
+  const body = JSON.stringify(state());
+  const { port } = await runtime.ready;
+  const request = https.request({
+    host: "127.0.0.1",
+    port,
+    path: "/v1/state",
+    method: "PUT",
+    agent: false,
+    rejectUnauthorized: false,
+    headers: {
+      host: HOST,
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(body)),
+      "cf-connecting-ip": from(),
+    },
+  });
+  const status = new Promise<number>((resolve, reject) => {
+    request.on("response", (answer) => {
+      answer.resume();
+      resolve(answer.statusCode as number);
+    });
+    request.on("error", reject);
+  });
+  request.write(body.slice(0, -1));
+  // Long enough for what was sent to reach the relay.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  return { status, finish: () => request.end(body.slice(-1)), drop: () => request.destroy() };
+}
 
 /** A view stream: its next view, or `"end"` when it closed or broke. */
 async function watch(claims: Record<string, unknown> = {}) {
@@ -240,6 +287,30 @@ describe("the hosted relay in the Workers runtime", () => {
     expect(await view.next()).toMatchObject({ rigs: [{ name: "Desk", online: false }, {}] });
     await view.cancel();
   });
+
+  it("never lets a state sent before a goodbye undo it", async () => {
+    const slow = await upload(desk.key);
+    expect(await bye(desk.key)).toBe(204);
+    slow.finish();
+    expect(await slow.status).toBe(204);
+    const view = await watch();
+    expect(await view.next()).toMatchObject({ rigs: [{ name: "Desk", online: false }, {}] });
+    await view.cancel();
+  });
+
+  it("takes a state only where it says its length, as the publisher does", async () => {
+    const chunked = await send(desk.key, { "transfer-encoding": "chunked" });
+    expect(await chunked.text()).toBe('{"error":"length_required"}');
+    expect(chunked.status).toBe(411);
+  });
+
+  it("gives up a body that stalls, and the goodbye gets through", async () => {
+    const both = [await upload(laptop.key), await upload(laptop.key)];
+    expect(await bye(laptop.key)).toBe(429);
+    expect(await Promise.all(both.map((one) => one.status))).toEqual([400, 400]);
+    expect(await bye(laptop.key)).toBe(204);
+    for (const one of both) one.drop();
+  }, 25_000);
 
   it("serves the page and its files to a signed-in viewer, marked as the test one", async () => {
     const headers = await signed();
@@ -374,6 +445,32 @@ describe("the hosted relay in the Workers runtime", () => {
     const view = await watch();
     expect(await view.next()).toMatchObject({ rigs: [{ name: "Laptop", online: true }] });
     await view.cancel();
+  }, 30_000);
+
+  it("is uploaded as one module, worker.js, with nothing beside it", () => {
+    const out = join(scratch, "dry-run");
+    const { PATH, HOME, XDG_CONFIG_HOME, WRANGLER_LOG_PATH, WRANGLER_SEND_METRICS } = process.env;
+    // A dry run uploads nothing. Only what it needs of the environment: no token goes along.
+    const said = execFileSync(
+      process.execPath,
+      [wranglerBin, "deploy", "--dry-run", "--outdir", out, "--config", config],
+      {
+        cwd: scratch,
+        encoding: "utf8",
+        env: {
+          PATH,
+          HOME,
+          XDG_CONFIG_HOME,
+          WRANGLER_LOG_PATH,
+          WRANGLER_SEND_METRICS,
+          // Also leaves out the look for a newer version, which would go to the internet.
+          WRANGLER_HIDE_BANNER: "true",
+          CI: "true",
+        },
+      },
+    );
+    expect(said).not.toContain("additional modules");
+    expect(readdirSync(out).sort()).toEqual(["README.md", "worker.js"]);
   }, 30_000);
 
   it("asked nobody for anything but the sign-in's keys, and logged no name or key", () => {
