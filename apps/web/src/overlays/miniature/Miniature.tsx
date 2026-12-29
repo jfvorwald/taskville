@@ -446,6 +446,9 @@ export function Miniature({
         offered.has(card.id) ? { ...card, arrival: true } : card,
       ),
     });
+    // The wait to the next look counts from the end of this one. Counted from its start, a look
+    // that took longer was followed by the next at once, and the page did nothing else.
+    placedAt.current.at = performance.now();
     // Against what was last shown: after a jump of the camera no place is held, yet cards move.
     const shownAt = new Map(shownLayout.current.placed.map((c) => [c.id, c]));
     for (const { id, left, top } of next.placed) {
