@@ -518,41 +518,18 @@ export function removeOtelSettings(settings: JsonObject): {
   return { settings: next, removed };
 }
 
-/**
- * The names `install --otel` writes in `env` whose value here would be lost: it is neither what
- * an install wrote nor what the backup holds.
- */
-export function otelWouldLose(settings: JsonObject, backup: JsonObject): string[] {
+/** The names that `install --otel` writes and `settings` has with a value no install wrote. */
+export function othersOtel(settings: JsonObject): string[] {
   const env = isObject(settings.env) ? settings.env : {};
-  const had = isObject(backup.env) ? backup.env : {};
   const port = installedOtel(settings)?.port;
   const ours: JsonObject = port === undefined ? {} : otelEnv(port);
-  return Object.keys(otelEnv(0)).filter(
-    (key) => Object.hasOwn(env, key) && env[key] !== ours[key] && env[key] !== had[key],
+  const names = Object.keys(otelEnv(0)).filter(
+    (key) => Object.hasOwn(env, key) && env[key] !== ours[key],
   );
-}
-
-/**
- * `stripped`, which is `settings` without what `install --otel` wrote, with the values that the
- * backup holds under those names. One that was taken out of `settings` since is not brought back.
- */
-export function giveBackEnv(
-  stripped: JsonObject,
-  settings: JsonObject,
-  backup: JsonObject,
-): JsonObject {
-  const [left, now, had] = [stripped, settings, backup].map(({ env }) =>
-    isObject(env) ? env : {},
-  ) as [JsonObject, JsonObject, JsonObject];
-  const gone = Object.keys(otelEnv(0)).filter(
-    (key) => !Object.hasOwn(left, key) && Object.hasOwn(now, key) && Object.hasOwn(had, key),
-  );
-  if (gone.length === 0) return stripped;
-  return put(
-    stripped,
-    "env",
-    gone.reduce((env, key) => put(env, key, had[key] as Json), left),
-  );
+  if (settings.otelHeadersHelper !== undefined && port === undefined) {
+    names.push("otelHeadersHelper");
+  }
+  return names;
 }
 
 /** The port in a Taskville `otelHeadersHelper` command, if `settings` has one. */

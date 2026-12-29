@@ -208,18 +208,34 @@ export function backupBytes(settingsPath: string): Buffer | undefined {
  */
 export function writeBackup(settingsPath: string, original: SettingsState): void {
   const path = backupPath(settingsPath);
-  const changed = () =>
+  const changed = (): never =>
     fail(`the backup ${path} changed while waiting; the hooks were not written, run it again`);
-  // The bytes that were read, never text decoded from them.
-  const bytes = original.bytes ?? Buffer.alloc(0);
-  if (!sameBytes(original.backup, backupBytes(settingsPath))) changed();
+  if (!removeBackup(settingsPath, original.backup)) changed();
   try {
-    if (original.backup === undefined) writeNew(path, bytes, original.mode);
-    else writeAtomic(path, bytes, original.mode);
+    // The bytes that were read, never text decoded from them.
+    writeNew(path, original.bytes ?? Buffer.alloc(0), original.mode);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") changed();
     throw error;
   }
+}
+
+/**
+ * Removes the backup that was `read`, and says whether none is left. It is moved aside before it is
+ * looked at, so that one which another program puts there meanwhile is never the one removed.
+ */
+export function removeBackup(settingsPath: string, read: Buffer | undefined): boolean {
+  const path = backupPath(settingsPath);
+  if (lstatOrUndefined(path) === undefined) return true;
+  if (read === undefined) return false;
+  const aside = `${path}.${randomUUID()}.tmp`;
+  renameSync(path, aside);
+  if (lstatSync(aside).isFile() && sameBytes(read, readBytes(aside).bytes)) {
+    rmSync(aside);
+    return true;
+  }
+  renameSync(aside, path);
+  return false;
 }
 
 /** Whether a file still holds what was read of it; undefined is no file. */

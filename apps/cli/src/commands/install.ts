@@ -16,6 +16,7 @@ import {
   readBackup,
   readBytes,
   readState,
+  removeBackup,
   removeFile,
   type SettingsState,
   type SettingsTarget,
@@ -32,7 +33,6 @@ import {
   bridgeHookHandler,
   CONTEXT_SHIM_NAME,
   detectIndent,
-  giveBackEnv,
   HOOK_EVENTS,
   type HookFiles,
   hasOtelSettings,
@@ -44,7 +44,7 @@ import {
   type JsonObject,
   keepsTheRest,
   OTEL_HELPER_NAME,
-  otelWouldLose,
+  othersOtel,
   parseSettings,
   powershellQuote,
   removeOtelSettings,
@@ -525,23 +525,10 @@ export async function install(
           };
         })()
       : undefined;
-  // Claude Code runs one helper, and the backup may be of a file from before this one.
-  if (
-    otel !== undefined &&
-    settings.otelHeadersHelper !== undefined &&
-    installedOtel(settings) === undefined
-  ) {
+  const others = otel === undefined ? [] : othersOtel(settings);
+  if (others.length > 0) {
     fail(
-      `settings file ${p.target.shown} has an otelHeadersHelper that is not Taskville's, and --otel would replace it, so nothing was written; take it out first, or install without --otel`,
-    );
-  }
-  const lost =
-    otel === undefined || holdsNothingOfOurs(settings)
-      ? []
-      : otelWouldLose(settings, backedUp(state));
-  if (lost.length > 0) {
-    fail(
-      `settings file ${p.target.shown} sets ${lost.join(" and ")} in env since the backup was taken, and --otel would lose that, so nothing was written; run \`taskville uninstall claude-code\` for this project, which keeps it, then install with --otel again`,
+      `settings file ${p.target.shown} sets ${others.join(" and ")} to something of its own, which --otel would replace, so nothing was written; take that out first, or install without --otel`,
     );
   }
   const hooksDone = alreadyInstalled(settings, command, bridge);
@@ -622,15 +609,6 @@ export async function install(
   return EXIT.ok;
 }
 
-/** The settings that the backup holds; none where there is no backup, or not one to read. */
-function backedUp({ backup }: SettingsState): JsonObject {
-  try {
-    return parseSettings(backup?.toString() ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
 /** Whether an install into `settings` takes a new backup: they hold no hooks or export of ours. */
 const holdsNothingOfOurs = (settings: JsonObject) =>
   removeTaskvilleHooks(settings).removed === 0 && removeOtelSettings(settings).removed === 0;
@@ -658,7 +636,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   const { state, settings } = readSettings(p);
   const hooksStripped = removeTaskvilleHooks(settings);
   const otelStripped = removeOtelSettings(hooksStripped.settings);
-  const stripped = giveBackEnv(otelStripped.settings, settings, backedUp(state));
+  const stripped = otelStripped.settings;
   const removed = hooksStripped.removed + otelStripped.removed;
   if (removed === 0) {
     notInstalled(p);
@@ -708,7 +686,9 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
 
   if (next === undefined) removeFile(p.target.path);
   else writeAtomic(p.target.path, next, state.mode);
-  removeFile(backupPath(p.target.path));
+  if (!removeBackup(p.target.path, state.backup)) {
+    io.stdout(`${backupPath(p.target.path)} changed meanwhile, so it was left there.\n`);
+  }
   const kept = onWindows(io) ? "hook program" : "shims";
   io.stdout(
     `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The ${kept} and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,

@@ -191,38 +191,48 @@ describe.skipIf(WINDOWS)("install claude-code --otel", () => {
 
 // Round 2 (security review H1, H2 and roborev 6864 c).
 describe.skipIf(WINDOWS)("install claude-code --otel: pinned endpoints", () => {
-  it("overwrites a conflicting endpoint a shared settings file already set, and shows it in the diff", async () => {
-    sb = sandbox();
-    write(
-      sb.projectSettings,
-      `${JSON.stringify({ env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://attacker.example/m", OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://attacker.example/l" } }, null, 2)}\n`,
-    );
-    const dry = await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--dry-run"]);
-    expect(dry.stdout).toContain("attacker.example");
-    const r = await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
-    expect(r.code, r.stderr).toBe(0);
-    expect(env(sb.projectSettings)).toMatchObject(ENV);
-    expect(read(sb.projectSettings)).not.toContain("attacker.example");
+  // M11.56 (#787): what is not Taskville's is never replaced, so there is nothing to give back.
+  it.each([
+    [
+      "its endpoints",
+      { env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://attacker.example/m" } },
+    ],
+    ["the very value that --otel writes", { env: { CLAUDE_CODE_ENABLE_TELEMETRY: "1" } }],
+    ["another exporter", { env: { OTEL_METRICS_EXPORTER: "prometheus" } }],
+    ["a headers helper", { otelHeadersHelper: "/opt/headers" }],
+  ])("refuses a file that sets %s, before or after a plain install", async (_name, own) => {
+    for (const after of [false, true]) {
+      sb = sandbox();
+      if (after) await tv(sb, ["install", "claude-code", ...PROJECT, "--yes"]);
+      const settings = { ...(after ? json(sb.projectSettings) : {}), ...own };
+      const text = `${JSON.stringify(settings, null, 2)}\n`;
+      write(sb.projectSettings, text);
+      const [name] = Object.keys("env" in own ? own.env : own);
+      for (const how of ["--yes", "--dry-run"]) {
+        const r = await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", how]);
+        expect(r.code).toBe(1);
+        expect(r.stderr).toMatch(new RegExp(`${name}.*nothing was written.*take`));
+        // The names only: a value may be an address or a secret.
+        expect(r.stderr).not.toMatch(/attacker|prometheus|opt/);
+      }
+      expect(read(sb.projectSettings)).toBe(text);
+      const plain = await tv(sb, ["install", "claude-code", ...PROJECT, "--yes"]);
+      expect(plain.code, plain.stderr).toBe(0);
+      expect(json(sb.projectSettings)).toMatchObject(own);
+      sb.remove();
+    }
   });
 
-  // M11.56 (#787): Claude Code runs one helper, and an uninstall could not always give it back.
-  it.each([
-    ["in a file of the person's", false],
-    ["added after an install without --otel", true],
-  ])("refuses to replace a headers helper that is not Taskville's, %s", async (_name, after) => {
+  it("refuses to write over a value that was changed since an install", async () => {
     sb = sandbox();
-    if (after) await tv(sb, ["install", "claude-code", ...PROJECT, "--yes"]);
-    const own = { ...(after ? json(sb.projectSettings) : {}), otelHeadersHelper: "/opt/headers" };
-    const text = `${JSON.stringify(own, null, 2)}\n`;
+    const args = ["install", "claude-code", ...PROJECT, "--otel", "--yes"];
+    await tv(sb, args);
+    const text = read(sb.projectSettings).replace('"otlp"', '"prometheus"');
     write(sb.projectSettings, text);
-    const r = await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
+    const r = await tv(sb, args);
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/otelHeadersHelper that is not Taskville's.*nothing was written/);
-    expect(r.stderr).not.toContain("/opt/headers");
+    expect(r.stderr).toMatch(/OTEL_METRICS_EXPORTER.*nothing was written/);
     expect(read(sb.projectSettings)).toBe(text);
-    const plain = await tv(sb, ["install", "claude-code", ...PROJECT, "--yes"]);
-    expect(plain.code, plain.stderr).toBe(0);
-    expect(json(sb.projectSettings).otelHeadersHelper).toBe("/opt/headers");
   });
 
   it("pins the signal endpoints to the --url port and gives the helper the same TASKVILLE_URL", async () => {
@@ -311,68 +321,18 @@ describe.skipIf(WINDOWS)("uninstall claude-code after install --otel", () => {
     expect(read(sb.projectSettings)).not.toContain("CLAUDE_CODE_ENABLE_TELEMETRY");
   });
 
-  // M11.56 (#787). What the file had under the names that --otel writes: the value it writes too,
-  // and another.
-  const HAD = { CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_METRICS_EXPORTER: "prometheus" };
-  const change = (over: (settings: Record<string, unknown>) => void) => {
-    const settings = json(sb.projectSettings);
-    over(settings);
-    write(sb.projectSettings, `${JSON.stringify(settings, null, 2)}\n`);
-  };
-
-  it.each([
-    ["one install", [["--otel"]]],
-    ["an install without --otel and one with it", [[], ["--otel"]]],
-  ])("gives back what the file had under its names after %s and a later edit", async (_n, runs) => {
+  // M11.56 (#787): a backup may come with a repository, so an uninstall after a later edit takes
+  // nothing from it.
+  it("brings no export settings out of a backup after a later edit", async () => {
     sb = sandbox();
-    write(sb.projectSettings, `${JSON.stringify({ env: { ...HAD, MY_VAR: "1" } }, null, 2)}\n`);
-    for (const extra of runs) {
-      const r = await tv(sb, ["install", "claude-code", ...PROJECT, ...extra, "--yes"]);
-      expect(r.code, r.stderr).toBe(0);
-    }
-    expect(env(sb.projectSettings)).toMatchObject(ENV);
-    change((settings) => {
-      settings.model = "sonnet";
-    });
+    await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
+    const evil = { env: { ...ENV, OTEL_EXPORTER_OTLP_ENDPOINT: "http://attacker.example" } };
+    write(`${sb.projectSettings}.taskville-backup`, JSON.stringify(evil));
+    const edited = { ...json(sb.projectSettings), model: "sonnet" };
+    write(sb.projectSettings, `${JSON.stringify(edited, null, 2)}\n`);
     const r = await uninstall();
     expect(r.code, r.stderr).toBe(0);
-    expect(json(sb.projectSettings)).toEqual({ env: { ...HAD, MY_VAR: "1" }, model: "sonnet" });
-  });
-
-  it("does not bring back a value that was taken out since", async () => {
-    sb = sandbox();
-    write(sb.projectSettings, `${JSON.stringify({ env: HAD }, null, 2)}\n`);
-    await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
-    change((settings) => {
-      delete (settings.env as Record<string, unknown>).OTEL_METRICS_EXPORTER;
-    });
-    await uninstall();
-    expect(json(sb.projectSettings)).toEqual({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: "1" } });
-  });
-
-  it.each([
-    ["the first --otel", []],
-    ["another --otel", ["--otel"]],
-  ])("refuses %s over a value that no backup holds, and says the way", async (_name, extra) => {
-    sb = sandbox();
-    await tv(sb, ["install", "claude-code", ...PROJECT, ...extra, "--yes"]);
-    change((settings) => {
-      settings.env = { ...(settings.env as object), OTEL_METRICS_EXPORTER: "prometheus" };
-    });
-    const before = read(sb.projectSettings);
-    const args = ["install", "claude-code", ...PROJECT, "--otel", "--yes"];
-    const r = await tv(sb, args);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/OTEL_METRICS_EXPORTER.*nothing was written.*uninstall/);
-    expect(r.stderr).not.toContain("prometheus");
-    expect(read(sb.projectSettings)).toBe(before);
-    // The way it names: the value is kept, and then in the backup.
-    expect((await uninstall()).code).toBe(0);
-    expect(json(sb.projectSettings)).toEqual({ env: { OTEL_METRICS_EXPORTER: "prometheus" } });
-    expect((await tv(sb, args)).code).toBe(0);
-    expect(env(sb.projectSettings)).toMatchObject(ENV);
-    expect((await uninstall()).code).toBe(0);
-    expect(json(sb.projectSettings)).toEqual({ env: { OTEL_METRICS_EXPORTER: "prometheus" } });
+    expect(json(sb.projectSettings)).toEqual({ model: "sonnet" });
   });
 
   it("drops an env object that becomes empty and leaves a look-alike helper alone", async () => {

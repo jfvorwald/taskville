@@ -9,7 +9,12 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { backupBytes, readState, writeBackup } from "../../src/commands/install-files.ts";
+import {
+  backupBytes,
+  readState,
+  removeBackup,
+  writeBackup,
+} from "../../src/commands/install-files.ts";
 import { realTempDir } from "../helpers.ts";
 import { guardRealSettings, read, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
 
@@ -289,6 +294,21 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
     write(backupOf(file), "theirs\n");
     expect(() => writeBackup(file, state)).toThrow(/changed while waiting.*hooks were not written/);
     expect(read(backupOf(file))).toBe("theirs\n");
+  });
+
+  it.each([
+    ["came", undefined],
+    ["changed", "older\n"],
+  ])("that %s as an uninstall ends is not removed", (_name, before) => {
+    sb = sandbox();
+    const file = userFile(sb, tool);
+    write(backupOf(file), "theirs\n");
+    expect(removeBackup(file, before === undefined ? undefined : Buffer.from(before))).toBe(false);
+    expect(read(backupOf(file))).toBe("theirs\n");
+    expect(readdirSync(dirname(file))).toHaveLength(1);
+    expect(removeBackup(file, Buffer.from("theirs\n"))).toBe(true);
+    expect(readdirSync(dirname(file))).toEqual([]);
+    expect(removeBackup(file, undefined)).toBe(true);
   });
 
   it("that is no regular file stops the uninstall before the yes", async () => {
