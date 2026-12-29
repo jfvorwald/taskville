@@ -60,6 +60,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.52 | [A line reads against any wall and ground](https://github.com/jfvorwald/taskville/issues/757) | done | lead | M11.50 | 97f0c8b0 | All eight GitHub checks; the worst case is 3.07 to 1. Merged #758 at 4c26b7ed |
 | M11.53 | [The camera's test waits for the camera](https://github.com/jfvorwald/taskville/issues/771) | done | lead | none | 81bb866e | Its old form fails here with the numbers of GitHub's failure once frames are slow. Merged #772 at 2929af1b |
 | M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | done | builder | none | 0122e6ec | All ten GitHub checks. A real engine that hangs is noticed after 42 s; before, not in 62 s. Merged #781 at 7b77f4d3 |
+| M11.55 | [The README, the guide and the pictures show the new city](https://github.com/jfvorwald/taskville/issues/786) | open | builder | none | 87798197 | On `m11/readme` |
 
 ## Watch-only live view, local half (M12)
 
@@ -76,7 +77,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | done | builder, lead | none | 5f259c0a | `pnpm check` 11,050 workspace tests; `pnpm rehearse:watch` 59 checks and 9 browser tests. Merged #708 at eb9708b6. The paper is on #567 |
 | M12.08 | [The publisher reaches a relay over TLS](https://github.com/jfvorwald/taskville/issues/733) | done | builder | none | ffe8d83c | `pnpm check` 11,383 workspace tests and all GitHub checks. Merged #749 at 8f75cdc8 |
 | M12.09 | [The relay as a Worker, with the page behind the sign-in](https://github.com/jfvorwald/taskville/issues/734) | done | builder, lead | none | 4ffa066f | All ten GitHub checks, 234 relay tests and 9 browser tests. Merged #744 at dcc03d2c |
-| M12.10 | [Sharing comes back after a restart](https://github.com/jfvorwald/taskville/issues/735) | open | builder | none | b1d0ca23 | On `m12/keep`. The last four points of its review are being fixed |
+| M12.10 | [Sharing comes back after a restart](https://github.com/jfvorwald/taskville/issues/735) | open | builder | none | b1d0ca23 | In #785, waiting for its checks |
 | M12.11 | [The test version, and the proof that strangers are refused](https://github.com/jfvorwald/taskville/issues/736) | open | lead | M12.08 | - | See the [plan](docs/superpowers/plans/2026-12-28-watch-hosted.md) |
 | M12.12 | [The retrospective of M12](https://github.com/jfvorwald/taskville/issues/737) | open | lead | M12.11 | - | See the [plan](docs/superpowers/plans/2026-12-28-watch-hosted.md) |
 
