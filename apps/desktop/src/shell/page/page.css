@@ -76,3 +76,44 @@ button:disabled {
 [hidden] {
   display: none;
 }
+
+/* Connecting a project: what is read scrolls, and the buttons stay in view below it. */
+.connect {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  margin: 0;
+}
+
+.connect main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+/* Nothing is cut off: a long line goes on below. */
+pre {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  font: 0.8125rem/1.5 var(--tv-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#question {
+  overflow-wrap: anywhere;
+}
+
+.connect footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding: 8px 16px 16px;
+}
+
+.connect footer button {
+  margin: 4px 0 0 8px;
+}

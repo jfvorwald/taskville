@@ -40,7 +40,10 @@ export function servePage(handlers: {
   });
 }
 
-export function createPageWindow(options: Electron.BrowserWindowConstructorOptions): BrowserWindow {
+export function createPageWindow(
+  options: Electron.BrowserWindowConstructorOptions,
+  preload = PRELOAD,
+): BrowserWindow {
   const window = new BrowserWindow({
     ...options,
     show: false,
@@ -52,7 +55,7 @@ export function createPageWindow(options: Electron.BrowserWindowConstructorOptio
       webviewTag: false,
       spellcheck: false,
       partition: PARTITION,
-      preload: PRELOAD,
+      preload,
     },
   });
   window.webContents.on("will-navigate", (event) => event.preventDefault());
