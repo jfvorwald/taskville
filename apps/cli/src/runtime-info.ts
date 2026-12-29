@@ -102,6 +102,10 @@ export const answersAsTaskville = (origin: string): Promise<boolean> =>
 /** A record is one short line. */
 const RECORD_LIMIT = 65_536;
 
+/** The open file's text, or "" where it is too long to be a record. */
+const shortText = (fd: number, size: number): string =>
+  size > RECORD_LIMIT ? "" : readFileSync(fd, "utf8");
+
 /**
  * The record's text, undefined where there is none, or why it is not read: whoever can write it
  * says where the next request with a secret goes. Every reader of `engine.json` reads it here.
@@ -123,7 +127,14 @@ export function recordText(
 /** `recordText`, throwing where the file system does. */
 function checkedText(home: string, path: string, platform: NodeJS.Platform): string | Refused {
   // Windows has no owner or mode to read here: its own check belongs in this branch (M13.02).
-  if (platform === "win32") return readFileSync(path, "utf8");
+  if (platform === "win32") {
+    const opened = openSync(path, "r");
+    try {
+      return shortText(opened, fstatSync(opened).size);
+    } finally {
+      closeSync(opened);
+    }
+  }
   const uid = process.getuid?.();
   const dir = lstatSync(home);
   const problem = privateDirProblem(home, dir, uid);
@@ -149,7 +160,7 @@ function checkedText(home: string, path: string, platform: NodeJS.Platform): str
     if ((stat.mode & 0o022) !== 0) {
       return { refused: `${path} is writable by group or other; run chmod 600 ${path} first` };
     }
-    return stat.size > RECORD_LIMIT ? "" : readFileSync(fd, "utf8");
+    return shortText(fd, stat.size);
   } finally {
     closeSync(fd);
   }
