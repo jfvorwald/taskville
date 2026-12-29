@@ -3,8 +3,19 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { handler, runsNode } from "./driven.ts";
-import { type Layout, MAC, ok, part, person, realPath, say, system32, WINDOWS } from "./kit.ts";
+import {
+  handler,
+  type Layout,
+  MAC,
+  ok,
+  part,
+  person,
+  realPath,
+  runsNode,
+  say,
+  system32,
+  WINDOWS,
+} from "./kit.ts";
 
 export const GUIDE = new URL("../../../../docs/guide/desktop-app.md", import.meta.url);
 

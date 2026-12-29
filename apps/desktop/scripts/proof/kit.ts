@@ -508,3 +508,27 @@ export function locks(who: Person): string[] {
     ...named(who.profile, /^Singleton|^lockfile$/),
   ];
 }
+
+export interface Handler {
+  type: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: { Authorization: string };
+}
+export const handler = (file: string, event: string): Handler => {
+  const settings = JSON.parse(readFileSync(file, "utf8")) as {
+    hooks: Record<string, { hooks: Handler[] }[]>;
+  };
+  const found = settings.hooks[event]?.[0]?.hooks[0];
+  if (found === undefined) throw new Error(`${file} has no hook for ${event}`);
+  return found;
+};
+
+/** Whether `handler` runs `node`: by itself, or as the first word of a command for a shell. */
+export function runsNode(handler: Handler, node: string): boolean {
+  if (!WINDOWS) return handler.command?.includes(`'${node}'`) === true;
+  // On Windows Claude Code runs it with no shell, and Codex in PowerShell.
+  if (handler.args !== undefined) return handler.command === node;
+  return handler.command?.startsWith(`& '${node.replaceAll("'", "''")}' `) === true;
+}

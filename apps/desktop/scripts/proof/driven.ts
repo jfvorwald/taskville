@@ -9,6 +9,8 @@ import {
   argsFor,
   end,
   freePort,
+  type Handler,
+  handler,
   inside,
   type Layout,
   layoutOf,
@@ -25,6 +27,7 @@ import {
   quitAsked,
   realPath,
   record,
+  runsNode,
   say,
   sleep,
   start,
@@ -186,30 +189,6 @@ async function connectInWindow(app: ElectronApplication, project: string): Promi
       if (!/has been closed/.test(String(error))) throw error;
     });
   await until("that window to be gone", () => page.isClosed());
-}
-
-export interface Handler {
-  type: string;
-  command?: string;
-  args?: string[];
-  url?: string;
-  headers?: { Authorization: string };
-}
-export const handler = (file: string, event: string): Handler => {
-  const settings = JSON.parse(readFileSync(file, "utf8")) as {
-    hooks: Record<string, { hooks: Handler[] }[]>;
-  };
-  const found = settings.hooks[event]?.[0]?.hooks[0];
-  if (found === undefined) throw new Error(`${file} has no hook for ${event}`);
-  return found;
-};
-
-/** Whether `handler` runs `node`: by itself, or as the first word of a command for a shell. */
-export function runsNode(handler: Handler, node: string): boolean {
-  if (!WINDOWS) return handler.command?.includes(`'${node}'`) === true;
-  // On Windows Claude Code runs it with no shell, and Codex in PowerShell.
-  if (handler.args !== undefined) return handler.command === node;
-  return handler.command?.startsWith(`& '${node.replaceAll("'", "''")}' `) === true;
 }
 
 /**
