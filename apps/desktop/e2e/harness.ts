@@ -303,6 +303,8 @@ interface Seen {
   titles: string[];
   opened: string[];
   downloads: boolean[];
+  /** Processes of its windows that died, whatever killed them. */
+  died: number;
 }
 
 export interface Launch {
@@ -600,14 +602,16 @@ export async function startApp(launch: Launch) {
     clearTimeout(stuck);
   };
   cleanups.push(close);
-  // Listens from before the first window: what the app loads and names its windows, and what it
-  // would have handed to the system (which the test keeps from happening).
+  // Listens from before the first window: what the app loads and names its windows, how many of
+  // their processes died, and what it would have handed to the system (which the test keeps from
+  // happening).
   await app.evaluate(({ app: electron, shell }) => {
     const seen = {
       urls: [] as string[],
       titles: [] as string[],
       opened: [] as string[],
       downloads: [] as boolean[],
+      died: 0,
     };
     Object.assign(globalThis, { seen });
     shell.openExternal = async (url) => {
@@ -616,6 +620,9 @@ export async function startApp(launch: Launch) {
     electron.on("web-contents-created", (_event, contents) => {
       contents.on("did-start-navigation", (event) => seen.urls.push(event.url));
       contents.on("page-title-updated", (_e, title) => seen.titles.push(title));
+      contents.on("render-process-gone", () => {
+        seen.died++;
+      });
     });
     electron.on("session-created", () => {});
   });
