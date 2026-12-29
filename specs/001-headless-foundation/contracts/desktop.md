@@ -8,7 +8,7 @@ no token and hands out no pairing code.
 | Command | Behavior |
 | --- | --- |
 | `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. Only these two options are passed on; anything else is left out, and the command says so. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; a relative path is meant from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
-| `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`, with no window on any screen. `TASKVILLE_DESKTOP_SHOW=1` shows the windows |
+| `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`. On Linux no window is put on a screen (`TASKVILLE_DESKTOP_SHOW=1` shows them); elsewhere they are shown. On Windows itself, where no engine runs, the tests that need one are skipped and the rest run against stand-in servers |
 
 A second start with the same profile brings the first window forward, says on the terminal that its
 own `--home` and `--port` are not used, and exits 0. Closing the window ends the app (M13.06 adds
@@ -41,6 +41,9 @@ In this order:
 `error.code` `unauthorized`, with no redirect followed. `localhost` is read as `127.0.0.1`
 everywhere: in the record, in a link and in the settings.
 
+A record counts only if it is as the engine writes it: a loopback `url`, a `pid` and a
+`startedAt` that is a string. Anything else is no record, for the app and for `taskville start`.
+
 For 4 the app reads the one-time link from the process's output; the output is not stored or passed
 on, and the link is in no argument, log, title or file of the app, nor in a warning it prints. If
 the start fails, the app's page says why in one sentence, with a button to try again and the field
@@ -51,14 +54,22 @@ again. An engine that was running already is never stopped by the app.
 
 ## Keeping the session from whoever takes the port
 
-The page reconnects by itself and sends its session with every request. For an engine that the
-home's record names, the app therefore looks at the record again before each request and cancels
-it while the record is gone, its process is dead or it names another address. A new start under
-the record is asked once whether it answers as Taskville; then the page carries on, also after a
-restart of the engine.
+The page reconnects by itself and sends its session with every request. An address is **guarded**:
 
-The address of a link is saved only where no record of this home names it and it is not the app's
-own engine, and a saved one is dropped as soon as such an engine is at that address.
+- from the moment the app has it from a record, when it chooses the engine or starts its own,
+  before any page is loaded; and it stays guarded for as long as the app runs;
+- when the app has it only from a link, from the first request at which the home's record names
+  it. The saved link address is dropped then and there.
+
+Every request to a guarded address, the first page load included, needs a live record that names
+it, now: it is cancelled while the record is gone, its process is dead or it names another
+address. A new start under the record is asked once whether it answers as Taskville; then the page
+carries on, also after a restart of the engine. If the record goes between the choice of an engine
+and its first load, nothing is sent and the app looks for an engine again.
+
+A link to an address that a record names without being live is refused, with the reason: the
+engine has to be started again, or, if another one runs there, `engine.json` deleted and the app
+opened again. A link is saved only for an address the app does not guard and no record names.
 
 **Known limits**
 
@@ -80,7 +91,9 @@ The page says what it is in `data-session` on the document (`apps/web`): `checki
 The app loads the engine's page without a link first, and hands a link only to a page that says it
 holds no session: where a kept session could not be checked (`/health` answers 503, say), the
 session stays and the code stays unused. When a page does not end up paired, the app's page says
-which of these it was:
+which of these it was. After a link it says it under the field. On a reconnect without one, only a
+page that holds no session asks for a link; for the others the page says why, with a button to try
+again and no field:
 
 | What happened | Said |
 | --- | --- |
@@ -91,8 +104,9 @@ which of these it was:
 | The engine refused the code | the link was not accepted |
 
 When the engine refuses a pairing that was in use, the app restarts its own engine and pairs again,
-or asks for a link if the engine is not its own. It says to press `p` only where that engine is
-known to read the key, from its record or its link; else it says where a link is printed.
+or asks for a link if the engine is not its own. It says to press `p` only where the record that
+is live at that moment says the engine reads the key, and "restart it" where it says it does not;
+without such a record it says only where a link is printed.
 
 No read of the page is waited for without end, so a page that loops does not stop the app.
 
@@ -124,7 +138,8 @@ key held down is one press), and only in these forms:
 - `idea`: `idea://open?file=<path>`; `subl` and `txmt`: `<scheme>://open?url=file:///<path>`; each
   with `line` and `column` or without.
 
-The path is judged as the editor will read it, decoded once: one on another computer
+An address that names more than one file is refused. The path is judged as the editor will read
+it, decoded once: one on another computer
 (`//server/...`, `/\server\...`), one with a malformed escape and one that is still encoded
 afterwards are refused.
 
@@ -134,8 +149,8 @@ The app asks nothing of any other computer: Chromium's spelling dictionaries are
 
 Electron's profile in its `userData` folder (`--user-data-dir` moves it) and, inside it,
 `taskville-desktop.json` (mode 0600): the origin of the last link given for an engine known only
-by it, and whether that engine reads the `p` key, the window's place and size, and whether it was maximized. A write that fails
-is reported on the terminal and stops nothing.
+by it, the window's place and size, and whether it was maximized. A write that fails is reported
+on the terminal and stops nothing.
 
 ## Graphics under WSL
 
