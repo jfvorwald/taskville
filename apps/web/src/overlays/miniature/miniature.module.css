@@ -235,13 +235,13 @@
 }
 
 /* The parts of a long name stand in the row by themselves, so that they give way in turn: its start
-   down to a little of it, then the project, and only then its folder or last word. That one loses
-   its start: two folders of one kind mostly differ at their end. */
+   down to a little of it, then the project, and only then its folder or last word, which may be all
+   of it. After a start that one loses its own: two folders of one kind mostly differ at their end. */
 .layer > .card .name[data-long] {
   display: contents;
 }
 
-.layer > .card .name[data-long] > :first-child {
+.layer > .card .name[data-long] > :first-child:not(:only-child) {
   flex-shrink: 1000000;
   min-width: 1.5em;
 }

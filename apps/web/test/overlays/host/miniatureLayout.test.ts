@@ -1669,6 +1669,19 @@ describe("a card whose robot has arrived", () => {
   it("keeps the margin while it walks on, where the card covers none of the city", () => {
     expect(look(false).left).toBe(24);
   });
+
+  it("takes a place whose line is a little longer than the margin's, where it moves less", () => {
+    const sign = { left: 220, top: 350, right: 430, bottom: 700 };
+    const robot = body(300, 500);
+    const { placed } = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, sign, robot],
+      people: [robot],
+      cards: [{ id: "a", width: 232, height: 78, body: robot, settle: true }],
+      previous: new Map([["a", { left: 900, top: 420 }]]),
+    });
+    expect(placed[0]?.left).toBeGreaterThan(sign.right);
+  });
 });
 
 describe("who reads wrong for a moment", () => {

@@ -826,6 +826,38 @@ it("keeps the folder of a short name on a request whose project has a long one",
   expect(shown.sort()).toEqual(["tide-a", "tide-b"]);
 });
 
+it("shortens the project before a name of one long word", async () => {
+  const emit = eventLog("harbour-lights-and-masts-sweep");
+  const names = ["integration-runner-a", "integration-runner-b"];
+  const engine = new FakeCityEngine();
+  engine.add(
+    "harbour-lights-and-masts-sweep",
+    names.map((displayName, i) =>
+      emit(
+        "agent.registered",
+        { sourceAgentId: `a${i + 1}`, displayName, role: "dev", kind: "session" },
+        { agentId: `a${i + 1}` },
+      ),
+    ),
+  );
+  await appOn(engine, "harbour-lights-and-masts-sweep");
+  const told = () => cards().map((card) => card.querySelector("bdi") as HTMLElement);
+  await vi.waitFor(
+    () =>
+      expect(
+        told()
+          .map((one) => one.textContent)
+          .sort(),
+      ).toEqual(names),
+    WAIT,
+  );
+  await frame();
+  for (const one of told()) {
+    const word = one.lastElementChild as HTMLElement;
+    expect(textWidth(word)).toBeLessThanOrEqual(word.getBoundingClientRect().width + 0.5);
+  }
+});
+
 it("reads a long name whole in the list of a phone", async () => {
   const name = "Release preparation and regression sweep agent";
   const phone = { width: 390, height: 844 };
