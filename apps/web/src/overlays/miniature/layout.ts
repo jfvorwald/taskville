@@ -604,8 +604,8 @@ function placeOn(board: Board, card: LayoutCard): Candidate | undefined {
   const edge = cheapest(board, card, margins(board.request, card));
   if (short(board, edge) && edge.poor === 0) {
     // One that has arrived is moving anyway, so it takes a place by its robot that costs less.
-    if (card.settle !== true || !near || edge.line === undefined) return edge;
-    const close = nearby(board, card, body, true, lengthOf(edge.line));
+    if (card.settle !== true || !near) return edge;
+    const close = nearby(board, card, body, true);
     return close !== undefined && close.cost < edge.cost ? close : edge;
   }
   if (near) {

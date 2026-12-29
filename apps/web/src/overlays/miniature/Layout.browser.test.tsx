@@ -788,6 +788,26 @@ it("shows the end of a folder too long for its card, where two of a name differ"
   expect(ends.sort()).toEqual(["a", "b"]);
 });
 
+it("shows the start of a path too long for its card, where only the parent differs", async () => {
+  const folders = ["a/MMMM-WWWW-MMMM-WWWW-MMMM-WWWW", "b/MMMM-WWWW-MMMM-WWWW-MMMM-WWWW"];
+  await namesakes("Kim", folders);
+  expect(cards()).toHaveLength(2);
+  const starts = cards().map((card) => {
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    const room = folder.getBoundingClientRect();
+    expect(textWidth(folder), "a path with no room for all of it").toBeGreaterThan(room.width + 1);
+    const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const first = document.createRange();
+    const at = text.data.search(/\S/u);
+    first.setStart(text, at);
+    first.setEnd(text, at + 1);
+    expect(first.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
+    expect(first.getBoundingClientRect().right).toBeLessThanOrEqual(room.right);
+    return first.toString();
+  });
+  expect(starts.sort()).toEqual(["a", "b"]);
+});
+
 it("shows all of a long folder that has room, where only its start differs", async () => {
   const folders = ["a/integration-regression-tests", "b/integration-regression-tests"];
   // Another name than above: whoever was told apart once keeps their folder while the page lives.
@@ -824,6 +844,61 @@ it("keeps the folder of a short name on a request whose project has a long one",
     return folder.textContent?.trim();
   });
   expect(shown.sort()).toEqual(["tide-a", "tide-b"]);
+});
+
+it.each([
+  ["long", ["integration-runner-a", "integration-runner-b"]],
+  ["short", ["worker-001", "worker-002"]],
+])("shortens the project before a name of one %s word", async (_length, names) => {
+  const project = "harbour-lights-and-masts-sweep";
+  const emit = eventLog(project);
+  const engine = new FakeCityEngine();
+  engine.add(
+    project,
+    names.flatMap((displayName, i) => {
+      const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
+      const who = { sourceAgentId: ids.agentId, displayName, role: "dev", kind: "session" };
+      return [
+        emit("agent.registered", who, ids),
+        emit("session.started", {}, ids),
+        emit("request.opened", { requestId: `r${i + 1}`, kind: "permission" }, ids),
+      ];
+    }),
+  );
+  await appOn(engine, project);
+  const told = () => cards().map((card) => card.querySelector("bdi") as HTMLElement);
+  await vi.waitFor(
+    () =>
+      expect(
+        told()
+          .map((one) => one.textContent)
+          .sort(),
+      ).toEqual(names),
+    WAIT,
+  );
+  await frame();
+  for (const [i, one] of told().entries()) {
+    const label = cards()[i]?.querySelectorAll("bdi")[1] as HTMLElement;
+    expect(label.scrollWidth, "a row with no room to spare").toBeGreaterThan(label.clientWidth);
+    const word = one.lastElementChild as HTMLElement;
+    expect(textWidth(word)).toBeLessThanOrEqual(word.getBoundingClientRect().width + 0.5);
+  }
+});
+
+it("keeps the wait time of a request inside its card, however long the folder", async () => {
+  const folders = ["release-preparation-regression-c", "release-preparation-regression-d"];
+  await namesakes("Lin", folders, undefined, "harbour-lights-and-masts-sweep");
+  expect(cards()).toHaveLength(2);
+  for (const card of cards()) {
+    const wait = card.querySelector("bdi")?.parentElement?.lastElementChild?.lastElementChild;
+    if (!wait) throw new Error("no wait time");
+    expect(wait.textContent).toMatch(/\d+\s?[a-z]/u);
+    const edge = card.getBoundingClientRect().right;
+    expect(wait.getBoundingClientRect().left + textWidth(wait)).toBeLessThan(edge - 8);
+    // The end of the folder is what tells them apart, and it is still there.
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(folder.getBoundingClientRect().width).toBeGreaterThan(100);
+  }
 });
 
 it("reads a long name whole in the list of a phone", async () => {
