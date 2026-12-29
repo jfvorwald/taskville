@@ -131,7 +131,8 @@ describe("logs/ and run/ are private directories (M7.08 low)", () => {
     ]);
     await r.stop().catch(() => 1);
     expect(early).toBe(1);
-    expect(r.err()).toMatch(/symlink/);
+    // On Windows the check of the home says it, in its own words.
+    expect(r.err()).toMatch(/symlink|is a link/);
     expect(existsSync(join(target.path, "engine.log"))).toBe(false);
   });
 
@@ -151,6 +152,14 @@ describe("logs/ and run/ are private directories (M7.08 low)", () => {
       },
       [],
     );
+    // On Windows a link anywhere in the home stops the engine before it writes anything.
+    if (process.platform === "win32") {
+      expect(await r.exited).toBe(1);
+      expect(r.err()).toContain("is a link");
+      expect(readdirSync(target.path)).toEqual([]);
+      expect(opened).toEqual([]);
+      return;
+    }
     await until(() => written(s.home), "engine.json");
     await until(() => r.out().includes("Press p") || r.out().includes("Ctrl-C"), "banner");
     const inTarget = readdirSync(target.path);
@@ -164,13 +173,14 @@ describe("logs/ and run/ are private directories (M7.08 low)", () => {
     cleanups.push(() => victim.remove());
     const file = join(victim.path, "precious.txt");
     writeFileSync(file, "keep\n", { mode: 0o644 });
+    const before = modeOf(file);
     mkdirSync(join(s.home, "logs"), { mode: 0o700 });
     symlinkSync(file, join(s.home, "logs", "engine.log"));
     const r = await launch(s);
     await Promise.race([r.exited.catch(() => 1), until(() => written(s.home), "engine.json")]);
     await r.stop().catch(() => 1);
     expect(readFileSync(file, "utf8")).toBe("keep\n");
-    expect(modeOf(file)).toBe(0o644);
+    expect(modeOf(file)).toBe(before);
   });
 });
 

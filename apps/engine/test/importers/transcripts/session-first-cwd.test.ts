@@ -185,7 +185,10 @@ describe("a long cwd whose truncated value is inside the root but whose raw path
       ]),
     );
     const batches = await runImport();
-    expect(sessionEventsFrom(batches, OTHER, 3).length).toBeGreaterThan(0);
+    // On Windows a path over 4096 characters matches no root, whatever it would resolve to.
+    const imported = sessionEventsFrom(batches, OTHER, 3).length;
+    if (process.platform === "win32") expect(imported).toBe(0);
+    else expect(imported).toBeGreaterThan(0);
   });
 });
 

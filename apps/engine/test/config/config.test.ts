@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ConfigError,
@@ -12,6 +12,7 @@ import {
   parseConfig,
   UNSORTED_PROJECT_ID,
 } from "../../src/config/config.ts";
+import { letOthersRead } from "../access.ts";
 
 const ctx = { homedir: "/home/user", rootExists: () => true };
 
@@ -73,7 +74,11 @@ describe("projects", () => {
       ctx,
     );
     expect(config.projects).toEqual([
-      { id: "my-repo", name: "My Repo!", roots: ["/src/my-repo", "/home/user/code/x"] },
+      {
+        id: "my-repo",
+        name: "My Repo!",
+        roots: [resolve("/src/my-repo"), resolve("/home/user/code/x")],
+      },
     ]);
   });
 
@@ -141,7 +146,8 @@ describe("projects", () => {
         ctx,
       ),
     );
-    expect(issues.join("\n")).toMatch(/projects\[1\]\.roots\[0\]: .*\/src\/x.*projects\[0\]/);
+    // The root as this system writes it.
+    expect(issues.join("\n")).toMatch(/projects\[1\]\.roots\[0\]: .*[\\/]src[\\/]x.*projects\[0\]/);
   });
 
   it("warns, but does not fail, when a root does not exist", () => {
@@ -149,7 +155,7 @@ describe("projects", () => {
       { projects: [{ name: "a", roots: ["/gone"] }] },
       { ...ctx, rootExists: () => false },
     );
-    expect(warnings).toEqual([expect.stringMatching(/projects\[0\]\.roots\[0\].*\/gone/)]);
+    expect(warnings).toEqual([expect.stringMatching(/projects\[0\]\.roots\[0\].*[\\/]gone/)]);
   });
 });
 
@@ -272,6 +278,12 @@ describe("loadConfig", () => {
   it("refuses a config file that group or others can write", () => {
     const path = join(home, "config.json");
     writeFileSync(path, "{}");
+    // On Windows a home that others may open is refused as a whole, before the file is read.
+    if (process.platform === "win32") {
+      letOthersRead(path);
+      expect(() => loadConfig({ home })).toThrow(/does not start/);
+      return;
+    }
     chmodSync(path, 0o664);
     expect(() => loadConfig({ home })).toThrow(/config\.json.*chmod/);
   });

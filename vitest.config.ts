@@ -21,7 +21,7 @@ const notOnWindows: Record<string, string[]> = {
     "test/shim/{claude-code-shim,codex-shim,context,interrupted-context,live-engine,otel-headers}.test.ts",
   ],
   // The self-hosted relay is not offered on Windows: it guards its files by file modes.
-  "apps/relay": ["test/{cli,rigs-file,rigs-race,serve}.test.ts"],
+  "apps/relay": ["test/{cli,rigs-file,rigs-race,serve}.test.ts", "test/worker/export.test.ts"],
   "apps/web": ["test/watch/relay.test.ts"],
 };
 

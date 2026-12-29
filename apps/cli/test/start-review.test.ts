@@ -356,29 +356,34 @@ describe("6. openerCommand", () => {
 });
 
 describe("7. SIGHUP", () => {
-  it("stops the engine cleanly like SIGTERM: exit 0, engine.json removed", async () => {
-    const s = setup();
-    const port = await freePort();
-    const child = spawn(
-      process.execPath,
-      [
-        join(import.meta.dirname, "..", "src", "main.ts"),
-        "serve",
-        "--headless",
-        "--home",
-        s.home,
-        "--port",
-        String(port),
-      ],
-      { env: { ...process.env, TASKVILLE_WEB_DIR: s.env.TASKVILLE_WEB_DIR }, stdio: "ignore" },
-    );
-    const exit = new Promise<{ code: number | null; signal: string | null }>((resolve) =>
-      child.once("exit", (code, signal) => resolve({ code, signal })),
-    );
-    cleanups.push(() => void child.kill("SIGKILL"));
-    await until(() => existsSync(engineJson(s.home)), "engine.json", 30_000);
-    child.kill("SIGHUP");
-    expect(await exit).toEqual({ code: 0, signal: null });
-    expect(existsSync(engineJson(s.home))).toBe(false);
-  }, 60_000);
+  // Windows has no signals to send: `kill()` ends the process at once.
+  it.skipIf(process.platform === "win32")(
+    "stops the engine cleanly like SIGTERM: exit 0, engine.json removed",
+    async () => {
+      const s = setup();
+      const port = await freePort();
+      const child = spawn(
+        process.execPath,
+        [
+          join(import.meta.dirname, "..", "src", "main.ts"),
+          "serve",
+          "--headless",
+          "--home",
+          s.home,
+          "--port",
+          String(port),
+        ],
+        { env: { ...process.env, TASKVILLE_WEB_DIR: s.env.TASKVILLE_WEB_DIR }, stdio: "ignore" },
+      );
+      const exit = new Promise<{ code: number | null; signal: string | null }>((resolve) =>
+        child.once("exit", (code, signal) => resolve({ code, signal })),
+      );
+      cleanups.push(() => void child.kill("SIGKILL"));
+      await until(() => existsSync(engineJson(s.home)), "engine.json", 30_000);
+      child.kill("SIGHUP");
+      expect(await exit).toEqual({ code: 0, signal: null });
+      expect(existsSync(engineJson(s.home))).toBe(false);
+    },
+    60_000,
+  );
 });
