@@ -13,7 +13,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -37,6 +36,7 @@ import {
   SPOOL_FILE,
   type SpoolReplayReport,
 } from "../../../src/sources/claude-code/index.ts";
+import { mode as modeOf } from "../../access.ts";
 import { bearer, CLI_TOKEN, makeApp, postJson } from "../../http/helpers.ts";
 import { fixedNow, makeSource, T0, useProjects } from "./helpers.ts";
 
@@ -540,7 +540,7 @@ describe("replaySpool", () => {
 
     const poisonFile = join(spoolDir, "claude-code.poison.jsonl");
     expect(readFileSync(poisonFile, "utf8")).toBe(poisonLine);
-    expect(statSync(poisonFile).mode & 0o777).toBe(0o600);
+    expect(modeOf(poisonFile)).toBe(0o600);
     expect(log.text()).toContain("TypeError");
     expect(log.text()).not.toContain("SECRET-P");
     // Nothing left to retry: the poison file itself is never replayed.
@@ -715,85 +715,90 @@ describe("replaySpool", () => {
     expect(spoolNames()).toEqual([]);
   });
 
-  it("never claims the main file while a shim that won the pid race holds the lock", async () => {
-    // M7.32: under uutils mkdir 0.8.0 a shim can report success for the directory the engine
-    // just made and create the pid file first. A copy of the real shim pauses holding it.
-    const script = readFileSync(SHIM, "utf8");
-    const taken = "  lock_held=yes\n";
-    expect(script.split(taken)).toHaveLength(2);
-    const paused = join(root, "paused-shim.sh");
-    writeFileSync(
-      paused,
-      script.replace(
-        taken,
-        `${taken}  : >"$home/taken"; while [ ! -e "$home/go" ]; do sleep 0.01; done\n`,
-      ),
-    );
-    const real = spawnSync("sh", ["-c", "command -v mkdir"], { encoding: "utf8" }).stdout.trim();
-    const bin = join(root, "bin");
-    mkdirSync(bin);
-    writeFileSync(
-      join(bin, "mkdir"),
-      `#!/bin/sh\nfor d; do :; done\n'${real}' "$@" 2>/dev/null || [ -d "$d" ]\n`,
-    );
-    chmodSync(join(bin, "mkdir"), 0o755);
-    writeFileSync(
-      join(root, "hook.json"),
-      JSON.stringify({
-        session_id: "sess-1",
-        cwd: "/work/repo",
-        hook_event_name: "PreToolUse",
-        tool_use_id: "toolu_spool_lock",
-        tool_name: "Bash",
-        tool_input: { command: "printf test" },
-      }),
-    );
-    writeFileSync(main(), line(), { mode: 0o600 });
+  // The shim is a shell script; the hooks on Windows are a Node program.
+  it.skipIf(process.platform === "win32")(
+    "never claims the main file while a shim that won the pid race holds the lock",
+    async () => {
+      // M7.32: under uutils mkdir 0.8.0 a shim can report success for the directory the engine
+      // just made and create the pid file first. A copy of the real shim pauses holding it.
+      const script = readFileSync(SHIM, "utf8");
+      const taken = "  lock_held=yes\n";
+      expect(script.split(taken)).toHaveLength(2);
+      const paused = join(root, "paused-shim.sh");
+      writeFileSync(
+        paused,
+        script.replace(
+          taken,
+          `${taken}  : >"$home/taken"; while [ ! -e "$home/go" ]; do sleep 0.01; done\n`,
+        ),
+      );
+      const real = spawnSync("sh", ["-c", "command -v mkdir"], { encoding: "utf8" }).stdout.trim();
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "mkdir"),
+        `#!/bin/sh\nfor d; do :; done\n'${real}' "$@" 2>/dev/null || [ -d "$d" ]\n`,
+      );
+      chmodSync(join(bin, "mkdir"), 0o755);
+      writeFileSync(
+        join(root, "hook.json"),
+        JSON.stringify({
+          session_id: "sess-1",
+          cwd: "/work/repo",
+          hook_event_name: "PreToolUse",
+          tool_use_id: "toolu_spool_lock",
+          tool_name: "Bash",
+          tool_input: { command: "printf test" },
+        }),
+      );
+      writeFileSync(main(), line(), { mode: 0o600 });
 
-    let shim: ChildProcess | undefined;
-    let exited: Promise<unknown> = Promise.resolve();
-    seam.afterMkdir = (path) => {
-      if (shim !== undefined || path !== join(spoolDir, "claude-code.lock")) return;
-      const input = openSync(join(root, "hook.json"), "r");
-      shim = spawn("/bin/sh", [paused, "--tool"], {
-        env: {
-          PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
-          HOME: root,
-          TASKVILLE_HOME: root,
-        },
-        stdio: [input, "ignore", "ignore"],
-      });
-      closeSync(input);
-      const child = shim;
-      exited = new Promise((resolve) => child.on("exit", resolve));
-      // Synchronous on purpose: the engine is between its mkdir and its pid write.
-      spawnSync("sh", [
-        "-c",
-        'i=0; while [ ! -e "$1" ] && [ "$i" -lt 1000 ]; do sleep 0.01; i=$((i + 1)); done',
-        "sh",
-        join(root, "taken"),
-      ]);
-    };
-    try {
-      const { source, mapper } = makeSource(db());
-      const report = await replaySpool({ spoolDir, source, lockWaitMs: 300 });
-      seam.afterMkdir = undefined;
+      let shim: ChildProcess | undefined;
+      let exited: Promise<unknown> = Promise.resolve();
+      seam.afterMkdir = (path) => {
+        if (shim !== undefined || path !== join(spoolDir, "claude-code.lock")) return;
+        const input = openSync(join(root, "hook.json"), "r");
+        shim = spawn("/bin/sh", [paused, "--tool"], {
+          env: {
+            PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+            HOME: root,
+            TASKVILLE_HOME: root,
+          },
+          stdio: [input, "ignore", "ignore"],
+        });
+        closeSync(input);
+        const child = shim;
+        exited = new Promise((resolve) => child.on("exit", resolve));
+        // Synchronous on purpose: the engine is between its mkdir and its pid write.
+        spawnSync("sh", [
+          "-c",
+          'i=0; while [ ! -e "$1" ] && [ "$i" -lt 1000 ]; do sleep 0.01; i=$((i + 1)); done',
+          "sh",
+          join(root, "taken"),
+        ]);
+      };
+      try {
+        const { source, mapper } = makeSource(db());
+        const report = await replaySpool({ spoolDir, source, lockWaitMs: 300 });
+        seam.afterMkdir = undefined;
 
-      expect(shim?.pid).toBeDefined();
-      expect(report.mainFile).toBe("busy");
-      expect(mapper.calls).toHaveLength(0);
-      const pid = readFileSync(join(spoolDir, "claude-code.lock", "pid"), "utf8");
-      expect(pid).toBe(`${shim?.pid}\n`);
-      // The shim appends and releases; the next replay takes the main file with both hooks.
-      writeFileSync(join(root, "go"), "");
-      await exited;
-      const again = await replaySpool({ spoolDir, source, lockWaitMs: 300 });
-      expect(again).toMatchObject({ mainFile: "claimed", hooks: 2 });
-      expect(spoolNames()).toEqual([]);
-    } finally {
-      shim?.kill();
-    }
-  }, 15_000);
+        expect(shim?.pid).toBeDefined();
+        expect(report.mainFile).toBe("busy");
+        expect(mapper.calls).toHaveLength(0);
+        const pid = readFileSync(join(spoolDir, "claude-code.lock", "pid"), "utf8");
+        expect(pid).toBe(`${shim?.pid}\n`);
+        // The shim appends and releases; the next replay takes the main file with both hooks.
+        writeFileSync(join(root, "go"), "");
+        await exited;
+        const again = await replaySpool({ spoolDir, source, lockWaitMs: 300 });
+        expect(again).toMatchObject({ mainFile: "claimed", hooks: 2 });
+        expect(spoolNames()).toEqual([]);
+      } finally {
+        shim?.kill();
+      }
+    },
+    15_000,
+  );
 
   it("re-reads the pid under its break lock and never moves a lock a live process took", async () => {
     // M7.34: the holder is dead when the engine reads the pid; before it renames, a live

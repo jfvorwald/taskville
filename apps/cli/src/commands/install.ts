@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { type Io, parseCommand, type Values } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
@@ -14,6 +15,7 @@ import {
   installShim,
   projectSettingsTarget,
   readBackup,
+  readBytes,
   readState,
   removeFile,
   type SettingsTarget,
@@ -30,6 +32,7 @@ import {
   CONTEXT_SHIM_NAME,
   detectIndent,
   HOOK_EVENTS,
+  type HookFiles,
   hasOtelSettings,
   hookCommand,
   installedOtel,
@@ -39,6 +42,7 @@ import {
   type JsonObject,
   OTEL_HELPER_NAME,
   parseSettings,
+  powershellQuote,
   removeOtelSettings,
   removeTaskvilleHooks,
   renderTelemetryShim,
@@ -47,7 +51,10 @@ import {
   serialize,
   shellQuote,
   type TelemetryCommand,
+  telemetryHandler,
+  WINDOWS_FILTER_NAME,
 } from "./install-settings.ts";
+import { checkReplaceable, prepareReplace, windowsHooks } from "./install-windows.ts";
 
 // `taskville install claude-code` and `taskville uninstall claude-code` (#29, ARCHITECTURE.md 8.1
 // "Installing"). Adds one async command hook per telemetry event, pointing at a copy of the shim
@@ -76,7 +83,8 @@ const OPTIONS = { ...CODEX_OPTIONS, otel: { type: "boolean" } } as const;
 const SHIM_SOURCE = new URL("../../hooks/claude-code-shim.sh", import.meta.url);
 const OTEL_HELPER_SOURCE = new URL("../../hooks/claude-code-otel-headers.sh", import.meta.url);
 const FILTER_SOURCE = new URL("../../hooks/context-filter.mjs", import.meta.url);
-const FILTER_NAME = "context-filter.mjs";
+const FILTER_NAME = WINDOWS_FILTER_NAME;
+const PROGRAM_SOURCE = new URL("../../hooks/taskville-hook.mjs", import.meta.url);
 
 const usageError = (message: string, usage: string): never => {
   throw new CliError(EXIT.failure, `${message}\nUsage: ${usage}`);
@@ -93,6 +101,16 @@ export interface Plan {
   values: Values;
 }
 
+/** Whether the rules of Windows apply: the platform is passed in, so both are tested on Linux. */
+export const onWindows = (io: Io) => (io.platform ?? process.platform) === "win32";
+
+/** The variable that names the user's own folder, and its value. */
+function userFolder(io: Io): [name: string, path: string | undefined] {
+  // Claude Code and Codex look under USERPROFILE on Windows; Git Bash sets HOME to what it likes.
+  const name = onWindows(io) ? "USERPROFILE" : "HOME";
+  return [name, nonEmpty(io.env[name])];
+}
+
 export function plan(
   io: Io,
   args: string[],
@@ -102,9 +120,9 @@ export function plan(
   const [target, ...rest] = args;
   if (target !== tool) usageError(`unknown or missing target "${target ?? ""}"`, usage);
   const options = tool === "codex" ? CODEX_OPTIONS : OPTIONS;
-  // Never fall back to the OS home directory: HOME comes from the caller's environment only, so a
-  // test or a scripted run can never reach the real user settings by accident.
-  const userHome = nonEmpty(io.env.HOME);
+  // Never fall back to the OS home directory: HOME (USERPROFILE) comes from the caller's
+  // environment only, so a test or a scripted run can never reach the real user settings by accident.
+  const [variable, userHome] = userFolder(io);
   const { values, context } = parseCommand(
     io,
     rest,
@@ -129,7 +147,8 @@ export function plan(
   if (tool === "codex") {
     // Codex's hooks file: <HOME>/.codex/hooks.json or <project>/.codex/hooks.json, never config.toml.
     if (scope === "user") {
-      if (userHome === undefined) fail("HOME is not set, so ~/.codex cannot be located; set HOME");
+      if (userHome === undefined)
+        fail(`${variable} is not set, so ~/.codex cannot be located; set ${variable}`);
       settings = userSettingsTarget(join(userHome as string, ".codex"), "hooks.json");
     } else {
       const dir = values["project-dir"];
@@ -143,7 +162,7 @@ export function plan(
     const configDir = nonEmpty(io.env.CLAUDE_CONFIG_DIR);
     if (configDir === undefined && userHome === undefined) {
       fail(
-        "HOME is not set, so the user settings file cannot be located; set HOME or CLAUDE_CONFIG_DIR",
+        `${variable} is not set, so the user settings file cannot be located; set ${variable} or CLAUDE_CONFIG_DIR`,
       );
     }
     const dir =
@@ -165,7 +184,7 @@ function requireTaskvilleHome(io: Io, values: Values, userHome: string | undefin
     nonEmpty(io.env.TASKVILLE_HOME) === undefined &&
     userHome === undefined
   ) {
-    fail("HOME is not set, so the Taskville home cannot be located; pass --home");
+    fail(`${userFolder(io)[0]} is not set, so the Taskville home cannot be located; pass --home`);
   }
 }
 
@@ -178,7 +197,7 @@ const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost):([0-9]{1,5})\/?$/;
  * (hold window plus 5 s) comes from it even when the URL is given.
  */
 export function engineTarget(p: Plan): { url: string; port: number; hookTimeoutSeconds: number } {
-  const userHome = nonEmpty(p.io.env.HOME);
+  const [, userHome] = userFolder(p.io);
   let config: ReturnType<typeof loadConfig>["config"];
   try {
     ({ config } = loadConfig({
@@ -204,8 +223,9 @@ export function engineTarget(p: Plan): { url: string; port: number; hookTimeoutS
   return { url: `http://${match[1]}:${port}`, port, hookTimeoutSeconds };
 }
 
-export function readSettings(target: SettingsTarget): { state: FileState; settings: JsonObject } {
-  const state = readState(target.path);
+export function readSettings(p: Plan): { state: FileState; settings: JsonObject } {
+  const { target } = p;
+  const state = readState(target.path, onWindows(p.io));
   if (state.text === undefined) return { state, settings: {} };
   try {
     return { state, settings: parseSettings(state.text) };
@@ -222,6 +242,31 @@ export function readSettings(target: SettingsTarget): { state: FileState; settin
 export const showPath = (t: SettingsTarget) =>
   t.shown === t.path ? t.path : `${t.shown} -> ${t.path}`;
 
+/** The line end a settings file is rewritten with: its own, on Windows. */
+export const lineEnd = (p: Plan, text: string | undefined) =>
+  onWindows(p.io) && text?.includes("\r\n") === true ? "\r\n" : "\n";
+
+/** What the preview says of the context hooks, on every system. */
+function contextNotes(optIn: boolean): string[] {
+  return [
+    `Prompt line: ${optIn ? "on with --prompt-line" : "off"}.`,
+    "Failed delivery may leave a filtered retry record in the local spool.",
+    "A supporting engine can retain masked titles and opted-in masked prompt lines for as long as their events.",
+    "Reinstall without --prompt-line to stop future prompt capture in the selected scope.",
+    "Other opted-in scopes can keep capturing prompts until you reinstall each without --prompt-line.",
+    "Context hooks skip records if the installed Node runtime or filter is unavailable.",
+  ];
+}
+
+/** `windowsHooks` with the shipped program and filter. */
+export function programHooks(p: Plan, tool: "claude-code" | "codex", url: string): HookFiles {
+  const sources = {
+    hook: readFileSync(PROGRAM_SOURCE, "utf8"),
+    filter: readFileSync(FILTER_SOURCE, "utf8"),
+  };
+  return windowsHooks(p, tool, url, sources, contextNotes(p.values["prompt-line"] === true));
+}
+
 export function planContextFilter(p: Plan, contextName: string, shimSource: string) {
   // The hooks run exactly this path and refuse a link in its place.
   const runtime = realpathSync(process.execPath);
@@ -233,7 +278,7 @@ export function planContextFilter(p: Plan, contextName: string, shimSource: stri
   const optIn = p.values["prompt-line"] === true;
   return {
     changes: filter.changes || contextShim.changes,
-    command(shimPath: string, url: string): TelemetryCommand {
+    command(shimPath: string, url: string): (event: string) => string {
       const tool = hookCommand({ shimPath, home: p.home, url });
       const context = hookCommand({ shimPath: contextShim.path, home: p.home, url });
       return (event) => {
@@ -249,12 +294,7 @@ export function planContextFilter(p: Plan, contextName: string, shimSource: stri
       filter.changes
         ? `Context filter: copy to ${filter.path} (0755)`
         : `Context filter: ${filter.path} is current`,
-      `Prompt line: ${optIn ? "on with --prompt-line" : "off"}.`,
-      "Failed delivery may leave a filtered retry record in the local spool.",
-      "A supporting engine can retain masked titles and opted-in masked prompt lines for as long as their events.",
-      "Reinstall without --prompt-line to stop future prompt capture in the selected scope.",
-      "Other opted-in scopes can keep capturing prompts until you reinstall each without --prompt-line.",
-      "Context hooks skip records if the installed Node runtime or filter is unavailable.",
+      ...contextNotes(optIn),
     ],
     install() {
       checkHookRuntime(runtime);
@@ -293,7 +333,8 @@ export function unchangedSince(p: Plan, before: FileState, left = "nothing was w
   if (p.scope === "project") {
     projectSettingsTarget(dirname(dirname(path)), basename(dirname(path)), basename(path));
   }
-  if (readState(path).text !== before.text)
+  const now = readBytes(path).bytes;
+  if (now === undefined ? before.bytes !== undefined : !before.bytes?.equals(now))
     fail(`settings file ${shown} changed while waiting; ${left}, rerun to see the new diff`);
 }
 
@@ -345,14 +386,32 @@ function alreadyInstalled(
   const events = new Set(found.map((x) => x.event));
   return (
     HOOK_EVENTS.every((e) => events.has(e)) &&
-    found.every(
-      (x) =>
-        x.all &&
-        Object.keys(x.handler).length === 3 &&
-        x.handler.command === command(x.event) &&
-        x.handler.async === true,
-    )
+    found.every((x) => x.all && isDeepStrictEqual(x.handler, telemetryHandler(command(x.event))))
   );
+}
+
+/** `first` runs after the yes and before the hooks are written; if it fails, they are not (`init`). */
+/** The shim, the context shim and the filter. */
+function shellHooks(p: Plan, url: string): Omit<HookFiles, "permission"> {
+  const shimSource = renderTelemetryShim(readFileSync(SHIM_SOURCE, "utf8"));
+  const shim = checkShim(p.home, SHIM_NAME, shimSource);
+  const filter = planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
+  // Both variables are always set: the hook runs in Claude Code's environment, where an inherited
+  // TASKVILLE_URL or TASKVILLE_HOME would otherwise win over what was installed (roborev 5200).
+  const command = filter.command(shim.path, url);
+  return {
+    command,
+    changes: shim.changes || filter.changes,
+    preview: [
+      `Hook command: ${command("PreToolUse")}`,
+      shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
+      ...filter.preview,
+    ],
+    install() {
+      filter.install();
+      installShim(p.home, SHIM_NAME, shimSource);
+    },
+  };
 }
 
 /** `first` runs after the yes and before the hooks are written; if it fails, they are not (`init`). */
@@ -362,14 +421,16 @@ export async function install(
   first?: () => Promise<void>,
 ): Promise<number> {
   const p = plan(io, args, INSTALL_USAGE);
+  const windows = onWindows(io);
+  if (windows && p.values.otel === true) {
+    fail(
+      "--otel is not available on Windows yet: its headers helper is a shell script; nothing was written",
+    );
+  }
   const { url, port, hookTimeoutSeconds } = engineTarget(p);
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
-  const shimSource = renderTelemetryShim(readFileSync(SHIM_SOURCE, "utf8"));
-  const shim = checkShim(p.home, SHIM_NAME, shimSource);
-  const filter = planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
-  // Both variables are always set: the hook runs in Claude Code's environment, where an inherited
-  // TASKVILLE_URL or TASKVILLE_HOME would otherwise win over what was installed (roborev 5200).
-  const command = filter.command(shim.path, url);
+  const files = windows ? programHooks(p, "claude-code", url) : shellHooks(p, url);
+  const { command } = files;
 
   // Always the loopback IP, whatever host --url or $TASKVILLE_URL named: the engine listens on
   // 127.0.0.1 only, and "localhost" may resolve to ::1 (decision #284).
@@ -378,7 +439,7 @@ export async function install(
     timeoutSeconds: hookTimeoutSeconds,
   });
 
-  const { state, settings } = readSettings(p.target);
+  const { state, settings } = readSettings(p);
   // `--otel` (M5.12): the OpenTelemetry settings and the headers helper, on top of the hooks.
   const otel =
     p.values.otel === true
@@ -401,8 +462,7 @@ export async function install(
   const settingsDone = hooksDone && otelDone;
   if (
     settingsDone &&
-    !shim.changes &&
-    !filter.changes &&
+    !files.changes &&
     otel?.helper.changes !== true &&
     p.values["dry-run"] !== true
   ) {
@@ -411,17 +471,16 @@ export async function install(
   }
   let planned = hooksDone ? settings : addTaskvilleHooks(settings, command, bridge);
   if (otel !== undefined) planned = addOtelSettings(planned, port, otel.command);
-  const next = settingsDone ? state.text : serialize(planned, detectIndent(state.text ?? ""));
+  const next = settingsDone
+    ? state.text
+    : serialize(planned, detectIndent(state.text ?? ""), lineEnd(p, state.text));
   // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
   // already in it (then the first install's backup, if any, is the original).
   const backUp = !settingsDone && removeTaskvilleHooks(settings).removed === 0;
+  // Before the question, so that a dry run says it too (`init`); the backup is a copy of the file.
+  if (windows && !settingsDone) checkReplaceable(p, state);
   const diff = settingsDiff(p.target.shown, state.text, next);
-  const extra = [
-    `Hook command: ${command("PreToolUse")}`,
-    shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
-    ...filter.preview,
-    ...(backUp ? backupPreview(p.target.path, state) : []),
-  ];
+  const extra = [...files.preview, ...(backUp ? backupPreview(p.target.path, state) : [])];
   if (otel !== undefined) {
     extra.push(
       otel.helper.changes
@@ -433,13 +492,19 @@ export async function install(
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
+  // Only now is anything made, and before `first`: where it fails, nothing is added either.
+  const undo = windows && !settingsDone ? prepareReplace(p, state) : undefined;
   if (first !== undefined) {
-    await first();
-    unchangedSince(p, state, "the hooks were not written");
+    try {
+      await first();
+      unchangedSince(p, state, "the hooks were not written");
+    } catch (error) {
+      undo?.();
+      throw error;
+    }
   }
 
-  filter.install();
-  installShim(p.home, SHIM_NAME, shimSource);
+  files.install();
   if (otel !== undefined) installShim(p.home, OTEL_HELPER_NAME, otel.source);
   if (!settingsDone && next !== undefined) {
     if (backUp) writeBackupOnce(p.target.path, state);
@@ -450,8 +515,12 @@ export async function install(
   );
   // Only the variable name and the token file's path: the token itself is never printed. The hint
   // sets the variable for the Claude Code launch only, not for the whole shell (decision #284).
+  const token = join(p.home, "bridge-token");
+  const example = windows
+    ? `in PowerShell: $env:${BRIDGE_TOKEN_ENV} = (Get-Content -Raw -LiteralPath ${powershellQuote(token)}).Trim(); claude; Remove-Item Env:${BRIDGE_TOKEN_ENV}`
+    : `env ${BRIDGE_TOKEN_ENV}="$(cat ${shellQuote(token)})" claude`;
   io.stdout(
-    `To let Claude Code reach the bridge, start it with the token (file ${join(p.home, "bridge-token")}) for that launch only, for example: env ${BRIDGE_TOKEN_ENV}="$(cat ${shellQuote(join(p.home, "bridge-token"))})" claude\n`,
+    `To let Claude Code reach the bridge, start it with the token (file ${token}) for that launch only, for example${windows ? " " : ": "}${example}\n`,
   );
   if (otel !== undefined) {
     io.stdout(
@@ -481,7 +550,7 @@ function installedBridge(settings: JsonObject): JsonObject | undefined {
 
 export async function uninstall(io: Io, args: string[]): Promise<number> {
   const p = plan(io, args, UNINSTALL_USAGE);
-  const { state, settings } = readSettings(p.target);
+  const { state, settings } = readSettings(p);
   const hooksStripped = removeTaskvilleHooks(settings);
   const otelStripped = removeOtelSettings(hooksStripped.settings);
   const stripped = otelStripped.settings;
@@ -492,8 +561,9 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   }
 
   // Byte-for-byte restore when the backup says what the file was and nothing else changed since.
-  const backup = readBackup(p.target.path);
-  let next: string | undefined = serialize(stripped, detectIndent(state.text ?? ""));
+  const backup = readBackup(p.target.path, onWindows(p.io));
+  const indent = detectIndent(state.text ?? "");
+  let next: string | undefined = serialize(stripped, indent, lineEnd(p, state.text));
   let how = "removing only Taskville's entries";
   if (backup === "" && Object.keys(stripped).length === 0) {
     next = undefined;
@@ -508,7 +578,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
       if (otel !== undefined) {
         restored = addOtelSettings(restored, otel.port, otel.helper);
       }
-      const written = serialize(restored, detectIndent(backup));
+      const written = serialize(restored, detectIndent(backup), lineEnd(p, backup));
       if (written === state.text) {
         next = backup;
         how = "restoring the original from the backup, byte for byte";
@@ -517,6 +587,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
       // An unreadable backup is ignored; the structural removal stands.
     }
   }
+  if (onWindows(io) && next !== undefined) checkReplaceable(p, state);
   const diff = settingsDiff(p.target.shown, state.text, next);
   if (
     !(await approve(
@@ -529,12 +600,14 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
+  if (onWindows(io) && next !== undefined) prepareReplace(p, state);
 
   if (next === undefined) removeFile(p.target.path);
   else writeAtomic(p.target.path, next, state.mode);
   removeFile(backupPath(p.target.path));
+  const kept = onWindows(io) ? "hook program" : "shims";
   io.stdout(
-    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The shims and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
+    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The ${kept} and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
   );
   return EXIT.ok;
 }

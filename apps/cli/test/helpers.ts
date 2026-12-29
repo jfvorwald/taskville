@@ -7,7 +7,7 @@ import { type Io, run } from "../src/main.ts";
 export const FIXTURES = join(import.meta.dirname, "..", "..", "..", "fixtures", "events");
 export const GOLDEN = join(import.meta.dirname, "golden");
 
-export function tempDir(prefix = "taskville-cli-"): { path: string; remove: () => void } {
+export function tempDir(prefix = "tv-cli-"): { path: string; remove: () => void } {
   const path = mkdtempSync(join(tmpdir(), prefix));
   return { path, remove: () => rmSync(path, { recursive: true, force: true }) };
 }
@@ -65,6 +65,12 @@ export interface CliResult {
   stderr: string;
 }
 
+/** A test names its home as `HOME`; on Windows the home is `USERPROFILE`, unless it says so itself. */
+const homeOfThisSystem = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  process.platform === "win32" && env.HOME !== undefined && !("USERPROFILE" in env)
+    ? { ...env, USERPROFILE: env.HOME }
+    : env;
+
 /** Runs the CLI in process. */
 export async function cli(argv: string[], io: Partial<Io> = {}): Promise<CliResult> {
   let stdout = "";
@@ -82,7 +88,7 @@ export async function cli(argv: string[], io: Partial<Io> = {}): Promise<CliResu
     // A test that sets HOME (the install tests) or TASKVILLE_HOME already names its own home.
     env:
       argv.includes("--home") || io.env?.HOME !== undefined || io.env?.TASKVILLE_HOME !== undefined
-        ? (io.env ?? {})
+        ? homeOfThisSystem(io.env ?? {})
         : { TASKVILLE_HOME: sandboxTaskvilleHome(), ...io.env },
   });
   return { code, stdout, stderr };

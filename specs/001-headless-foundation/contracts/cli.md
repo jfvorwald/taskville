@@ -37,10 +37,10 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville watch status` | M12.05. On or off, since when, where to, whether the relay takes it, what was sent last and when, and each problem with what to do. Reads files of the home only, so it works while the engine is down | 0 |
 | `taskville watch name [(--project <id> \| --sessions) --name <name>]` | M12.05. Lists the names the others see, or sets one for a project or for the main sessions | 0 ok, 1 a name that may not be sent, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville unpair` | Revokes every paired browser session (`POST /v1/pairing/revoke`) and prints the count | 0 ok, 3 unreachable, 5 auth failure |
-| `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
+| `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. A settings file that is not UTF-8 text is refused, here and by `uninstall`, and the backup is written from the bytes that were read. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
 | `taskville uninstall claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | Removes only the hook entries install wrote, recognized by their exact command. Restores the original byte for byte from `<settings>.taskville-backup` when nothing else changed since install, and otherwise rewrites the file without Taskville's entries. Leaves the shim copy in place | 0 ok or not installed, 1 refused or declined |
 | `taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later. `--ask-first` (M13.05): the new project is part of what is shown and asked for, and a no, or nobody to ask, writes nothing at all and exits 1 (with `--yes` it shows everything first and then writes) | 0 ok, 1 not a Git repository or, with `--ask-first`, declined, 3 unreachable or 5 auth failure (points at `taskville start`) |
-| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL | 0 no check failed, 1 any failed |
+| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL; `localhost` and 127.0.0.1, and a last slash, are the same address. A project's `.claude` or `settings.local.json` that is a link is not read, and the line says so | 0 no check failed, 1 any failed |
 | `taskville demo [start] [--project <id>] [--seed <n>] [--pace <pace>] [--speed <x>] [--duration <sim-time>]` | Runs the seeded producer against the engine; `--speed` multiplies the virtual clock. `--project` defaults to `unsorted`; `--seed` defaults to a random safe integer, printed as `Demo seed <n>` (batches carry sourceId `demo:<seed>`, so the printed seed reproduces the run). `demo` alone or with only options runs `demo start`; an unknown subcommand exits 1 | 0 when duration ends or SIGINT, 2 unknown project, 3 unreachable |
 | `taskville demo run --seed <n> --duration <sim-time> --offline [--pace <pace>]` | Runs the scenario through the reducer in-process without an engine and prints the final `stateHash` (determinism check) | 0 |
 
@@ -127,6 +127,26 @@ drive's kind is asked once in a run.
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.
 
+`install` and `uninstall` (M13.03): the hooks run `<home>/hooks/taskville-hook.mjs` with the Node
+that ran `install`, for Claude Code as `command` with `args` (no shell, version 2.1.139 or later),
+for Codex as a PowerShell command. The user's folder is `USERPROFILE`, never `HOME`. `install`
+refuses, writing nothing, where another account may change that Node or add folders beside the one
+it is in, where the Taskville folder could not be made private, and with `--otel`. A settings file
+with CRLF line ends keeps them, and `uninstall` gives it back byte for byte. Both refuse to rewrite
+a settings file whose access list a new file in its folder would not have, entry for entry and in
+the same order (and then make no backup copy either; the message names `icacls <file> /reset`), or
+that cannot be written.
+Until the yes they only read, so `--dry-run` and a no write nothing; after it they make the missing
+folder and try it with a file that is removed again. Only a hook that is wholly as `install` writes it counts
+as Taskville's: a wrapper of the user's own stays. `init` tries the hooks before it adds the
+project, and adds it only once the folder for the settings is there: where the hooks cannot work, or
+the settings file cannot be replaced, it adds nothing, says why and names `--no-hooks`. Where the settings file cannot be replaced only at the last step, the
+project is there already, and `init` says so and names the `install` command to run. `doctor` looks for these hooks in the user's and the project's settings,
+for every program they run, for the hook program, for the context filter and for a home that passes; `curl` is not needed.
+A program on a share, a device path or a network drive fails without being looked up, and the
+program and the hook script must both be files. The hook
+program never makes the Taskville folder.
+
 `start` opens the pairing link by starting the program chosen for `http` (read from the registry)
 on the redirect page in the folder, so its arguments hold the page's path and never the code, and
 whatever opens `.html` files plays no part. Where there is no such program to start, it says so and
@@ -153,6 +173,9 @@ to, `init`, `doctor`, `import`):
   contains a secret: a folder name in it" and then "looks like a key or a password. Rename that
   folder." or "is long (20 characters or more) and looks random, as a key does. Rename that
   folder." The name is not repeated.
+
+The self-hosted relay (`relay add | cancel | list | serve`) is not offered on Windows yet: there
+it says so in one sentence and exits 1. `taskville watch` publishes from Windows like anywhere.
 
 ## `watch`
 

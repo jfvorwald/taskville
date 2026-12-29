@@ -10,13 +10,13 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mode as modeOf } from "../../../engine/test/access.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { run } from "../../src/main.ts";
 import {
@@ -231,7 +231,7 @@ describe("watch on", { timeout: 60_000 }, () => {
     await at.firstState();
     expect(readSecret).toHaveBeenCalledTimes(1);
     expect(at.relay.received[0]?.headers.authorization).toBe(`Bearer ${at.key}`);
-    expect(statSync(join(at.engine.home, "watch-key")).mode & 0o777).toBe(0o600);
+    expect(modeOf(join(at.engine.home, "watch-key"))).toBe(0o600);
     expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(
       `${at.key}\n${at.relay.url}\n`,
     );
@@ -698,7 +698,9 @@ describe("what is left of an earlier one", { timeout: 60_000 }, () => {
     });
   });
 
-  it.skipIf(process.getuid?.() === 0)(
+  // Root writes anywhere, and a mode takes no right to write away on Windows, where
+  // windows-watch-off.test.ts holds `off` to a lock it cannot remove.
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
     "says that sharing is still on where `off` cannot write",
     async () => {
       const at = await rig();
@@ -971,7 +973,7 @@ describe("what it never says", { timeout: 60_000 }, () => {
     const status = at.watch(["status"]);
     await status.done;
     const state = readFileSync(join(at.engine.home, WATCH_STATE_FILE), "utf8");
-    expect(statSync(join(at.engine.home, WATCH_STATE_FILE)).mode & 0o777).toBe(0o600);
+    expect(modeOf(join(at.engine.home, WATCH_STATE_FILE))).toBe(0o600);
     const off = at.watch(["off"]);
     await off.done;
     await running.done;

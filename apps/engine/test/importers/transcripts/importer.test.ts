@@ -26,7 +26,11 @@ import type { ImportBatch, ImportContext, ImportCounts } from "../../../src/impo
 let tmp = "";
 let configDir = "";
 let root = "";
-const saved = { config: process.env.CLAUDE_CONFIG_DIR, home: process.env.HOME };
+const saved = {
+  config: process.env.CLAUDE_CONFIG_DIR,
+  home: process.env.HOME,
+  profile: process.env.USERPROFILE,
+};
 
 // Transcript lines carry the cwd they ran in; the importer only reads files whose first cwd is the
 // configured root or inside it. These helpers put lines in the root unless a test says otherwise.
@@ -57,6 +61,8 @@ afterEach(() => {
   else process.env.CLAUDE_CONFIG_DIR = saved.config;
   if (saved.home === undefined) delete process.env.HOME;
   else process.env.HOME = saved.home;
+  if (saved.profile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = saved.profile;
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -189,7 +195,8 @@ describe("which files are read", () => {
 
   it("falls back to ~/.claude when CLAUDE_CONFIG_DIR is unset", async () => {
     delete process.env.CLAUDE_CONFIG_DIR;
-    process.env.HOME = tmp;
+    // The user's folder, which Windows names otherwise.
+    process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] = tmp;
     write(
       join(tmp, ".claude", "projects", slugOf(root)),
       "a.jsonl",
