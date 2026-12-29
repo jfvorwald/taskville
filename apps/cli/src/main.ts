@@ -35,6 +35,11 @@ const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 export type { Io } from "./context.ts";
 
+/** As much of `process.parentPort` as is used here: plain Node has none. */
+interface ParentPort {
+  on(event: "message", listener: (message: { data: unknown }) => void): void;
+}
+
 function readField(file: string, field: string): string | undefined {
   try {
     const value = (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>)[field];
@@ -171,6 +176,12 @@ if (import.meta.main) {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.once(signal, () => controller.abort());
+  // The desktop app's engine is a utility process of Electron's, with a port that only the process
+  // that started it holds. Windows has no signal to ask it to stop with (contracts/desktop.md).
+  const { parentPort } = process as { parentPort?: ParentPort };
+  parentPort?.on("message", ({ data }) => {
+    if (data === "stop") controller.abort();
+  });
   // The reader of a pipe left (`| head`): nobody is there for more output, so stop as for SIGINT.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") throw error;

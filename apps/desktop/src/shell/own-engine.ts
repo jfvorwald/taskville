@@ -26,8 +26,7 @@ export function startOwnEngine(args: string[], died: () => void): Promise<OwnEng
     let complaints = "";
     let link: PairingLink | undefined;
     let stopping = false;
-    // Not `child.kill()`: `start` takes SIGTERM as the wish to stop cleanly, and an engine that has
-    // failed or never got going would stay.
+    // At once, for an engine that has failed or never got going. Not `child.kill()`, which asks.
     const end = () => {
       if (child.pid !== undefined) process.kill(child.pid, "SIGKILL");
     };
@@ -49,7 +48,10 @@ export function startOwnEngine(args: string[], died: () => void): Promise<OwnEng
     const stop = async () => {
       stopping = true;
       const pid = child.pid;
-      if (!child.kill() || pid === undefined) return;
+      if (pid === undefined) return;
+      // Asked on the port that only this process holds, and killed where it does not end in time.
+      // Not by `child.kill()`: on Windows that ends it at once, with nothing written down.
+      child.postMessage("stop");
       let slow: NodeJS.Timeout | undefined;
       await Promise.race([
         exited,
