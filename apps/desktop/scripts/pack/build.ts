@@ -160,6 +160,7 @@ export async function buildDesktop(root: string, outDir: string): Promise<Build>
     copyFileSync(join(root, PACKAGED, "entry.js"), join(at.app, "entry.js"));
     for (const [entry, file] of [
       [`${PACKAGED}/guard.ts`, "guard.js"],
+      [`${PACKAGED}/environment.ts`, "environment.js"],
       ["apps/desktop/src/shell/main.ts", "apps/desktop/src/shell/main.js"],
     ] as const) {
       mkdirSync(dirname(join(at.app, file)), { recursive: true });

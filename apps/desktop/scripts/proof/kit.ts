@@ -97,6 +97,8 @@ export interface Change {
   fuses?: Partial<Record<Fuse, boolean>>;
   /** Replaced by an empty file: no switch is refused. */
   guard?: false;
+  /** Replaced by an empty file: the app keeps the environment it was given. */
+  environment?: false;
 }
 
 /** Set where Chromium's helper has to belong to root: then every copy's helper has to. */
@@ -122,6 +124,7 @@ export function variant(build: Layout, root: string, change: Change): Layout {
     replace(at.fused, bytes);
   }
   if (change.guard === false) replace(join(at.app, "guard.js"), "");
+  if (change.environment === false) replace(join(at.app, "environment.js"), "");
   if (MAC)
     execFileSync("codesign", ["--force", "--deep", "--sign", "-", join(root, "Taskville.app")]);
   return at;

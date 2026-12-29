@@ -41,17 +41,21 @@ it("packs our files and no others", () => {
     .split("\n")
     .filter(Boolean)
     .map((path) => path.replace("apps/cli/", "engine/"));
+  const page = execFileSync("git", ["ls-files", "apps/desktop/src/shell/page"], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .split("\n")
+    .filter(Boolean);
   expect(ours.sort()).toEqual(
     [
       "package.json",
       "entry.js",
+      "environment.js",
       "guard.js",
       "icon.png",
       "apps/desktop/src/shell/main.js",
-      "apps/desktop/src/shell/page/index.html",
-      "apps/desktop/src/shell/page/page.css",
-      "apps/desktop/src/shell/page/page.js",
-      "apps/desktop/src/shell/page/preload.js",
+      ...page,
       "apps/web/src/styles/tokens.css",
       "engine/bin/taskville.js",
       "engine/package.json",

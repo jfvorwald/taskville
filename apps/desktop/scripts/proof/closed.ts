@@ -72,7 +72,9 @@ export async function closed(build: Layout, work: string): Promise<void> {
   const copy = (name: string, change: Parameters<typeof variant>[2]) =>
     variant(build, join(work, `copy-${name}`), change);
   const runsAsNode = copy("run-as-node", { fuses: { runAsNode: true } });
-  const takesOptions = copy("node-options", { fuses: { nodeOptions: true } });
+  // The app also drops NODE_OPTIONS from what it passes on, so that goes too.
+  const takesOptions = copy("node-options", { fuses: { nodeOptions: true }, environment: false });
+  const keepsAll = copy("environment", { environment: false });
   const unguarded = copy("no-guard", { guard: false });
   const inspects = copy("inspect", { fuses: { nodeCliInspect: true }, guard: false });
 
@@ -133,6 +135,11 @@ export async function closed(build: Layout, work: string): Promise<void> {
     await running(app, who);
     const got = await status(record(who.home)?.url as string);
     ok(`  with the NODE_OPTIONS fuse on, it does (${got})`, got !== 431);
+  });
+  await inCase(keepsAll, [], bigHeader, async (app, who) => {
+    await running(app, who);
+    const got = await status(record(who.home)?.url as string);
+    ok(`  and without the app's own removal, the fuse alone keeps it out (${got})`, got === 431);
   });
 
   // --inspect and --remote-debugging-port on the command line.

@@ -29,13 +29,20 @@ const CHECKOUT_CLI = fileURLToPath(new URL("../../../cli/src/main.ts", import.me
 const CLAUDE_SESSION = "00000000-0000-4000-8000-00000000c1a0";
 const CODEX_SESSION = "00000000-0000-4000-8000-0000000000de";
 
+const HOSTILE = {
+  TASKVILLE_NODE: "/nowhere/node",
+  NODE_PATH: "/nowhere",
+  APPIMAGE: "/nowhere/Other.AppImage",
+};
+
 async function open(build: Layout, who: Person, port: number) {
   const app = await _electron.launch({
     executablePath: build.start,
     // Where there is no graphics card to draw with, the city is drawn in software. The build as it
     // is refuses this switch: it is for this copy alone.
     args: [...argsFor(who, port), "--enable-unsafe-swiftshader"],
-    env: who.env,
+    // As surroundings that try to choose what the app's own commands run.
+    env: { ...who.env, ...HOSTILE },
     // Without this Playwright starts Electron on Linux with `--no-sandbox`.
     chromiumSandbox: true,
   });
@@ -82,15 +89,19 @@ async function city(app: ElectronApplication, port: number): Promise<Page> {
   }
 }
 
-/** Closes the window as a person does, and waits until the app has left. */
-async function quit(app: ElectronApplication, who: Person): Promise<void> {
+/** Quits as the app's own Quit does: a last window may close without the app ending. */
+async function quitApp(app: ElectronApplication): Promise<void> {
   const exited = new Promise((done) => app.process().once("exit", done));
-  await app.evaluate(({ BrowserWindow }) => {
-    for (const window of BrowserWindow.getAllWindows()) window.close();
+  await app.evaluate(({ app: it }) => {
+    setImmediate(() => it.quit());
   });
   await exited;
+}
+
+async function quit(app: ElectronApplication, who: Person): Promise<void> {
+  await quitApp(app);
   await until("no process of the app", () => processes(who.dir).length === 0, 20_000);
-  ok("closing the window left no process of the app, its engine or its hooks", true);
+  ok("quitting left no process of the app, its engine or its hooks", true);
   ok(`and no record or lock (${locks(who).join(", ") || "none"})`, locks(who).length === 0);
 }
 
@@ -193,6 +204,14 @@ export async function driven(
     });
     say(`    drawn by: ${drawnBy}`);
     const engine = record(who.home);
+    const own = await app.evaluate(() => ({
+      node: process.env.TASKVILLE_NODE,
+      dropped: [process.env.NODE_PATH, process.env.APPIMAGE].every((value) => value === undefined),
+    }));
+    ok(
+      `started with a Node, NODE_PATH and APPIMAGE chosen for it, the app keeps none (${own.node})`,
+      own.dropped && own.node === build.node,
+    );
     ok("the app started an engine of its own", engine !== undefined);
     ok(
       `the engine runs under the build's own program (${programOf(engine?.pid as number)})`,
@@ -383,12 +402,8 @@ export async function homes(build: Layout, work: string, fromBuild: Person): Pro
     await ask.locator("#connect").click();
     await city(app, port);
     ok("and shows its city once the link is pasted", true);
-    const exited = new Promise((done) => app.process().once("exit", done));
-    await app.evaluate(({ BrowserWindow }) => {
-      for (const window of BrowserWindow.getAllWindows()) window.close();
-    });
-    await exited;
-    ok("closing the app leaves the checkout's engine running", record(who.home)?.pid === first);
+    await quitApp(app);
+    ok("quitting the app leaves the checkout's engine running", record(who.home)?.pid === first);
   } catch (error) {
     await app.close().catch(() => {});
     await engine.stop();

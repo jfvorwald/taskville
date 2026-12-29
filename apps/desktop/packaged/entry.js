@@ -1,6 +1,8 @@
 // What the packaged app starts with. The guard is first: the app is not touched if it refuses.
+// Then its environment is set, before the app reads it.
 // biome-ignore-all assist/source/organizeImports: the order is the point
 import "./guard.js";
+import "./environment.js";
 import { join } from "node:path";
 import { app } from "electron";
 import "./apps/desktop/src/shell/main.js";
