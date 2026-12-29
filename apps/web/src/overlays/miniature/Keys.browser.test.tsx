@@ -8,6 +8,7 @@ import {
   REDUCER_VERSION,
   replay,
 } from "../../../../../packages/domain/src/reducer/index.ts";
+import { clickRow } from "../../../test/clickRow.ts";
 import {
   eventLog,
   FakeCityEngine,
@@ -466,7 +467,7 @@ it("closes a request's sheet before the drawer under it on a phone, and goes bac
   const row = () =>
     document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]');
   await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
-  await userEvent.click(row() as HTMLElement);
+  await clickRow(row);
   await shows("asker-1-first");
   expect(drawerOpen()).toBe(true);
   await escaping();
@@ -479,7 +480,7 @@ it("closes a request's sheet before the drawer under it on a phone, and goes bac
 
 it("goes back to the request that was open last, not to the row pressed before it", async () => {
   const { last } = await app(PHONE);
-  await userEvent.click(requestRow("asker-1-first") as HTMLElement);
+  await clickRow(() => requestRow("asker-1-first"));
   await shows("asker-1-first");
   press("n");
   await shows(`${last}-first`);
@@ -495,7 +496,7 @@ it.each(["Close", "Escape"])(
   "goes back to the other request of the same person when a key opened it: %s",
   async (way) => {
     const { last } = await app(PHONE);
-    await userEvent.click(requestRow(`${last}-first`) as HTMLElement);
+    await clickRow(() => requestRow(`${last}-first`));
     await shows(`${last}-first`);
     press("n");
     await shows(`${last}-second`);
@@ -512,7 +513,7 @@ it("goes back to the counted button when the request a key opened stands behind 
   const { engine, last } = askers(2);
   await appOn(engine, "p", { width: 480, height: 360 });
   await vi.waitFor(() => expect(requestRow(`${last}-first`)).not.toBeNull(), WAIT);
-  await userEvent.click(requestRow(`${last}-first`) as HTMLElement);
+  await clickRow(() => requestRow(`${last}-first`));
   await shows(`${last}-first`);
   press("n");
   await shows(`${last}-second`);
@@ -732,7 +733,7 @@ it("goes back to the replaced request of its own project, where another has the 
   ]);
   await appOn(engine, "p", PHONE);
   await vi.waitFor(() => expect(requestRow("other-notice")).not.toBeNull(), WAIT);
-  await userEvent.click(requestRow("other-notice") as HTMLElement);
+  await clickRow(() => requestRow("other-notice"));
   await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
   // The hold that takes the notice's place has the ID of a request of the first project.
   engine.publish(asks("asker-1-first", 6, BRIDGE_SOURCE_ID));
@@ -882,7 +883,7 @@ it("goes to the header's count when the one whose card was pressed has gone", as
   const card = () =>
     document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id="idle-1"]');
   await vi.waitFor(() => expect(card()).not.toBeNull(), WAIT);
-  await userEvent.click(card() as HTMLElement);
+  await clickRow(card);
   await vi.waitFor(() => expect(one("agent-panel")).not.toBeNull(), WAIT);
   engine.publish(next(emit("session.ended", {}, { ...idle, at: 20 }), "idle-ended"));
   await vi.waitFor(() => expect(card()).toBeNull(), WAIT);
@@ -1126,7 +1127,7 @@ it("leaves the keyboard where it is for a request asked for from outside the pag
 
 it("leaves the keyboard elsewhere when the request on the card is replaced", async () => {
   const { engine, asks } = await noticed();
-  await userEvent.click(requestRow("asker-1-notice") as HTMLElement);
+  await clickRow(() => requestRow("asker-1-notice"));
   await shows("asker-1");
   button(/^Agents/u)?.focus();
   const before = heading();
@@ -1156,7 +1157,7 @@ it("does not take going into History for opening the request that is open", asyn
     document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id^="["]');
   await vi.waitFor(() => expect(repeated()?.dataset.request).toBeDefined(), WAIT);
   selectProject(repeated()?.dataset.project as string);
-  await userEvent.click(repeated() as HTMLElement);
+  await clickRow(repeated);
   await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
   const inCity = selectionStore.getSnapshot();
   button(/^Agents/u)?.focus();
@@ -1181,7 +1182,7 @@ it.each([
       ? document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]')
       : requestRow("asker-1-first");
   await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
-  await userEvent.click(row() as HTMLElement);
+  await clickRow(row);
   await shows("asker-1-first");
   // The row pressed is under the sheet now, so the keyboard goes with what covers it.
   await onHeading();

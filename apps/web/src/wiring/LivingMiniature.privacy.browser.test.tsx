@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
+import { clickRow } from "../../test/clickRow.ts";
 import { eventLog } from "../../test/data/fake-city-engine.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
@@ -140,7 +141,7 @@ describe("privacy, everywhere and at once", () => {
         one.textContent?.includes("MKCOMMAND"),
       );
     await expect.poll(asking, WAIT).toBeDefined();
-    await userEvent.click(asking() as HTMLElement);
+    await clickRow(asking);
     await expect.poll(() => card()?.textContent, WAIT).toContain("MKCOMMAND");
     await hidden();
   });
@@ -198,13 +199,13 @@ describe("the same names under privacy", () => {
 
     const asker = rows().find((r) => /Permission needed/u.test(r.textContent ?? ""));
     const asked = rowName(asker as HTMLElement);
-    await userEvent.click(asker as HTMLElement);
+    await clickRow(() => asker);
     await expect.poll(heading, WAIT).toMatch(new RegExp(`^Project \\d+ · ${asked} · `, "u"));
     const project = heading().split(" · ")[0];
 
     const quiet = rows().find((r) => r !== asker && rowName(r).startsWith("Session"));
     const who = rowName(quiet as HTMLElement);
-    await userEvent.click(quiet as HTMLElement);
+    await clickRow(() => quiet);
     await expect.poll(panelName, WAIT).toMatch(new RegExp(`^Project \\d+ · ${who}$`, "u"));
     expect(project).toMatch(/^Project \d+$/u);
 
@@ -249,9 +250,9 @@ describe("the same names under privacy", () => {
       rows().find((r) => /Permission needed/u.test(r.textContent ?? "") === asks) as HTMLElement;
     const asking = rowName(byAsking(true));
     const other = rowName(byAsking(false));
-    await userEvent.click(byAsking(true));
+    await clickRow(() => byAsking(true));
     await expect.poll(heading, WAIT).toBe(asking);
-    await userEvent.click(byAsking(false));
+    await clickRow(() => byAsking(false));
     await expect.poll(panelName, WAIT).toBe(other);
     expect(face("pnpm lint")?.textContent).toContain(asking.split(" ")[1]);
   });
