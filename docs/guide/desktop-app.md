@@ -18,10 +18,10 @@ If the engine runs somewhere the app cannot look, such as inside WSL2 while the 
 
 ## In the window
 
-- **Connect a project.** Pick a folder with "Connect a project..." in the menu (Ctrl+O, or Cmd+O on a Mac). The app shows every change to every file before anything is written, and writes only after your yes. Then it shows the line that [starts Claude Code so that the app can answer](#start-claude-code-so-that-the-app-can-answer). Pick the folder again to see that line again. On Linux and Windows, Alt shows the menu. This connects Claude Code. For Codex, run `taskville install codex --scope project` in the repository. Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks. With a build, [give the command its name first](#the-taskville-command-of-a-build).
+- **Connect a project.** Pick a folder with "Connect a project..." in the menu (Ctrl+O, or Cmd+O on a Mac). The app shows every change to every file before anything is written, and writes only after your yes. Then it shows the line that [starts Claude Code so that the app can answer](#start-claude-code-so-that-the-app-can-answer). Pick the folder again to see that line again. On Linux and Windows, Alt shows the menu. This connects Claude Code. For Codex, run `taskville install codex --scope project` in the repository. In a checkout without the [`taskville` command](install.md), run `pnpm taskville install codex --scope project --project-dir <repository>` from the checkout. Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks. With a build, [give the command its name first](#the-taskville-command-of-a-build).
 - **Answer Claude Code here.** The sessions of a connected project show up by themselves. For their permission requests to wait for you in this window, start Claude Code with the bridge token, [as below](#start-claude-code-so-that-the-app-can-answer).
 - **Small window.** 480 by 360 and on top of other windows, with Ctrl+Shift+M or Cmd+Shift+M. "Full window" brings the large one back.
-- **Closing** puts the app away into the tray or menu bar, and it goes on. **Quit** in the tray or in the menu ends it. If your desktop shows no tray icon, start the app again to bring the window back.
+- **Closing** puts the app away into the tray or menu bar, and it goes on. **Quit** in the tray or in the menu ends it. If your desktop shows no tray icon, start the app again to bring the window back. On Linux without a screen there is no tray to go to, and closing the window ends the app and the engine that it started.
 - **The tray icon** shows how many need you. The system tells you when somebody needs you while you are not looking: only that, never a name, a command or anything an agent wrote. You cannot answer from there. A click opens the window.
 - **Open at login**, in either menu, starts the app when you log in. Untick it to stop that. On a Mac this is offered only in a build, not from a checkout.
 
@@ -59,7 +59,7 @@ This writes a folder and one archive into `.releases/desktop/`. The archive is 1
 | Linux | `Taskville` in the folder | On Ubuntu 23.10 and later it names two `sudo` commands to run once. They let the app make its own sandbox, and it never runs without one. There the folder's path must hold no space: Chromium cannot start its sandbox from such a folder, and the app says so |
 | macOS | Move `Taskville.app` to Applications, then open it | A build that came through a browser is refused until you allow it: System Settings, Privacy & Security, "Open Anyway". A build that you made on the same Mac is not. macOS runs a downloaded app that was not moved from a temporary copy, and the app then asks you to move it. Move it before you connect a project |
 
-What has been run: every step from the start to an answer, on Ubuntu, on Windows Server 2025 and on a Mac with Apple silicon, on GitHub's machines, with invented sessions. Intel Macs, Linux on ARM, Windows 10 or 11 on a person's own computer and a double click on a real desktop have not been tried.
+What has been run: every step from the start to an answer, on Ubuntu, on Windows Server 2025 and on a Mac with Apple silicon, on GitHub's machines, with invented sessions. On GitHub's Intel Mac everything but the drawn city was seen, because that machine cannot draw 3D. Linux on ARM, Windows 10 or 11 on a person's own computer and a double click on a real desktop have not been tried.
 
 ### On Windows
 
@@ -79,7 +79,7 @@ Linux:
 T="$HOME/Taskville-linux-x64"; taskville() { "$T/resources/node/bin/node" "$T/resources/app/engine/bin/taskville.js" "$@"; }
 ```
 
-macOS (this line has not been run on a Mac yet):
+macOS:
 
 ```sh
 T="/Applications/Taskville.app/Contents/Resources"; taskville() { "$T/node/bin/node" "$T/app/engine/bin/taskville.js" "$@"; }
