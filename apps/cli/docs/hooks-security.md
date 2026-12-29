@@ -37,6 +37,10 @@ The check proves that the engine we started is alive, not that the process liste
 - The engine can exit in the few milliseconds between the liveness check and the POST. This window is accepted.
 - A process of the same OS user can write its own `engine.json` (naming a live pid such as its own) and listen on the target port. The shim and helper run as that user and trust the same files they read the token from, so they cannot tell it from the engine.
 
+## Remaining limit: another account and the engine's port
+
+Claude Code's permission hook is an `http` hook: it posts to the engine's address without checking who listens there. Another account that takes the port while the engine is down can read that request and answer it. This is accepted for a computer with one user (#284).
+
 ## OTel helper output is cached
 
 Claude Code caches the helper's output and refreshes it periodically (debounced); it does not re-run the helper for every export. Two consequences:
@@ -68,7 +72,11 @@ What differs:
 - It never makes the home: a folder Node makes takes its parent's access list. Where the home was moved away, the hooks do nothing until the engine or the installer has made it again.
 - The installer checks the Node program before it names it in a hook: no other account may change the file, add to its folder, add folders beside its folder, or replace any folder above it. A hook does not repeat this check. Somebody who can replace that Node already runs what they like as you.
 - The installer makes the Taskville folder with its access list before anything goes into it, and refuses a home whose parent lets another account add folders: it could make the home anew after it was moved away, and the installed hooks would run what lies there. Uninstall the hooks before moving a home away.
-- A settings file with an access list of its own is not rewritten, and no backup copy of it is made: a new file would take the folder's list.
+- A new file takes its folder's access list. So a settings file is not rewritten, and no backup
+  copy of it is made, where it has a list or an entry of its own, or where its rewrite would open it
+  to more accounts.
+- A project can come from an archive with a `.git` file that points at a network share. `init` asks
+  Git for the project's folder, and Git itself then looks that share up.
 - `NODE_OPTIONS` in the agent's environment applies to the hook program, as to any Node program the agent starts.
 - `--otel` is refused: its helper is a shell script.
 
