@@ -30,8 +30,6 @@ export interface LayoutCard {
   readonly body?: Rect | undefined;
   /** The number drawn on the person who asks, under their feet: its card below goes under it. */
   readonly mark?: Rect | undefined;
-  /** The hand its person has raised: their own card's line may pass it. */
-  readonly hand?: Rect | undefined;
   /** Its person has arrived and stands still: a card far off may move to a better place. */
   readonly settle?: boolean | undefined;
   /** It has read wrong for a moment because of those who stand (`misread`): it may move. */
@@ -60,8 +58,8 @@ export interface LayoutRequest {
   readonly cards: readonly LayoutCard[];
   /** Every person's body: a card nearer to another of them than to its own reads as theirs. */
   readonly people?: readonly Rect[];
-  /** Every raised hand: a line over another's runs over them as much as over their body. */
-  readonly hands?: readonly Rect[];
+  /** A raised hand by the body it belongs to: a line over it runs over them as much. */
+  readonly hands?: ReadonlyMap<Rect, Rect>;
   /** Of those, the ones on their way: a card chosen anew keeps a few steps clear of them. */
   readonly walking?: readonly Rect[];
   /** The path ahead of everybody who walks, as it is drawn on the ground. */
@@ -433,12 +431,13 @@ function crowding({ request, rings }: Board, card: LayoutCard, box: Rect): boole
 }
 
 function runsOver({ request, rings }: Board, card: LayoutCard, line: Segment | undefined): boolean {
-  const { body, hand, pinned } = card;
+  const { body, pinned } = card;
   if (line === undefined || pinned === true) return false;
-  return (
-    rings.some(({ body: other }) => other !== body && crosses(line, other)) ||
-    request.hands?.some((other) => other !== hand && crosses(line, other)) === true
-  );
+  return rings.some(({ body: other }) => {
+    if (other === body) return false;
+    const hand = request.hands?.get(other);
+    return crosses(line, other) || (hand !== undefined && crosses(line, hand));
+  });
 }
 
 /**

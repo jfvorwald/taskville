@@ -286,7 +286,8 @@ function faults(openRequests: number) {
     const head = card.querySelector("bdi");
     const project = card.querySelectorAll("bdi")[1];
     if (desktop() && head && project) {
-      const a = head.getBoundingClientRect();
+      // The parts of a long name stand in the row by themselves.
+      const a = (head.lastElementChild ?? head).getBoundingClientRect();
       const b = project.getBoundingClientRect();
       if (b.top >= a.bottom - 1) clippedControls.push(`${id}: the project wraps under the name`);
     }
@@ -712,8 +713,12 @@ it("keeps the request numbers when the window crosses the desktop size and back"
   expect(numbers()).toEqual(kept);
 });
 
-/** Two agents of one name, told apart by the folder each works in. */
-function namesakes(name: string, folders: readonly string[]): FakeCityEngine {
+/** The app with two agents of one name, told apart by the folder each works in. */
+async function namesakes(
+  name: string,
+  folders: readonly string[],
+  size?: { width: number; height: number },
+): Promise<void> {
   const emit = eventLog("p");
   const events = folders.flatMap((folder, i) => {
     const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
@@ -728,14 +733,18 @@ function namesakes(name: string, folders: readonly string[]): FakeCityEngine {
   });
   const engine = new FakeCityEngine();
   engine.add("p", events);
-  return engine;
+  await appOn(engine, "p", size);
+  const shown = () => all("[data-card] bdi:first-of-type").map((one) => one.textContent ?? "");
+  await vi.waitFor(() => {
+    for (const folder of folders) expect(shown().some((one) => one.endsWith(folder))).toBe(true);
+  }, WAIT);
+  await frame();
 }
 
 it("keeps a long name on one row, shortened before the folder that tells it apart", async () => {
   const name = "Release preparation and regression sweep agent";
-  await appOn(namesakes(name, ["harbour-lights", "harbour-masts"]), "p");
-  await vi.waitFor(() => expect(cards()).toHaveLength(2), WAIT);
-  await frame();
+  await namesakes(name, ["harbour-lights", "harbour-masts"]);
+  expect(cards()).toHaveLength(2);
   for (const card of cards()) {
     const told = card.querySelector("bdi") as HTMLElement;
     const row = told.parentElement as HTMLElement;
@@ -758,9 +767,8 @@ it("keeps a long name on one row, shortened before the folder that tells it apar
 
 it("shows the end of a folder too long for its card, where two of a name differ", async () => {
   const folders = ["release-preparation-regression-a", "release-preparation-regression-b"];
-  await appOn(namesakes("Ada", folders), "p");
-  await vi.waitFor(() => expect(cards()).toHaveLength(2), WAIT);
-  await frame();
+  await namesakes("Ada", folders);
+  expect(cards()).toHaveLength(2);
   const ends = cards().map((card) => {
     const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
     const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
@@ -775,14 +783,27 @@ it("shows the end of a folder too long for its card, where two of a name differ"
   expect(ends.sort()).toEqual(["a", "b"]);
 });
 
+it("shows all of a long folder that has room, where only its start differs", async () => {
+  const folders = ["a/integration-regression-tests", "b/integration-regression-tests"];
+  // Another name than above: whoever was told apart once keeps their folder while the page lives.
+  await namesakes("Grace", folders);
+  expect(cards()).toHaveLength(2);
+  for (const card of cards()) {
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(folder.textContent?.trim()).toMatch(/^[ab]\/integration-regression-tests$/u);
+    expect(textWidth(folder)).toBeLessThanOrEqual(folder.getBoundingClientRect().width + 0.5);
+    expect(folder.getBoundingClientRect().right).toBeLessThan(card.getBoundingClientRect().right);
+  }
+});
+
 it("reads a long name whole in the list of a phone", async () => {
   const name = "Release preparation and regression sweep agent";
   const phone = { width: 390, height: 844 };
-  await appOn(namesakes(name, ["harbour-lights", "harbour-masts"]), "p", phone);
+  await namesakes(name, ["harbour-lights", "harbour-masts"], phone);
   const rows = () => [
     ...document.querySelectorAll<HTMLElement>('[data-testid="reading-list"] [data-card]'),
   ];
-  await vi.waitFor(() => expect(rows()).toHaveLength(2), WAIT);
+  expect(rows()).toHaveLength(2);
   for (const part of rows().flatMap((row) => [...row.querySelectorAll<HTMLElement>("bdi *")]))
     expect(part.scrollWidth, part.textContent ?? "").toBeLessThanOrEqual(part.clientWidth + 1);
 });

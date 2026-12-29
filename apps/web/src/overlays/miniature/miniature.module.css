@@ -234,17 +234,24 @@
   white-space: pre;
 }
 
-/* A long name is never narrower than a little of its start and its last word. */
+/* The parts of a long name stand in the row by themselves, so that they give way in turn: its start
+   down to a little of it, then the project, and only then its last word. That one loses its start:
+   two folders of one kind mostly differ at their end. */
 .layer > .card .name[data-long] {
-  display: grid;
-  grid-template-columns: minmax(1.5em, max-content) max-content;
-  min-width: auto;
+  display: contents;
 }
 
-/* Past this even the last word is cut, or the row would leave its card. It loses its start: two
-   folders of one kind differ at their end. */
+.layer > .card .name[data-long] > :first-child {
+  flex-shrink: 1000000;
+  min-width: 1.5em;
+}
+
+.layer > .card[data-long] .where {
+  flex-shrink: 1000;
+}
+
 .layer > .card .name[data-long] > :last-child:not(:only-child) {
-  max-width: 11em;
+  white-space: nowrap;
   direction: rtl;
 }
 

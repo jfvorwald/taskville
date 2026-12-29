@@ -1632,7 +1632,7 @@ describe("a card's line and another robot's raised hand", () => {
     viewport: VIEW,
     reserved: [...signs, own, other, hand],
     people: [own, other],
-    hands: [hand],
+    hands: new Map([[other, hand]]),
     cards: [{ id: "a", width: 232, height: 78, decision: true, body: own }],
   };
 
@@ -1643,10 +1643,9 @@ describe("a card's line and another robot's raised hand", () => {
 
   it("counts no hand against the card of whoever raises it", () => {
     const mine = palm(355, 640);
-    const asks = { ...request, hands: [mine], reserved: [...signs, own, other, mine] };
-    const cards = asks.cards.map((card) => ({ ...card, hand: mine }));
-    const at = (found: LayoutResult) => found.placed[0]?.left;
-    expect(at(layoutCards({ ...asks, cards }))).toBe(at(layoutCards({ ...asks, hands: [] })));
+    const asks = { ...request, reserved: [...signs, own, other, mine] };
+    const at = (hands: ReadonlyMap<Rect, Rect>) => layoutCards({ ...asks, hands }).placed[0]?.left;
+    expect(at(new Map([[own, mine]]))).toBe(at(new Map()));
   });
 });
 
@@ -1694,6 +1693,24 @@ describe("who reads wrong for a moment", () => {
 
   it("is nobody for one who only passes by", () => {
     expect([...read([on])]).toEqual([]);
+  });
+
+  it("is nobody for the raised hand of one who only passes by", () => {
+    // Below the line, with a hand that reaches into it.
+    const by = body(560, 480);
+    const hand = { left: 560, top: 330, right: 590, bottom: 398 };
+    const wrong = (walking: Rect[]) =>
+      misread({
+        viewport: VIEW,
+        reserved: [own, by, hand],
+        people: [own, by],
+        hands: new Map([[by, hand]]),
+        walking,
+        cards: [request],
+        previous: was,
+      });
+    expect([...wrong([])]).toEqual(["a"]);
+    expect([...wrong([by])]).toEqual([]);
   });
 
   const far = body(900, 500);

@@ -382,7 +382,6 @@ export function Miniature({
           decision: card.request !== undefined,
           body: people.get(card.agentId)?.body,
           mark: marks.get(card.agentId),
-          hand: people.get(card.agentId)?.palm,
           settle,
           held: !free,
           back: free && stands && clock - (apart.current.get(card.key) ?? Infinity) >= AWAY_MS,
@@ -393,7 +392,9 @@ export function Miniature({
       viewport,
       reserved,
       people: [...people.values()].map(({ body }) => body),
-      hands: [...people.values()].flatMap(({ palm }) => palm ?? []),
+      hands: new Map(
+        [...people.values()].flatMap(({ body, palm }) => (palm ? [[body, palm]] : [])),
+      ),
       walking,
       ways: ways(anchors),
       doors: land.current.doors,
