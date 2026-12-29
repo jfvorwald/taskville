@@ -84,7 +84,7 @@ function pidAlive(pid: number): boolean {
  */
 export function discover(io: Io, home: string): string | Refused | undefined {
   try {
-    const text = recordText(home);
+    const text = recordText(home, undefined, io.checkWindows);
     if (typeof text !== "string") return text;
     const record: unknown = JSON.parse(text);
     if (typeof record !== "object" || record === null || Array.isArray(record)) return undefined;

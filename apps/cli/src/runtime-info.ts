@@ -4,6 +4,12 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { engineProof, PROOF_BYTES } from "@taskville/engine/src/auth/proof.ts";
+import {
+  privateHomeProblem,
+  type RunPowerShell,
+  runPowerShell,
+  wayProblem,
+} from "@taskville/engine/src/config/private-files.ts";
 import { privateDirProblem } from "./commands/install-files.ts";
 
 /** `<home>/engine.json`: the running engine's address, for the next `start` to find. */
@@ -109,10 +115,11 @@ const RECORD_LIMIT = 65_536;
 export function recordText(
   home: string,
   platform: NodeJS.Platform = process.platform,
+  run: RunPowerShell = runPowerShell,
 ): string | Refused | undefined {
   const path = join(home, RUNTIME_FILE);
   try {
-    return checkedText(home, path, platform);
+    return platform === "win32" ? checkedOnWindows(home, path, run) : checkedText(home, path);
   } catch (error) {
     // Only what is not there is absent: what cannot be looked at may name anything.
     const { code } = error as NodeJS.ErrnoException;
@@ -120,10 +127,24 @@ export function recordText(
   }
 }
 
+/**
+ * `recordText` on Windows, where no owner or mode says who may change it (M13.02): the home's access
+ * check, made once in a run and only where something is recorded. The rules of the way are looked at
+ * each time, for a home that was moved since the command line settled it.
+ */
+function checkedOnWindows(home: string, path: string, run: RunPowerShell): string | Refused {
+  const away = wayProblem(home, run);
+  if (away !== undefined) return { refused: away };
+  if (lstatSync(home).isSymbolicLink()) return { refused: `${home} is a link; refusing to use it` };
+  const found = lstatSync(path);
+  const problem = privateHomeProblem(home, { platform: "win32", run });
+  if (problem !== undefined) return { refused: problem };
+  if (!found.isFile()) return { refused: `${path} is not a plain file; refusing to use it` };
+  return found.size > RECORD_LIMIT ? "" : readFileSync(path, "utf8");
+}
+
 /** `recordText`, throwing where the file system does. */
-function checkedText(home: string, path: string, platform: NodeJS.Platform): string | Refused {
-  // Windows has no owner or mode to read here: its own check belongs in this branch (M13.02).
-  if (platform === "win32") return readFileSync(path, "utf8");
+function checkedText(home: string, path: string): string | Refused {
   const uid = process.getuid?.();
   const dir = lstatSync(home);
   const problem = privateDirProblem(home, dir, uid);
@@ -242,7 +263,8 @@ export async function liveEngine(
 ): Promise<
   { origin: string; keyListener: boolean | undefined; proven: boolean } | Refused | undefined
 > {
-  const record = readRecord(home, platform);
+  // `platform` is for the process's rule alone: the record is read by the rule of this computer.
+  const record = readRecord(home);
   if (record === undefined || "refused" in record) return record;
   if (!processRuns(record.pid, platform)) return undefined;
   const { origin, pid, keyListener, proof } = record;
