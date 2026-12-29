@@ -23,6 +23,8 @@ describe("keys", () => {
     ["[G1] Review gate G1", null],
     ["Status: fold in M1.05", null],
     ["Decision: project registry", null],
+    ["M11.42: Cards stay near their robots", "M11.42"],
+    ["M11.42 \u00b7 fix(M11.42): cards stay by their own robots", "M11.42"],
     ["M1.05 without brackets", null],
   ])("ticketKeyOf(%j) is %j", (title, key) => {
     expect(ticketKeyOf(title)).toBe(key);
