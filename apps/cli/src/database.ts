@@ -143,7 +143,9 @@ function look(home: string, file: string, kind: Kind): Trouble | undefined {
     journal = (lstatSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0;
     const db = new DatabaseSync(`${pathToFileURL(file).href}?immutable=1`, { readOnly: true });
     try {
-      if (db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get() === undefined) return undefined;
+      // One without a table is new, unless its header says that there were some.
+      const empty = db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get() === undefined;
+      if (empty && kind === MAIN) return undefined;
       const version = Number(Object.values(db.prepare(kind.version).get() ?? {})[0] ?? 0);
       if (version > kind.latest) return newer(home, file, kind, version);
       if (journal) return undefined;

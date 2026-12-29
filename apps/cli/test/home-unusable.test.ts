@@ -9,11 +9,21 @@ import { run as main } from "../src/main.ts";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
 
 /** While set, the names file cannot be written: the disk is full. */
-const disk = vi.hoisted(() => ({ full: false, forLocks: false, forTokens: false }));
+const disk = vi.hoisted(() => ({ full: false, forLocks: false, forTokens: false, shut: false }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
     ...fs,
+    // As an access list on Windows can: the file is seen and asked about, and cannot be read.
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      if (disk.shut && String(args[0]).endsWith("watch.lock")) {
+        throw Object.assign(new Error("EACCES: permission denied, open"), {
+          code: "EACCES",
+          path: String(args[0]),
+        });
+      }
+      return fs.openSync(...args);
+    },
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       // As a full disk fails a write to an open file: with a code, and no path.
       const lock = typeof args[0] === "number" && args[1] === `${process.pid}`;
@@ -189,6 +199,20 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     expect(result.stderr).toContain(lock);
     expect(result.stderr).toContain("Cannot tell whether this computer is shared");
     expect(result.stderr).toContain("permission denied");
+  });
+
+  it("is not said by `watch status` to be sharing nothing, where only the reading is refused", async () => {
+    const home = folder("home", 0o700);
+    const lock = join(home, "watch.lock");
+    writeFileSync(lock, `${process.pid}`, { mode: 0o600 });
+    disk.shut = true;
+    const result = await cli(["watch", "status", "--home", home], { cwd: dir.path }).finally(() => {
+      disk.shut = false;
+    });
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Cannot tell whether this computer is shared");
+    expect(result.stderr).toContain(lock);
   });
 
   // On Windows a link may name a share, and a look at what it leads to signs in there.

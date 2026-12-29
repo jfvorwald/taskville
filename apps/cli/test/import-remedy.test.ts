@@ -276,12 +276,14 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
   });
 
   // A command is pasted into PowerShell or the Command Prompt, and nothing says which. To the
-  // second an apostrophe quotes nothing, so `&` ends the command and starts what follows it.
+  // second an apostrophe quotes nothing: a space then splits the path, and `&` starts what follows.
   it.each([
     ["an ampersand", "one & echo two", undefined],
     ["a percent sign", "one %OS% two", undefined],
     ["a caret", "one ^ two", undefined],
-    ["a space and other letters", "my répo (1)", "'"],
+    ["a space and other letters", "my répo (1)", '"'],
+    ["an apostrophe", "it's mine", '"'],
+    ["a dollar sign", "one $HOME two", undefined],
   ])(
     "on Windows prints a command for a name with %s only where both shells take it",
     async (_, name, quote) => {

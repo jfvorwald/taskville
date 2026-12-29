@@ -10,7 +10,6 @@ import { parseCommand, printJson, visible } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { shellWord } from "../watch/keep/format.ts";
 import { freeId } from "./init.ts";
-import { powershellQuote } from "./install-settings.ts";
 
 const USAGE = "taskville import git|transcripts [--project <id>] [--root <path>] [--json]";
 const KINDS = ["git", "transcripts"];
@@ -114,17 +113,18 @@ const flag = (name: string, value: string): string[] =>
   value.startsWith("-") ? [`--${name}=${value}`] : [`--${name}`, value];
 
 /**
- * What PowerShell and the Command Prompt both leave alone in a quoted word. To the second an
- * apostrophe quotes nothing: `&`, `|`, `<`, `>`, `^` and `%` act there.
+ * What PowerShell and the Command Prompt both leave alone between double quotes, which are the
+ * only ones that both know. `%` acts there in the second, `$` and a backtick in the first.
  */
 const BOTH_SHELLS = /^[\p{L}\p{N}\p{M} ._:@+=,~#'()[\]{}\\/-]*$/u;
+
+/** A word of `BOTH_SHELLS` as both take it. A backslash before the closing quote is doubled. */
+export const windowsWord = (word: string): string =>
+  /^[A-Za-z0-9+=:.\\/_-]+$/.test(word) ? word : `"${word.replace(/\\+$/, "$&$&")}"`;
 
 /** A command on a line of its own, as it can be pasted. */
 function command({ io, values }: Asked, words: string[]): string {
   const windows = (io.platform ?? process.platform) === "win32";
-  const quote = windows
-    ? (word: string) => (/^[A-Za-z0-9@+=:.\\/_-]+$/.test(word) ? word : powershellQuote(word))
-    : shellWord;
   const given = (["home", "url"] as const).flatMap((name) => {
     const value = values[name];
     return typeof value === "string" ? flag(name, value) : [];
@@ -135,7 +135,7 @@ function command({ io, values }: Asked, words: string[]): string {
     (word) => visible(word) !== word || (windows && !BOTH_SHELLS.test(word)),
   );
   if (odd !== undefined) throw new Unpasteable(odd);
-  return `  taskville ${all.map(quote).join(" ")}`;
+  return `  taskville ${all.map(windows ? windowsWord : shellWord).join(" ")}`;
 }
 
 /** The message, or where a command in it cannot be pasted safely, `why` and no command. */

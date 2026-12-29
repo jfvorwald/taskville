@@ -213,6 +213,17 @@ describe("start", () => {
     expect(await projects()).toEqual(["kept", "unsorted"]);
   });
 
+  it.each([
+    [1, "is damaged"],
+    [9, "was written by a newer Taskville"],
+  ])("names that one where it says version %i and holds no table", async (version, what) => {
+    rmSync(evidence);
+    change(evidence, `PRAGMA user_version = ${version}`);
+    expect((await start()).stderr).toContain(`${evidence} ${what}`);
+    expect((await run(["status", "--project", "kept"])).stderr).toContain(`${evidence} ${what}`);
+    expect((await run(["doctor"])).stdout).toContain(`${evidence} ${what}`);
+  });
+
   it("names that one too where it is of a newer Taskville", async () => {
     change(evidence, "PRAGMA user_version = 9");
     const result = await start();

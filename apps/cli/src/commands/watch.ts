@@ -5,10 +5,11 @@
 
 import { randomUUID } from "node:crypto";
 import {
-  accessSync,
+  closeSync,
   constants,
   existsSync,
   lstatSync,
+  openSync,
   realpathSync,
   rmSync,
   statSync,
@@ -173,7 +174,10 @@ function unlookable(home: string): string | undefined {
   const lock = join(home, WATCH_LOCK_FILE);
   try {
     // What a link leads to is not looked at: on Windows that may be a share.
-    if (lstatSync(lock).isFile()) accessSync(lock, constants.R_OK);
+    if (!lstatSync(lock).isFile()) return undefined;
+    // Opened as whoever reads it does: an access list on Windows can refuse that alone.
+    const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = constants;
+    closeSync(openSync(lock, O_RDONLY | O_NOFOLLOW | O_NONBLOCK));
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code !== "ENOENT") {
