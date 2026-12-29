@@ -233,9 +233,12 @@ describe("NUL framing", () => {
 
 describe("bounded sourceId", () => {
   it("imports a repository whose realpath is over 196 characters, with the watcher's sourceId", async () => {
-    // Over 196 characters. Windows starts no program in a folder over about 260.
-    const two = join(dir, "d".repeat(70), "e".repeat(70));
-    const deep = process.platform === "win32" ? two : join(two, "f".repeat(70));
+    // Over 196 characters. Git on Windows writes no file over about 260 unless told to, so the
+    // root is 200 long there.
+    const deep =
+      process.platform === "win32"
+        ? join(dir, "d".repeat(200 - dir.length - "//repo".length))
+        : join(dir, "d".repeat(70), "e".repeat(70), "f".repeat(70));
     const root = initRepo(deep, "repo");
     const real = realpathSync(root);
     expect(real.length).toBeGreaterThan(196);

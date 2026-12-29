@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cli, FIXTURES, freePort, GOLDEN, startServe, tempDir } from "./helpers.ts";
 
@@ -83,7 +83,8 @@ describe("serve, projects, ingest, status, requests, follow, unpair", () => {
   it("lists projects, Unsorted always included, roots resolved to absolute paths", async () => {
     const list = await at("project", "list");
     expect(list.code).toBe(0);
-    expect(list.stdout).toMatch(/^demo\tDemo\t\/.+\t1$/m);
+    const demo = /^demo\tDemo\t(.+)\t1$/m.exec(list.stdout);
+    expect(isAbsolute(demo?.[1] ?? "")).toBe(true);
     expect(list.stdout).toMatch(/^unsorted\tUnsorted\t-\t1$/m);
     const json = JSON.parse((await at("project", "list", "--json")).stdout) as {
       projects: { id: string }[];
@@ -344,7 +345,8 @@ describe("projects from the config file", () => {
       () => new Date("2026-10-30T09:00:00Z"),
     );
     const list = await cli(["project", "list", "--home", home.path, "--url", serve.url]);
-    expect(list.stdout).toMatch(/^cfg\tConfigured\t\/repo\/cfg\t1$/m);
+    // The root as this system writes it.
+    expect(list.stdout.split("\n")).toContain(`cfg\tConfigured\t${resolve("/repo/cfg")}\t1`);
     expect(await serve.stop()).toBe(0);
     expect(readFileSync(config, "utf8")).toBe(text);
     home.remove();

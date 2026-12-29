@@ -235,7 +235,8 @@ describe("importers wired into serve (M8.11)", () => {
     expect(finished.map((e) => e.payload.toolCallId)).toContain(LIVE_AND_ARCHIVE_CALL);
   }, 60_000);
 
-  describe("archive evidence over HTTP", () => {
+  // The live body comes through the `sh` shim; the hooks on Windows are a Node program.
+  describe.skipIf(process.platform === "win32")("archive evidence over HTTP", () => {
     let archiveId = "";
     const evidenceUrl = (callId: string, archive?: string) =>
       `/v1/evidence/${evidenceId(PROJECT, callId, "output")}${
