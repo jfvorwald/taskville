@@ -14,8 +14,14 @@ export interface Probes {
   answers(origin: string): Promise<boolean>;
 }
 
-/** Show a running engine the app knows, ask for the link of one it does not, or start one. */
-export type Choice = ({ kind: "show" } & Chosen) | { kind: "ask" } | { kind: "start" };
+/**
+ * Show a running engine the app knows (`recorded`: from the home's record), ask for the link of
+ * one it does not, or start one.
+ */
+export type Choice =
+  | ({ kind: "show"; recorded: boolean } & Chosen)
+  | { kind: "ask" }
+  | { kind: "start" };
 
 /**
  * Which engine. Only the home's record and a link the person gave vouch for an address: whatever
@@ -23,9 +29,9 @@ export type Choice = ({ kind: "show" } & Chosen) | { kind: "ask" } | { kind: "st
  */
 export async function chooseEngine(probes: Probes): Promise<Choice> {
   const recorded = await probes.recorded();
-  if (recorded !== undefined) return { kind: "show", ...recorded };
+  if (recorded !== undefined) return { kind: "show", recorded: true, ...recorded };
   if (probes.remembered !== undefined && (await probes.answers(probes.remembered))) {
-    return { kind: "show", origin: probes.remembered };
+    return { kind: "show", recorded: false, origin: probes.remembered };
   }
   return { kind: (await probes.answers(probes.fallback)) ? "ask" : "start" };
 }

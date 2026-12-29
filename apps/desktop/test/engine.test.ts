@@ -82,7 +82,7 @@ describe("chooseEngine", () => {
 
   it("takes the recorded engine first and asks nobody else", async () => {
     expect(await choose({ record: true, answering: [remembered, fallback] })).toEqual({
-      chosen: { kind: "show", ...record },
+      chosen: { kind: "show", recorded: true, ...record },
       asked: [],
     });
   });
@@ -90,6 +90,7 @@ describe("chooseEngine", () => {
   it("then the one whose link was given before, if it answers", async () => {
     expect((await choose({ answering: [remembered, fallback] })).chosen).toEqual({
       kind: "show",
+      recorded: false,
       origin: remembered,
     });
   });

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import {
   answering,
   cleanUp,
   cli,
+  ENGINE_RUNS,
   filesHolding,
   folder,
   freePort,
@@ -39,200 +40,232 @@ async function expectCodeNowhere(app: App, code: string, dirs: string[]): Promis
 const codeIn = (urls: string[]) => urls.map((url) => /#pair=([\w-]+)/.exec(url)?.[1]).find(Boolean);
 
 describe("with no engine running", () => {
-  it("starts one, pairs once, keeps the link to itself and ends it with itself", async () => {
-    const home = folder("home");
-    const profile = folder("profile");
-    const port = await freePort();
-    const origin = `http://127.0.0.1:${port}`;
-
-    const netLog = join(folder("net"), "log.json");
-    const first = await startApp({
-      home,
-      port,
-      profile,
-      switches: [`--log-net-log=${netLog}`],
+  it.runIf(!ENGINE_RUNS)("says that no engine runs on Windows itself", async () => {
+    const app = await startApp({
+      home: folder("home"),
+      port: await freePort(),
+      profile: folder("profile"),
     });
-    await first.city(origin);
-    expect(pairings(home)).toBe(1);
-    const code = codeIn((await first.seen()).urls) as string;
-    expect(code).toHaveLength(43);
-    await expectCodeNowhere(first, code, [home, profile]);
-
-    // A second start gives way to the first, and says so: what it asked for is not done.
-    const second = await startAgain({ home: folder("other"), port, profile });
-    expect(second.code).toBe(0);
-    expect(second.said).toMatch(/running already.*--home or --port/);
-    expect(first.app.windows()).toHaveLength(1);
-
-    // The engine dies: the window says so and starts it again, and the pairing still holds.
-    const killed = record(home)?.pid as number;
-    process.kill(killed, "SIGKILL");
-    const stopped = await first.ownPage("stopped");
-    await stopped.getByRole("button", { name: "Start it again" }).click();
-    await first.city(origin);
-    expect(record(home)?.pid).not.toBe(killed);
-    expect(pairings(home)).toBe(1);
-
-    // The pairing is ended: the app restarts its engine and pairs again by itself.
-    const before = record(home)?.pid as number;
-    cli(["unpair", "--home", home]);
-    await until("a new engine", () => (record(home)?.pid ?? before) !== before);
-    await first.city(origin);
-    expect(pairings(home)).toBe(1);
-
-    // The engine ends in its own time: it is not the app's five seconds that ends it.
-    const quitting = Date.now();
-    await first.close();
-    expect(Date.now() - quitting).toBeLessThan(4000);
-    await until("the engine to end", async () => !(await answering(origin)));
-    expect(record(home)).toBeUndefined();
-    // Nothing but this computer was asked for anything: no dictionary, no other host.
-    const hosts = [...readFileSync(netLog, "utf8").matchAll(/"url":"[a-z]+:\/\/([^/:"]+)/g)];
-    expect([...new Set(hosts.map((found) => found[1]))]).toEqual(["127.0.0.1"]);
-
-    // A restart of the app: a new engine, the same pairing, no second one.
-    const again = await startApp({ home, port, profile });
-    await again.city(origin);
-    expect(pairings(home)).toBe(1);
-
-    // Even an app that is killed takes its engine with it.
-    const engine = record(home)?.pid as number;
-    again.app.process().kill("SIGKILL");
-    await until("the engine to die", async () => !(await answering(origin)));
-    expect(() => process.kill(engine, 0)).toThrow();
-  });
-
-  it("ends cleanly on Ctrl-C in the terminal it was started from", async () => {
-    const home = folder("home");
-    const port = await freePort();
-    const profile = folder("profile");
-    // Not one of the app's options: it does not get to Chromium this way.
-    const terminal = startFromTerminal({ home, port, profile }, ["--remote-debugging-port=0"]);
-    await until("the app to pair", () => pairings(home) === 1);
-    const electron = processList()
-      .split("\n")
-      .filter((line) => line.includes(profile));
-    expect(electron.join("\n")).toContain("--home");
-    expect(electron.join("\n")).not.toContain("remote-debugging");
-    await new Promise((done) => setTimeout(done, 1000));
-    expect(record(home)).toBeDefined();
-    await terminal.ctrlC();
-    await until("the engine to end", async () => !(await answering(`http://127.0.0.1:${port}`)));
-    await until("its record to go", () => record(home) === undefined, 5000);
-  });
-
-  it("says in one sentence why it could not start one, and tries again", async () => {
-    const other = createServer((_request, response) => response.end("something else"));
-    await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
-    const { port } = other.address() as AddressInfo;
-    const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
     const failed = await app.ownPage("failed");
-    await expect
-      .poll(() => failed.locator("#body").textContent())
-      .toBe(`Port ${port} is already in use by another program; pick a free one with --port.`);
-    expect(await failed.getByLabel("Pairing link").isVisible()).toBe(true);
-    await new Promise((done) => other.close(done));
-    await failed.getByRole("button", { name: "Try to start it again" }).click();
-    await app.city(`http://127.0.0.1:${port}`);
+    expect(await failed.locator("#body").textContent()).toMatch(/inside WSL2/);
     await app.close();
   });
+
+  it.skipIf(!ENGINE_RUNS)(
+    "starts one, pairs once, keeps the link to itself and ends it with itself",
+    async () => {
+      const home = folder("home");
+      const profile = folder("profile");
+      const port = await freePort();
+      const origin = `http://127.0.0.1:${port}`;
+
+      const netLog = join(folder("net"), "log.json");
+      // A record that is not as an engine writes one: no record, and nothing to trip on.
+      writeFileSync(
+        join(home, "engine.json"),
+        JSON.stringify({ url: origin, pid: process.pid, startedAt: { toString: null } }),
+      );
+      const first = await startApp({
+        home,
+        port,
+        profile,
+        switches: [`--log-net-log=${netLog}`],
+      });
+      await first.city(origin);
+      expect(pairings(home)).toBe(1);
+      const code = codeIn((await first.seen()).urls) as string;
+      expect(code).toHaveLength(43);
+      await expectCodeNowhere(first, code, [home, profile]);
+
+      // A second start gives way to the first, and says so: what it asked for is not done.
+      const second = await startAgain({ home: folder("other"), port, profile });
+      expect(second.code).toBe(0);
+      expect(second.said).toMatch(/running already.*--home or --port/);
+      expect(first.app.windows()).toHaveLength(1);
+
+      // The engine dies: the window says so and starts it again, and the pairing still holds.
+      const killed = record(home)?.pid as number;
+      process.kill(killed, "SIGKILL");
+      const stopped = await first.ownPage("stopped");
+      await stopped.getByRole("button", { name: "Start it again" }).click();
+      await first.city(origin);
+      expect(record(home)?.pid).not.toBe(killed);
+      expect(pairings(home)).toBe(1);
+
+      // The pairing is ended: the app restarts its engine and pairs again by itself.
+      const before = record(home)?.pid as number;
+      cli(["unpair", "--home", home]);
+      await until("a new engine", () => (record(home)?.pid ?? before) !== before);
+      await first.city(origin);
+      expect(pairings(home)).toBe(1);
+
+      // The engine ends in its own time: it is not the app's five seconds that ends it.
+      const quitting = Date.now();
+      await first.close();
+      expect(Date.now() - quitting).toBeLessThan(4000);
+      await until("the engine to end", async () => !(await answering(origin)));
+      expect(record(home)).toBeUndefined();
+      // Nothing but this computer was asked for anything: no dictionary, no other host.
+      const hosts = [...readFileSync(netLog, "utf8").matchAll(/"url":"[a-z]+:\/\/([^/:"]+)/g)];
+      expect([...new Set(hosts.map((found) => found[1]))]).toEqual(["127.0.0.1"]);
+
+      // A restart of the app: a new engine, the same pairing, no second one.
+      const again = await startApp({ home, port, profile });
+      await again.city(origin);
+      expect(pairings(home)).toBe(1);
+
+      // Even an app that is killed takes its engine with it.
+      const engine = record(home)?.pid as number;
+      again.app.process().kill("SIGKILL");
+      await until("the engine to die", async () => !(await answering(origin)));
+      expect(() => process.kill(engine, 0)).toThrow();
+    },
+  );
+
+  // A terminal's Ctrl-C is a signal to a process group, and the test's stand-in is a shell script.
+  it.skipIf(!ENGINE_RUNS)(
+    "ends cleanly on Ctrl-C in the terminal it was started from",
+    async () => {
+      const home = folder("home");
+      const port = await freePort();
+      const profile = folder("profile");
+      // Not one of the app's options: it does not get to Chromium this way.
+      const terminal = startFromTerminal({ home, port, profile }, ["--remote-debugging-port=0"]);
+      await until("the app to pair", () => pairings(home) === 1);
+      const electron = processList()
+        .split("\n")
+        .filter((line) => line.includes(profile));
+      expect(electron.join("\n")).toContain("--home");
+      expect(electron.join("\n")).not.toContain("remote-debugging");
+      await new Promise((done) => setTimeout(done, 1000));
+      expect(record(home)).toBeDefined();
+      await terminal.ctrlC();
+      await until("the engine to end", async () => !(await answering(`http://127.0.0.1:${port}`)));
+      await until("its record to go", () => record(home) === undefined, 5000);
+    },
+  );
+
+  it.skipIf(!ENGINE_RUNS)(
+    "says in one sentence why it could not start one, and tries again",
+    async () => {
+      const other = createServer((_request, response) => response.end("something else"));
+      await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
+      const { port } = other.address() as AddressInfo;
+      const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
+      const failed = await app.ownPage("failed");
+      await expect
+        .poll(() => failed.locator("#body").textContent())
+        .toBe(`Port ${port} is already in use by another program; pick a free one with --port.`);
+      expect(await failed.getByLabel("Pairing link").isVisible()).toBe(true);
+      await new Promise((done) => other.close(done));
+      await failed.getByRole("button", { name: "Try to start it again" }).click();
+      await app.city(`http://127.0.0.1:${port}`);
+      await app.close();
+    },
+  );
 });
 
 describe("with an engine that is running", () => {
-  it("asks for its link once, refuses a wrong one, and never stops that engine", async () => {
-    const home = folder("home");
-    const profile = folder("profile");
-    const port = await freePort();
-    let engine = await serve(home, port);
-    const launch = { home, port, profile };
+  it.skipIf(!ENGINE_RUNS)(
+    "asks for its link once, refuses a wrong one, and never stops that engine",
+    async () => {
+      const home = folder("home");
+      const profile = folder("profile");
+      const port = await freePort();
+      let engine = await serve(home, port);
+      const launch = { home, port, profile };
 
-    const app = await startApp(launch);
-    const ask = await app.ownPage("ask");
-    await ask.setViewportSize({ width: 480, height: 360 });
-    const give = async (text: string) => {
-      await ask.getByLabel("Pairing link").fill(text);
+      const app = await startApp(launch);
+      const ask = await app.ownPage("ask");
+      await ask.setViewportSize({ width: 480, height: 360 });
+      const give = async (text: string) => {
+        await ask.getByLabel("Pairing link").fill(text);
+        await ask.getByLabel("Pairing link").press("Enter");
+      };
+      const says = (text: RegExp) =>
+        expect.poll(() => ask.getByRole("alert").textContent()).toMatch(text);
+      await give("open sesame");
+      await says(/not a pairing link/);
+      await give(`http://127.0.0.1:${await freePort()}/#pair=abc`);
+      await says(/Nothing answers/);
+      await give(`${engine.origin}/#pair=never-issued`);
+      await says(/not accepted/);
+      expect(pairings(home)).toBe(0);
+      // Only the app's page has a bridge, and that is all of it.
+      expect(
+        await ask.evaluate(() => Object.keys((window as never as { taskville: object }).taskville)),
+      ).toEqual(["link", "retry"]);
+
+      // `localhost` is taken as 127.0.0.1, where the engine listens.
+      await give(engine.link.replace("127.0.0.1", "localhost"));
+      await app.city(engine.origin);
+      expect(readFileSync(join(profile, "taskville-desktop.json"), "utf8")).not.toContain(
+        "localhost",
+      );
+      expect(pairings(home)).toBe(1);
+      const code = codeIn([engine.link]) as string;
+      await expectCodeNowhere(app, code, [profile]);
+
+      // The engine restarts under the window: nothing is asked, nothing is added.
+      await engine.stop();
+      engine = await serve(home, port);
+      await app.city(engine.origin);
+      expect(pairings(home)).toBe(1);
+
+      await app.close();
+      expect(await answering(engine.origin)).toBe(true);
+
+      // A restart of the app: still paired.
+      const again = await startApp(launch);
+      await again.city(engine.origin);
+      expect(pairings(home)).toBe(1);
+
+      // Revoked: it cannot mint a link for an engine that is not its own, so it asks.
+      cli(["unpair", "--home", home]);
+      const revoked = await again.ownPage("revoked");
+      // This engine has no terminal that reads keys, and the page does not say to press one.
+      expect(await revoked.locator("#where").textContent()).toMatch(/^Restart Taskville/);
+      await engine.stop();
+      engine = await serve(home, port);
+      await revoked.getByLabel("Pairing link").fill(engine.link);
+      await revoked.getByRole("button", { name: "Connect" }).click();
+      await again.city(engine.origin);
+      expect(pairings(home)).toBe(1);
+      await again.close();
+      await engine.stop();
+    },
+  );
+
+  it.skipIf(!ENGINE_RUNS)(
+    "needs only the link where there is no record of the engine, and remembers it",
+    async () => {
+      // As on Windows, watching an engine inside WSL2: another home, or none.
+      const engine = await serve(folder("home"), await freePort());
+      const home = folder("home");
+      const profile = folder("profile");
+      const port = Number(new URL(engine.origin).port);
+      const app = await startApp({ home, port, profile });
+      const ask = await app.ownPage("ask");
+      await ask.getByLabel("Pairing link").fill(engine.link);
       await ask.getByLabel("Pairing link").press("Enter");
-    };
-    const says = (text: RegExp) =>
-      expect.poll(() => ask.getByRole("alert").textContent()).toMatch(text);
-    await give("open sesame");
-    await says(/not a pairing link/);
-    await give(`http://127.0.0.1:${await freePort()}/#pair=abc`);
-    await says(/Nothing answers/);
-    await give(`${engine.origin}/#pair=never-issued`);
-    await says(/not accepted/);
-    expect(pairings(home)).toBe(0);
-    // Only the app's page has a bridge, and that is all of it.
-    expect(
-      await ask.evaluate(() => Object.keys((window as never as { taskville: object }).taskville)),
-    ).toEqual(["link", "retry"]);
+      await app.city(engine.origin);
+      await app.app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setBounds({ x: 40, y: 50, width: 700, height: 500 });
+      });
+      await app.close();
 
-    // `localhost` is taken as 127.0.0.1, where the engine listens.
-    await give(engine.link.replace("127.0.0.1", "localhost"));
-    await app.city(engine.origin);
-    expect(readFileSync(join(profile, "taskville-desktop.json"), "utf8")).not.toContain(
-      "localhost",
-    );
-    expect(pairings(home)).toBe(1);
-    const code = codeIn([engine.link]) as string;
-    await expectCodeNowhere(app, code, [profile]);
-
-    // The engine restarts under the window: nothing is asked, nothing is added.
-    await engine.stop();
-    engine = await serve(home, port);
-    await app.city(engine.origin);
-    expect(pairings(home)).toBe(1);
-
-    await app.close();
-    expect(await answering(engine.origin)).toBe(true);
-
-    // A restart of the app: still paired.
-    const again = await startApp(launch);
-    await again.city(engine.origin);
-    expect(pairings(home)).toBe(1);
-
-    // Revoked: it cannot mint a link for an engine that is not its own, so it asks.
-    cli(["unpair", "--home", home]);
-    const revoked = await again.ownPage("revoked");
-    // This engine has no terminal that reads keys, and the page does not say to press one.
-    expect(await revoked.locator("#where").textContent()).toMatch(/^Restart Taskville/);
-    await engine.stop();
-    engine = await serve(home, port);
-    await revoked.getByLabel("Pairing link").fill(engine.link);
-    await revoked.getByRole("button", { name: "Connect" }).click();
-    await again.city(engine.origin);
-    expect(pairings(home)).toBe(1);
-    await again.close();
-    await engine.stop();
-  });
-
-  it("needs only the link where there is no record of the engine, and remembers it", async () => {
-    // As on Windows, watching an engine inside WSL2: another home, or none.
-    const engine = await serve(folder("home"), await freePort());
-    const home = folder("home");
-    const profile = folder("profile");
-    const port = Number(new URL(engine.origin).port);
-    const app = await startApp({ home, port, profile });
-    const ask = await app.ownPage("ask");
-    await ask.getByLabel("Pairing link").fill(engine.link);
-    await ask.getByLabel("Pairing link").press("Enter");
-    await app.city(engine.origin);
-    await app.app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.setBounds({ x: 40, y: 50, width: 700, height: 500 });
-    });
-    await app.close();
-
-    // The default port now has nothing: the app goes by the link it was given, where it was.
-    const again = await startApp({ home, port: await freePort(), profile });
-    await again.city(engine.origin);
-    expect(
-      await again.app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0]?.getBounds(),
-      ),
-    ).toEqual({ x: 40, y: 50, width: 700, height: 500 });
-    await again.close();
-    await engine.stop();
-  });
+      // The default port now has nothing: the app goes by the link it was given, where it was.
+      const again = await startApp({ home, port: await freePort(), profile });
+      await again.city(engine.origin);
+      expect(
+        await again.app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]?.getBounds(),
+        ),
+      ).toEqual({ x: 40, y: 50, width: 700, height: 500 });
+      await again.close();
+      await engine.stop();
+    },
+  );
 });
 
 describe("an engine that this home records", () => {
@@ -244,7 +277,7 @@ describe("an engine that this home records", () => {
 
   // Once that engine stops, its record goes; a saved address would outlive it, and the app would
   // load whoever takes the port, with the pairing it keeps.
-  it("is not remembered by the address of a link", async () => {
+  it.skipIf(!ENGINE_RUNS)("is not remembered by the address of a link", async () => {
     const home = folder("home");
     const profile = folder("profile");
     const settings = join(profile, "taskville-desktop.json");
@@ -274,42 +307,169 @@ describe("an engine that this home records", () => {
     await other.close();
   });
 
-  it("gets nothing more from its page once it stops, and the page comes back with it", async () => {
+  it.skipIf(!ENGINE_RUNS)(
+    "gets nothing more from its page once it stops, and the page comes back with it",
+    async () => {
+      const home = folder("home");
+      const port = await freePort();
+      let engine = await serve(home, port);
+      const app = await startApp({ home, port, profile: folder("profile") });
+      await paste(app, engine.link);
+      const page = await app.city(engine.origin);
+      await engine.stop();
+
+      // Another program takes the port, while the page goes on trying.
+      const other = await impostor(undefined, port);
+      const sessions: unknown[] = [];
+      other.server.on("request", (request) =>
+        sessions.push(request.headers["x-taskville-session"]),
+      );
+      const tried: string[] = [];
+      page.on("request", (request) => tried.push(request.url()));
+      await until("the page to try again", () => tried.length > 0, 60_000);
+      await new Promise((done) => setTimeout(done, 3000));
+      expect(sessions).toEqual([]);
+      expect(other.asked).toEqual([]);
+      await other.close();
+
+      const back = page.waitForResponse(
+        (response) => response.url().startsWith(`${engine.origin}/v1/`) && response.ok(),
+        { timeout: 90_000 },
+      );
+      engine = await serve(home, port);
+      await back;
+      expect(pairings(home)).toBe(1);
+      await app.close();
+      await engine.stop();
+    },
+    240_000,
+  );
+
+  it("has no page loaded where its record goes between the choice and the load", async () => {
     const home = folder("home");
-    const port = await freePort();
-    let engine = await serve(home, port);
-    const app = await startApp({ home, port, profile: folder("profile") });
-    await paste(app, engine.link);
-    const page = await app.city(engine.origin);
-    await engine.stop();
-
-    // Another program takes the port, while the page goes on trying.
-    const other = await impostor(undefined, port);
-    const sessions: unknown[] = [];
-    other.server.on("request", (request) => sessions.push(request.headers["x-taskville-session"]));
-    const tried: string[] = [];
-    page.on("request", (request) => tried.push(request.url()));
-    await until("the page to try again", () => tried.length > 0, 60_000);
-    await new Promise((done) => setTimeout(done, 3000));
-    expect(sessions).toEqual([]);
-    expect(other.asked).toEqual([]);
-    await other.close();
-
-    const back = page.waitForResponse(
-      (response) => response.url().startsWith(`${engine.origin}/v1/`) && response.ok(),
-      { timeout: 90_000 },
-    );
-    engine = await serve(home, port);
-    await back;
-    expect(pairings(home)).toBe(1);
+    const other = await impostor();
+    writeRecord(home, other.origin);
+    // The engine ends while the app asks it who it is, and its record goes with it.
+    other.server.prependListener("request", () => {
+      rmSync(join(home, "engine.json"), { force: true });
+    });
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    await paste(app, `${other.origin}/#pair=abc`);
+    const ask = await app.ownPage("ask");
+    await expect
+      .poll(() => ask.getByRole("alert").textContent())
+      .toMatch(/records an engine at that address/);
+    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
     await app.close();
-    await engine.stop();
-  }, 240_000);
+    await other.close();
+  });
+
+  it.skipIf(!ENGINE_RUNS)(
+    "is guarded from when the home records it, although known by its link",
+    async () => {
+      // Another home's engine: the app knows it by its link alone.
+      const theirs = folder("home");
+      const port = await freePort();
+      const engine = await serve(theirs, port);
+      const home = folder("home");
+      const profile = folder("profile");
+      const settings = () => readFileSync(join(profile, "taskville-desktop.json"), "utf8");
+      const app = await startApp({ home, port, profile });
+      await paste(app, engine.link);
+      const page = await app.city(engine.origin);
+      expect(settings()).toContain("linkOrigin");
+
+      // This home records it from here on; the page's next request finds the record.
+      copyFileSync(join(theirs, "engine.json"), join(home, "engine.json"));
+      await page.evaluate(() => fetch("/health").then(() => {}));
+      await until("the saved link to be dropped", () => !settings().includes("linkOrigin"));
+
+      await engine.stop();
+      rmSync(join(home, "engine.json"));
+      const other = await impostor(undefined, port);
+      expect(
+        await page.evaluate(() =>
+          fetch("/v1/projects", { headers: { "x-taskville-session": "a test" } }).then(
+            () => "sent",
+            () => "cancelled",
+          ),
+        ),
+      ).toBe("cancelled");
+      expect(other.asked).toEqual([]);
+      await app.close();
+
+      const elsewhere = await freePort();
+      const after = await startApp({ home, port: elsewhere, profile });
+      await after.city(`http://127.0.0.1:${elsewhere}`);
+      expect(other.asked).toEqual([]);
+      await after.close();
+      await other.close();
+    },
+  );
+
+  it("is named with what is wrong on a reconnect, and no link is asked for", async () => {
+    let mode: "missing" | "silent" | "paired" = "missing";
+    const other = await impostor((_request, response) => {
+      response.writeHead(mode === "missing" ? 404 : 200, { "content-type": "text/html" });
+      response.end(
+        mode === "missing" ? "not found" : html(mode === "paired" ? "paired" : undefined),
+      );
+    });
+    const home = folder("home");
+    writeRecord(home, other.origin);
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const problem = await app.ownPage("problem");
+    const says = (text: RegExp) =>
+      expect.poll(() => problem.locator("#body").textContent(), { timeout: 30_000 }).toMatch(text);
+    const again = () => problem.getByRole("button", { name: "Try again" }).click();
+    await says(/no page/);
+    expect(await problem.getByLabel("Pairing link").isVisible()).toBe(false);
+    mode = "silent";
+    await again();
+    await says(/did not say/);
+    mode = "paired";
+    await again();
+    await app.city(other.origin);
+    await app.close();
+    await other.close();
+  }, 90_000);
+
+  it("is said to read the p key only by the record that is there now", async () => {
+    let mark = "paired";
+    const other = await impostor((request, response) => {
+      response.writeHead(request.url === "/refused" ? 401 : 200, { "content-type": "text/html" });
+      response.end(html(mark));
+    });
+    const home = folder("home");
+    writeRecord(home, other.origin, { keyListener: true });
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const page = await app.city(other.origin);
+    // The record now says no key is read; then the engine turns the page away.
+    writeRecord(home, other.origin, { keyListener: false });
+    mark = "unpaired";
+    await page.evaluate(() => {
+      document.documentElement.dataset.session = "unpaired";
+      void fetch("/refused");
+    });
+    const revoked = await app.ownPage("revoked");
+    expect(await revoked.locator("#where").textContent()).toMatch(/^Restart Taskville/);
+    await app.close();
+    await other.close();
+  });
 });
+
+/** Where no engine runs, a page that says it is paired stands in for the city's. */
+async function standInEngine() {
+  const other = await impostor((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(html("paired"));
+  });
+  return { origin: other.origin, link: `${other.origin}/#pair=abc`, stop: other.close };
+}
 
 describe("the city's window refuses", () => {
   let app: App;
-  let engine: Awaited<ReturnType<typeof serve>>;
+  let engine: Awaited<ReturnType<typeof standInEngine>>;
   let elsewhere: string;
   const reached: string[] = [];
   const open = async () => {
@@ -320,7 +480,7 @@ describe("the city's window refuses", () => {
     await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
     elsewhere = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
     const home = folder("home");
-    engine = await serve(home, await freePort());
+    engine = ENGINE_RUNS ? await serve(home, await freePort()) : await standInEngine();
     const port = Number(new URL(engine.origin).port);
     app = await startApp({ home, port, profile: folder("profile") });
     const ask = await app.ownPage("ask");
@@ -627,7 +787,7 @@ describe("a program that answers as Taskville does", () => {
 
   // A service worker, or a script left in the cache under the engine's own name, would serve
   // itself in front of the real engine, and be handed the link.
-  it("leaves nothing behind that stands in front of the engine", async () => {
+  it.skipIf(!ENGINE_RUNS)("leaves nothing behind that stands in front of the engine", async () => {
     const home = folder("home");
     const port = await freePort();
     let engine = await serve(home, port);
@@ -743,16 +903,16 @@ describe("a program that answers as Taskville does", () => {
 
   // The page keeps a pairing it could not check (503, say): the code is not spent on it.
   it("is handed no link where it could not check what it keeps, and the app says so", async () => {
-    let mark = "network";
+    let mark = "unpaired";
     const other = await impostor((_request, response) => {
       response.writeHead(200, { "content-type": "text/html" });
       response.end(html(mark, '<script>if (location.hash) void fetch("/handed-a-link");</script>'));
     });
     const home = folder("home");
     writeRecord(home, other.origin);
-    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const launch = { home, port: other.port, profile: folder("profile") };
+    const app = await startApp(launch);
     const ask = await app.ownPage("ask");
-    expect(await ask.locator("#body").textContent()).toMatch(/could not check/);
     for (const [said, sentence] of [
       ["network", /could not check/],
       ["storage", /did not finish/],
@@ -763,46 +923,56 @@ describe("a program that answers as Taskville does", () => {
       await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(sentence);
     }
     expect(other.asked).not.toContain("/handed-a-link");
-    mark = "paired";
-    await ask.getByRole("button", { name: "Try again" }).click();
-    await app.city(other.origin);
     await app.close();
+
+    // On a reconnect there is no link to hand: why, and another try.
+    mark = "network";
+    const again = await startApp(launch);
+    const problem = await again.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(/could not check/);
+    mark = "paired";
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await again.city(other.origin);
+    await again.close();
     await other.close();
   });
 
-  it("can be connected to although the app cannot write its settings", async () => {
-    const home = folder("home");
-    const engine = await serve(home, await freePort());
-    const profile = folder("profile");
-    // Saving writes this file first: a folder in its place makes every save fail.
-    mkdirSync(join(profile, "taskville-desktop.json.tmp"));
-    const app = await startApp({
-      home: folder("home"),
-      port: Number(new URL(engine.origin).port),
-      profile,
-    });
-    const ask = await app.ownPage("ask");
-    // And a call that fails gives the button back.
-    await app.app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler("taskville:link");
-      ipcMain.handleOnce("taskville:link", () => {
-        throw new Error("broken");
+  it.skipIf(!ENGINE_RUNS)(
+    "can be connected to although the app cannot write its settings",
+    async () => {
+      const home = folder("home");
+      const engine = await serve(home, await freePort());
+      const profile = folder("profile");
+      // Saving writes this file first: a folder in its place makes every save fail.
+      mkdirSync(join(profile, "taskville-desktop.json.tmp"));
+      const app = await startApp({
+        home: folder("home"),
+        port: Number(new URL(engine.origin).port),
+        profile,
       });
-    });
-    await ask.getByLabel("Pairing link").fill(engine.link);
-    await ask.getByRole("button", { name: "Connect" }).click();
-    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/went wrong/);
-    expect(await ask.getByRole("button", { name: "Connect" }).isEnabled()).toBe(true);
-    await app.close();
+      const ask = await app.ownPage("ask");
+      // And a call that fails gives the button back.
+      await app.app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler("taskville:link");
+        ipcMain.handleOnce("taskville:link", () => {
+          throw new Error("broken");
+        });
+      });
+      await ask.getByLabel("Pairing link").fill(engine.link);
+      await ask.getByRole("button", { name: "Connect" }).click();
+      await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/went wrong/);
+      expect(await ask.getByRole("button", { name: "Connect" }).isEnabled()).toBe(true);
+      await app.close();
 
-    const again = await startApp({
-      home: folder("home"),
-      port: Number(new URL(engine.origin).port),
-      profile,
-    });
-    await give(again, "ask", engine.link);
-    await again.city(engine.origin);
-    await again.close();
-    await engine.stop();
-  });
+      const again = await startApp({
+        home: folder("home"),
+        port: Number(new URL(engine.origin).port),
+        profile,
+      });
+      await give(again, "ask", engine.link);
+      await again.city(engine.origin);
+      await again.close();
+      await engine.stop();
+    },
+  );
 });

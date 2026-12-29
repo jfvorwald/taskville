@@ -12,9 +12,8 @@ const STATES = {
   starting: { title: "Starting Taskville", body: "Starting an engine on this computer." },
   ask: {
     title: "Connect to Taskville",
-    body: query.get("message") ?? "Taskville is running already. Paste its pairing link.",
+    body: "Taskville is running already. Paste its pairing link.",
     form: true,
-    retry: query.has("message") ? "Try again" : undefined,
   },
   revoked: {
     title: "Pair again",
@@ -26,6 +25,11 @@ const STATES = {
     body: query.get("message"),
     form: true,
     retry: "Try to start it again",
+  },
+  problem: {
+    title: "Taskville could not be shown",
+    body: query.get("message"),
+    retry: "Try again",
   },
   stopped: {
     title: "Taskville stopped",

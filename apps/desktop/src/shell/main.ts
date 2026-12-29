@@ -10,7 +10,7 @@ import { answersAsTaskville, chooseEngine } from "../rules/engine.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
-import { createRecordGuard } from "../rules/record.ts";
+import { createRecordGuard, RECORD_NOT_LIVE } from "../rules/record.ts";
 import {
   forgetLink,
   keepLink,
@@ -53,8 +53,6 @@ let settingsFile = "";
 let shown: BrowserWindow | undefined;
 /** The city that `shown` or a window on its way shows. */
 let origin = "";
-/** Whether that engine's terminal reads the p key, where the app knows. */
-let keys: boolean | undefined;
 let own: OwnEngine | undefined;
 let checking = false;
 let quitting = false;
@@ -62,6 +60,8 @@ const guard = createRecordGuard({
   read: () => readRecord(home),
   runs: (pid) => processRuns(pid),
   answers: answersAsTaskville,
+  // Its record finds that engine from now on: a saved address would outlive the record.
+  guarded: (at) => forget(at),
 });
 
 /** Whatever changes what the window shows runs one after another. */
@@ -137,11 +137,14 @@ async function showPage(page: Page): Promise<void> {
   reveal(pageWindow);
 }
 
-/** Loads the engine's page, with the link if one is given, and shows it if it ends up paired. */
-async function showCity(at: string, link?: string): Promise<PageState> {
+/**
+ * Loads the engine's page, with the link if one is given, and shows it if it ends up paired.
+ * `recorded` says the address came from a record: it is guarded before anything is loaded.
+ */
+async function showCity(at: string, recorded: boolean, link?: string): Promise<PageState> {
   const before = origin;
   origin = at;
-  guard.note(at);
+  if (recorded) guard.guard(at);
   const window = createCityWindow(at, windowOptions());
   const state = await loadCity(window, link ?? `${at}/`);
   if (state === "paired") reveal(window);
@@ -156,10 +159,10 @@ async function showCity(at: string, link?: string): Promise<PageState> {
  * Shows the city of `link`. A pairing that still holds is used as it is; the link goes only to a
  * Taskville page that says it has no session.
  */
-async function pairWith(link: PairingLink): Promise<PageState> {
-  const kept = await showCity(link.origin);
+async function pairWith(link: PairingLink, recorded: boolean): Promise<PageState> {
+  const kept = await showCity(link.origin, recorded);
   if (kept !== "unpaired") return kept;
-  return showCity(link.origin, link.url);
+  return showCity(link.origin, recorded, link.url);
 }
 
 /** Drops a saved link address that a record, or the app itself, names now. */
@@ -194,9 +197,8 @@ async function startAndShow(): Promise<void> {
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
-  forget(own.link.origin);
-  keys = own.link.keys;
-  const state = await pairWith(own.link);
+  // The engine wrote its record before it printed the link.
+  const state = await pairWith(own.link, true);
   if (state === "paired") return;
   await stopOwn();
   await showPage({
@@ -206,7 +208,7 @@ async function startAndShow(): Promise<void> {
 }
 
 /** Which engine to show, and shows it. */
-async function decide(): Promise<void> {
+async function decide(again = 0): Promise<void> {
   await stopOwn();
   forget(readRecord(home)?.origin);
   const choice = await chooseEngine({
@@ -216,17 +218,16 @@ async function decide(): Promise<void> {
     answers: answersAsTaskville,
   });
   if (choice.kind === "start") return startAndShow();
-  keys = undefined;
-  let message: string | undefined;
-  if (choice.kind === "show") {
-    keys =
-      choice.keyListener ?? (choice.origin === settings.linkOrigin ? settings.linkKeys : undefined);
-    const state = await showCity(choice.origin);
-    if (state === "paired") return;
-    // A pairing that could not be checked is kept: say so, and offer to try again.
-    if (state === "unchecked" || state === "failed") message = whyNotPaired(state);
+  if (choice.kind === "ask") return showPage({ state: "ask" });
+  const state = await showCity(choice.origin, choice.recorded);
+  if (state === "paired") return;
+  // The record went before the page was loaded: nothing was sent, so look for the engine again.
+  if (again < 2 && guard.blocks(choice.origin)) return decide(again + 1);
+  // Only a page that says it holds no session wants a link.
+  if (state === "unpaired") {
+    return showPage({ state: "ask", keys: guard.keyListener(choice.origin) });
   }
-  await showPage({ state: "ask", keys, message });
+  await showPage({ state: "problem", message: whyNotPaired(state) });
 }
 
 /** A link from the person. Returns what was wrong with it, or nothing. */
@@ -235,15 +236,17 @@ async function useLink(given: string): Promise<string | undefined> {
   if (link === undefined) {
     return "That is not a pairing link. It looks like http://127.0.0.1:4807/#pair=...";
   }
+  if (guard.blocks(link.origin)) return RECORD_NOT_LIVE;
   if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
-  guard.release(link.origin);
-  const state = await pairWith(link);
-  if (state !== "paired") return whyNotPaired(state);
+  const state = await pairWith(link, false);
+  if (state !== "paired") {
+    return guard.blocks(link.origin) ? RECORD_NOT_LIVE : whyNotPaired(state);
+  }
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
-  keys = link.keys;
-  settings = keepLink(settings, link, [readRecord(home)?.origin, own?.link.origin]);
+  const guarded = guard.knows(link.origin) ? link.origin : undefined;
+  settings = keepLink(settings, link, [guarded, readRecord(home)?.origin]);
   remember();
   return undefined;
 }
@@ -258,7 +261,7 @@ async function pairAgain(window: BrowserWindow): Promise<void> {
         await stopOwn();
         return startAndShow();
       }
-      return showPage({ state: "revoked", keys });
+      return showPage({ state: "revoked", keys: guard.keyListener(origin) });
     }
     await new Promise((done) => setTimeout(done, 200));
   }

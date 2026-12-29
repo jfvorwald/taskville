@@ -14,19 +14,24 @@ const CLI = fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 const LAUNCHER = fileURLToPath(new URL("../scripts/desktop.ts", import.meta.url));
 const ELECTRON = process.env.TASKVILLE_ELECTRON as string;
 /**
- * No window on any screen, unless someone wants to watch. The headless screen is 1 by 1 unless
- * told: no window place could be tried on it.
+ * On Linux, no window on any screen unless someone wants to watch. The headless screen is 1 by 1
+ * unless told: no window place could be tried on it. Elsewhere there is no such platform, and the
+ * windows are shown.
  */
 const SCREEN =
-  process.env.TASKVILLE_DESKTOP_SHOW === "1"
+  process.platform !== "linux" || process.env.TASKVILLE_DESKTOP_SHOW === "1"
     ? []
     : ["--ozone-platform=headless", "--ozone-override-screen-size=1920,1080"];
+
+/** The engine refuses to run on Windows itself (contracts/cli.md): tests that start one do not. */
+export const ENGINE_RUNS = process.platform !== "win32";
 
 export const scratch = mkdtempSync(join(tmpdir(), "tv-desktop-e2e-"));
 const cleanups: (() => unknown)[] = [];
 export async function cleanUp(): Promise<void> {
   for (const stop of cleanups.splice(0).reverse()) await stop();
-  rmSync(scratch, { recursive: true, force: true });
+  // Windows lets go of a closed program's files a moment late.
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 let folders = 0;
@@ -68,6 +73,7 @@ export const answering = async (origin: string): Promise<boolean> =>
 
 /** `taskville serve --headless`, as a person has it in a terminal. */
 export async function serve(home: string, port: number) {
+  if (!ENGINE_RUNS) throw new Error("no engine runs here: skip this test with ENGINE_RUNS");
   let out = "";
   const child: ChildProcess = spawn(
     process.execPath,
@@ -102,10 +108,10 @@ export function pairings(home: string): number {
 }
 
 /** An `engine.json` as an engine at `origin` would write it, naming this test's own process. */
-export function writeRecord(home: string, origin: string): void {
+export function writeRecord(home: string, origin: string, more: object = {}): void {
   writeFileSync(
     join(home, "engine.json"),
-    JSON.stringify({ url: origin, pid: process.pid, startedAt: "a test" }),
+    JSON.stringify({ url: origin, pid: process.pid, startedAt: "a test", ...more }),
   );
 }
 

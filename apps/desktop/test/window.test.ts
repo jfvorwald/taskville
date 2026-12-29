@@ -91,7 +91,6 @@ describe("settings", () => {
     const path = file();
     const settings = {
       linkOrigin: "http://127.0.0.1:4807",
-      linkKeys: false,
       window: { x: 1, y: 2, width: 800, height: 600 },
       maximized: true,
     };
@@ -141,25 +140,24 @@ describe("settings", () => {
 // Only an address nothing else vouches for is saved: once the home's engine stops, its record is
 // gone, and a saved address would have the app load whoever takes the port.
 describe("the address of a link", () => {
-  const link = { origin: "http://127.0.0.1:4807", keys: true };
+  const link = { origin: "http://127.0.0.1:4807" };
   const other = "http://127.0.0.1:5000";
 
   it("is kept where this home names no engine there", () => {
     expect(keepLink({ maximized: true }, link, [undefined, other])).toEqual({
       maximized: true,
       linkOrigin: link.origin,
-      linkKeys: true,
     });
   });
 
   it("is not kept, and an older one is dropped, where a record or the own engine names it", () => {
-    const saved = { linkOrigin: link.origin, linkKeys: false, maximized: true };
+    const saved = { linkOrigin: link.origin, maximized: true };
     expect(keepLink(saved, link, [link.origin, undefined])).toEqual({ maximized: true });
     expect(keepLink({}, link, [undefined, link.origin])).toEqual({});
   });
 
   it("leaves a saved address of another engine alone", () => {
-    const saved = { linkOrigin: other, linkKeys: false };
+    const saved = { linkOrigin: other };
     expect(keepLink(saved, link, [link.origin])).toEqual(saved);
     expect(forgetLink(saved, link.origin)).toEqual(saved);
     expect(forgetLink(saved, other)).toEqual({});

@@ -35,9 +35,9 @@ const SENTENCES = {
   unchecked:
     "The page there could not check the pairing it keeps, so nothing was changed. Taskville may be busy or starting: try again in a moment.",
   absent:
-    "That engine has no page to show. Its web client may not be built: run pnpm taskville start where it runs, then use a new link.",
+    "That engine has no page to show. Its web client may not be built: run pnpm taskville start where it runs, then try again.",
   silent:
-    "The page there did not say whether it is paired. If Taskville runs from a checkout, build its web client again (pnpm --filter @taskville/web build), then use a new link.",
+    "The page there did not say whether it is paired. If Taskville runs from a checkout, build its web client again (pnpm --filter @taskville/web build), then try again.",
 } as const;
 
 export function whyNotPaired(state: Exclude<PageState, "paired">): string {

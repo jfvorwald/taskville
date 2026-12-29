@@ -32,6 +32,10 @@ describe("whyNotPaired: what the person is told after giving a link", () => {
     expect(sentences[2]).toMatch(/not accepted/);
     expect(sentences[3]).toMatch(/did not say/);
     expect(sentences[4]).toMatch(/could not check/);
+    // Shown on a reconnect too, where there is no field for a link: no page was handed one.
+    for (const sentence of [sentences[0], sentences[3], sentences[4]]) {
+      expect(sentence).not.toMatch(/new link/);
+    }
     expect(new Set(sentences).size).toBe(5);
   });
 });

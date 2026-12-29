@@ -9,9 +9,11 @@ const PARTITION = "taskville-page";
 
 export type Page =
   | { state: "starting" }
-  | { state: "ask"; keys?: boolean | undefined; message?: string | undefined }
+  | { state: "ask"; keys?: boolean | undefined }
   | { state: "revoked"; keys?: boolean | undefined }
   | { state: "failed"; message: string }
+  /** An engine whose page could not be shown, and not for want of a link. */
+  | { state: "problem"; message: string }
   | { state: "stopped" };
 
 /** The two calls of the bridge, taken from the app's own page only. */
@@ -57,9 +59,7 @@ export function createPageWindow(options: Electron.BrowserWindowConstructorOptio
 
 export async function loadPage(window: BrowserWindow, page: Page): Promise<void> {
   const query: Record<string, string> = { state: page.state };
-  if ((page.state === "failed" || page.state === "ask") && page.message !== undefined) {
-    query.message = page.message;
-  }
+  if (page.state === "failed" || page.state === "problem") query.message = page.message;
   if ((page.state === "ask" || page.state === "revoked") && page.keys !== undefined) {
     query.keys = page.keys ? "yes" : "no";
   }
