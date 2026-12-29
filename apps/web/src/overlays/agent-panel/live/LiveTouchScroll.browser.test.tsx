@@ -54,9 +54,13 @@ it("keeps the reader's row while a finger scrolls and rows above it grow one aft
   view().dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
 });
 
+// A fling is over once nothing has scrolled for 150 ms, by the browser's clock. Where one frame takes
+// longer than that, as on a busy machine, what is tested here has ended before the row grows.
+const FLING = { retry: 2 };
+
 // Its first scroll event comes up to a quarter of a second after the finger has left. It is known
 // for a fling only because the finger was seen to drag.
-it("lets a fling run on where a row grew before the drag was reported", async () => {
+it("lets a fling run on where a row grew before the drag was reported", FLING, async () => {
   await renderConstrained(specs);
   await paint();
   view().dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
@@ -78,7 +82,7 @@ it("lets a fling run on where a row grew before the drag was reported", async ()
 });
 
 // A fling can also start slowly, after its drag has been reported and has come to rest.
-it("lets a fling run on where its first step is a single pixel", async () => {
+it("lets a fling run on where its first step is a single pixel", FLING, async () => {
   await renderConstrained(specs);
   await paint();
   view().dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
