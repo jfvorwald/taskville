@@ -16,7 +16,12 @@ export function launchArgs(
     const next = argv[i + 1];
     if (arg === "--") continue;
     if (name !== "--home" && name !== "--port") ignored.push(arg);
-    else if (rest.length > 0) args.push(`${name}=${value(name, rest.join("="))}`);
+    // An empty home would be the folder the person is in.
+    else if (arg === `${name}=`) ignored.push(arg);
+    else if (rest.length === 0 && next === "") {
+      ignored.push(arg);
+      i++;
+    } else if (rest.length > 0) args.push(`${name}=${value(name, rest.join("="))}`);
     else if (next === undefined || next.startsWith("-")) ignored.push(arg);
     else {
       args.push(name, value(name, next));

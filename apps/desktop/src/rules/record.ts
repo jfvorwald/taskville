@@ -41,10 +41,17 @@ export function createRecordGuard(probes: Probes) {
     /** `origin` is known from a record: guard it, also if the record has gone by now. */
     guard,
     knows: (origin: string): boolean => guarded.has(origin),
-    /** Whether a link to `origin` must not be used: asked before anything goes there. */
+    /**
+     * Whether a link to `origin` must not be used: asked before anything goes there. From a live
+     * record it is known from here on, though the record may be gone at the first request. One
+     * that is not live only stands in the way: the person can delete it.
+     */
     blocks(origin: string): boolean {
       const named = guarded.has(origin) || probes.read()?.origin === origin;
-      return named && live(origin) === undefined;
+      if (!named) return false;
+      if (live(origin) === undefined) return true;
+      guard(origin);
+      return false;
     },
     /** Whether the engine at `origin` reads the p key, as far as a live record says. */
     keyListener: (origin: string): boolean | undefined => live(origin)?.keyListener,

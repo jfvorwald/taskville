@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pnpmStart } from "../../engine/src/config/programs.ts";
 
 export const APP_DIR = fileURLToPath(new URL("../", import.meta.url));
 const PIN = join(APP_DIR, "electron", "package.json");
@@ -22,10 +23,15 @@ export function electronPath(): string {
   }
   if (have !== wanted) {
     console.log(`Fetching Electron ${wanted} (first time only)...`);
-    const done = spawnSync("pnpm", ["install", "--frozen-lockfile", "--ignore-workspace"], {
+    const { command, args, shell } = pnpmStart([
+      "install",
+      "--frozen-lockfile",
+      "--ignore-workspace",
+    ]);
+    const done = spawnSync(command, args, {
       cwd: join(APP_DIR, "electron"),
       stdio: "inherit",
-      shell: process.platform === "win32",
+      shell,
     });
     if (done.status !== 0) throw new Error("Electron could not be installed");
   }

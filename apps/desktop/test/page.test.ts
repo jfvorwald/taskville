@@ -29,7 +29,7 @@ describe("whyNotPaired: what the person is told after giving a link", () => {
     );
     expect(sentences[0]).toMatch(/no page/);
     expect(sentences[1]).toMatch(/did not finish/);
-    expect(sentences[2]).toMatch(/not accepted/);
+    expect(sentences[2]).toMatch(/invalid, already used, or expired/);
     expect(sentences[3]).toMatch(/did not say/);
     expect(sentences[4]).toMatch(/could not check/);
     // Shown on a reconnect too, where there is no field for a link: no page was handed one.

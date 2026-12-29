@@ -117,6 +117,17 @@ describe("the record guard, asked about a link before anything is sent", () => {
     expect(setup().guard.blocks(origin)).toBe(false);
   });
 
+  // A link to an engine that started after the form was shown: it can go again before the page is
+  // asked for, and its record with it.
+  it("guards one that a live record names, also when the record goes before the first request", async () => {
+    const { state, guard } = setup();
+    expect(guard.blocks(origin)).toBe(false);
+    expect([guard.knows(origin), state.guarded]).toEqual([true, [origin]]);
+    state.record = undefined;
+    expect(await guard.allows(origin)).toBe(false);
+    expect(guard.blocks(origin)).toBe(true);
+  });
+
   it("is against one whose record is not live, without guarding it yet", async () => {
     const { state, guard } = setup();
     state.running = false;

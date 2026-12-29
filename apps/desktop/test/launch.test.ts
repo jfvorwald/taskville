@@ -16,6 +16,18 @@ describe("launchArgs: what `pnpm desktop` hands to Electron", () => {
     });
   });
 
+  // An empty one would mean the folder the person is in, which the engine would make its home.
+  it("leaves out an empty --home or --port, in both forms", () => {
+    expect(launchArgs(["--home=", "--port="], from)).toEqual({
+      args: [],
+      ignored: ["--home=", "--port="],
+    });
+    expect(launchArgs(["--home", "", "--port", ""], from)).toEqual({
+      args: [],
+      ignored: ["--home", "--port"],
+    });
+  });
+
   it("passes no switch of Electron's or Chromium's, and names what it left out", () => {
     const given = [
       "--",

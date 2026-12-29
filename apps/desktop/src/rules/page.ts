@@ -30,7 +30,7 @@ export function pageState(mark: string): PageState | "loading" {
 }
 
 const SENTENCES = {
-  refused: "That link was not accepted: it was used already, or it is older than 10 minutes.",
+  refused: "That link is invalid, already used, or expired. Get a new one and try again.",
   failed: "Pairing did not finish. Get a new link and try again.",
   unchecked:
     "The page there could not check the pairing it keeps, so nothing was changed. Taskville may be busy or starting: try again in a moment.",

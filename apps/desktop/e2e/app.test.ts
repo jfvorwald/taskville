@@ -189,7 +189,7 @@ describe("with an engine that is running", () => {
       await give(`http://127.0.0.1:${await freePort()}/#pair=abc`);
       await says(/Nothing answers/);
       await give(`${engine.origin}/#pair=never-issued`);
-      await says(/not accepted/);
+      await says(/invalid, already used, or expired/);
       expect(pairings(home)).toBe(0);
       // Only the app's page has a bridge, and that is all of it.
       expect(
@@ -360,6 +360,26 @@ describe("an engine that this home records", () => {
       .poll(() => ask.getByRole("alert").textContent())
       .toMatch(/records an engine at that address/);
     expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+    await app.close();
+    await other.close();
+  });
+
+  // The same gap for a link to an engine that came after the form was shown.
+  it("has no page loaded where the record goes between its link and the load", async () => {
+    const home = folder("home");
+    const other = await impostor();
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    other.asked.length = 0;
+    writeRecord(home, other.origin);
+    other.server.prependListener("request", () => {
+      rmSync(join(home, "engine.json"), { force: true });
+    });
+    await paste(app, `${other.origin}/#pair=abc`);
+    await expect
+      .poll(() => ask.getByRole("alert").textContent())
+      .toMatch(/records an engine at that address/);
+    expect(other.asked).toEqual(["/health"]);
     await app.close();
     await other.close();
   });
