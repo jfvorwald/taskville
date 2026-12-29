@@ -37,6 +37,11 @@ import {
 /** The shim's payload cap: the endpoint's 5 MiB body limit less 1 KiB for the wrapper. */
 const CAP = 5 * 1024 * 1024 - 1024;
 const exec = promisify(execFile);
+/**
+ * Longer than the shim's 20 naps of 50 ms at a lock that is never let go. A virtual Mac draws
+ * short naps out: on GitHub's runners the 20 take 2 to 3 s instead of 1.
+ */
+const LOCK_WAIT_MS = process.platform === "darwin" ? 9000 : 3000;
 
 describe.each(SHELLS)("claude-code-shim.sh under %s", (shell) => {
   let home: Home;
@@ -440,7 +445,7 @@ describe.each(SHELLS)("claude-code-shim.sh under %s", (shell) => {
       env: shimEnv(home, await deadUrl()),
     });
     expect(run.code).toBe(0);
-    expect(run.ms).toBeLessThan(3000);
+    expect(run.ms).toBeLessThan(LOCK_WAIT_MS);
     expect([...spoolFiles(home).keys()]).toEqual(["claude-code.jsonl"]);
     expect(spoolLines(home)).toHaveLength(1);
     expect(existsSync(lock)).toBe(false);
@@ -456,7 +461,7 @@ describe.each(SHELLS)("claude-code-shim.sh under %s", (shell) => {
       env: shimEnv(home, await deadUrl()),
     });
     expect(run.code).toBe(0);
-    expect(run.ms).toBeLessThan(3000);
+    expect(run.ms).toBeLessThan(LOCK_WAIT_MS);
     expect(existsSync(lock)).toBe(true);
     expect(existsSync(home.spoolFile)).toBe(false);
     const lines = spoolLines(home);
@@ -544,7 +549,7 @@ describe.each(SHELLS)("claude-code-shim.sh under %s", (shell) => {
       env: shimEnv(home, await deadUrl()),
     });
     expect(run.code).toBe(0);
-    expect(run.ms).toBeLessThan(3000);
+    expect(run.ms).toBeLessThan(LOCK_WAIT_MS);
     expect(existsSync(lock)).toBe(true);
     expect(existsSync(home.spoolFile)).toBe(false);
     expect(spoolLines(home)).toHaveLength(1);
