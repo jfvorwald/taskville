@@ -1,7 +1,8 @@
 import type { ProjectsResponse, SnapshotResponse } from "@taskville/protocol";
 import type { EngineClient } from "../client.ts";
 import type { Io } from "../context.ts";
-import { parseCommand, printJson, required } from "../context.ts";
+import { discover, parseCommand, printJson, required } from "../context.ts";
+import { databaseTrouble, sentences } from "../database.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { renderStatus, type StatusSnapshot, statusJson } from "../status.ts";
 
@@ -33,7 +34,16 @@ export async function status(io: Io, args: string[]): Promise<number> {
   const projectId = required(values, "project", USAGE);
   const all = values.all === true;
   const client = context.client();
-  const snapshot = await fetchSnapshot(client, projectId);
+  const snapshot = await fetchSnapshot(client, projectId).catch((error: unknown) => {
+    const noEngine =
+      error instanceof CliError &&
+      error.code === EXIT.unreachable &&
+      context.askedBy === undefined &&
+      discover(io, context.home) === undefined;
+    const trouble = noEngine ? databaseTrouble(context.home) : undefined;
+    if (trouble === undefined) throw error;
+    throw new CliError(EXIT.unreachable, `No engine is running, and ${sentences(trouble)}`);
+  });
   if (context.json) {
     printJson(io, statusJson(snapshot, { all }));
   } else {

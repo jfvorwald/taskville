@@ -58,7 +58,8 @@ import { bootEngine, type Engine } from "@taskville/engine/src/stream/index.ts";
 import pino from "pino";
 import packageJson from "../../package.json" with { type: "json" };
 import type { Io, KeyInput } from "../context.ts";
-import { type Context, parseCommand } from "../context.ts";
+import { type Context, homeUnusable, parseCommand } from "../context.ts";
+import { openingDatabase } from "../database.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { PACKAGE_ROOT } from "../package-root.ts";
 import { liveEngine, RUNTIME_FILE, type RuntimeInfo } from "../runtime-info.ts";
@@ -202,6 +203,22 @@ function pidAlive(pid: number): boolean {
 const RECLAIM_GRACE_MS = 5000;
 
 /**
+ * Writes this process's number into a lock just created, and closes it. Where that fails the lock
+ * goes again: one without a number would stand in the way of the next try.
+ */
+function writePid(fd: number, path: string): void {
+  try {
+    writeFileSync(fd, `${process.pid}`);
+  } catch (error) {
+    rmSync(path, { force: true });
+    // A write to an open file names no path.
+    throw Object.assign(error as Error, { path });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Removes `path` if it still holds exactly `seen` (a lock judged stale), while holding
  * `<path>.reclaim`. Returns true to retry at once, false when another live taker holds the mutex.
  * A reclaim file is cleared only when its pid is dead (or it has no pid and is old).
@@ -243,11 +260,7 @@ async function reclaimStale(
     }
     return false;
   }
-  try {
-    writeFileSync(fd, `${process.pid}`);
-  } finally {
-    closeSync(fd);
-  }
+  writePid(fd, mutex);
   try {
     let now: string | undefined;
     try {
@@ -266,21 +279,24 @@ async function reclaimStale(
 export async function acquireLock(
   home: string,
   // `file`: another lock of the same kind, `watch.lock` (M12.05).
-  deps: { pidAlive?: (pid: number) => boolean; waitMs?: number; file?: string } = {},
+  // `attempt` comes before each try, and what it throws ends the wait.
+  deps: {
+    pidAlive?: (pid: number) => boolean;
+    waitMs?: number;
+    file?: string;
+    attempt?: () => void;
+  } = {},
 ): Promise<() => void> {
   const alive = deps.pidAlive ?? pidAlive;
   const path = join(home, deps.file ?? LOCK_FILE);
+  deps.attempt?.();
   // First on the way of a start: what makes the home here takes the handed-down list off it.
   makeFolder(home);
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
+    deps.attempt?.();
     try {
-      const fd = openSync(path, "wx", 0o600);
-      try {
-        writeFileSync(fd, `${process.pid}`);
-      } finally {
-        closeSync(fd);
-      }
+      writePid(openSync(path, "wx", 0o600), path);
       let held = true;
       return () => {
         if (!held) return;
@@ -458,13 +474,23 @@ export function composeServe(
       health: () => engine?.health() ?? { db: "error", walMode: false },
       sharing: () => sharing(home),
     });
-    engine = bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing });
+    const main = <T>(open: () => T) =>
+      openingDatabase(home, "main", open, (why) => new CliError(EXIT.failure, `${CANNOT}: ${why}`));
+    engine = main(() => bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing }));
+    // Starting reads only some of the tables: the others are read now, not at their first use.
+    const { storage } = engine;
+    main(() => storage.readEveryTable());
     // Persisted pairings (#113 default): digests in the `pairings` table.
     records.attach(engine.storage.pairingRecords());
     const onCreated = engine.announceProject;
     registerProjectRoutes(app, { storage: engine.storage, now, onCreated });
     // Claude Code telemetry (M2.02, M2.03, M2.06): hooks from the shim, tool bodies to evidence.db.
-    evidence = openEvidenceStore(prepared.paths.evidenceDb, { now, logger });
+    evidence = openingDatabase(
+      home,
+      "evidence",
+      () => openEvidenceStore(prepared.paths.evidenceDb, { now, logger }),
+      (why) => new CliError(EXIT.failure, `${CANNOT}: ${why}`),
+    );
     // The permission bridge and the command service (M4.04): held hook responses, the commands
     // that answer them, and live PostToolUse telemetry closing a request answered in the terminal or
     // by a turn boundary after its hold was released.
@@ -540,13 +566,22 @@ export function composeServe(
   }
 }
 
+const CANNOT = "Cannot start the engine";
+
+/** The last words of an engine that was asked to stop; the desktop app reads them. */
+function stopped(io: Context["io"]): number {
+  io.stdout("Taskville engine stopped\n");
+  return EXIT.ok;
+}
+
 /**
  * The engine in the foreground, for `serve` and `start`. On a terminal (stdout is a TTY) the
  * console carries a short banner and plain sentences, and the JSON log lines go to
  * `<home>/logs/engine.log`; `--verbose` echoes them to stderr too. `start` always keeps the file.
  * `<home>/engine.json` is written once listening and removed on a clean stop; a live engine
  * recorded there is reported instead of starting a second one. `prepare` runs after that check
- * and before anything is created (`start` builds the web client there).
+ * and before anything is created (`start` builds the web client there). Asked to stop by then, it
+ * gives up the lock and goes no further.
  */
 export async function runEngine(
   context: Context,
@@ -559,7 +594,14 @@ export async function runEngine(
   // home without its access list.
   const refusal = openPrivateHome(home, { platform: io.platform });
   if (refusal !== undefined) throw new CliError(EXIT.failure, refusal);
-  const release = await acquireLock(home);
+  // A folder that cannot be made or used is said in a sentence, whatever first failed on it.
+  const named = (error: unknown): unknown => {
+    const unusable = homeUnusable(home, error);
+    return unusable === undefined ? error : new CliError(EXIT.failure, `${CANNOT}: ${unusable}.`);
+  };
+  const release = await acquireLock(home).catch((error: unknown) => {
+    throw named(error);
+  });
   try {
     const running = await liveEngine(home);
     if (running !== undefined && "refused" in running) {
@@ -582,7 +624,13 @@ export async function runEngine(
     await prepare?.();
   } catch (error) {
     release();
-    throw error;
+    // A build that was ended for the stop is no failure.
+    if (io.signal?.aborted) return stopped(io);
+    throw named(error);
+  }
+  if (io.signal?.aborted) {
+    release();
+    return stopped(io);
   }
   const now = io.now ?? (() => new Date());
   const quiet = io.stdoutIsTTY === true;
@@ -724,8 +772,7 @@ export async function runEngine(
     await listening.close();
     release();
     removePage();
-    io.stdout("Taskville engine stopped\n");
-    return EXIT.ok;
+    return stopped(io);
   } catch (error) {
     // Never leave the terminal raw, whatever failed.
     release();
@@ -737,8 +784,9 @@ export async function runEngine(
     if (wroteRuntime) removeRuntimeInfo(home);
     await server?.close().catch(() => {});
     removePage();
-    if (error instanceof CliError) throw error;
-    throw new CliError(EXIT.failure, `Cannot start the engine: ${(error as Error).message}`);
+    const said = named(error);
+    if (said instanceof CliError) throw said;
+    throw new CliError(EXIT.failure, `${CANNOT}: ${(error as Error).message}`);
   }
 }
 

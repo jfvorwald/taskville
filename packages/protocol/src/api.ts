@@ -106,6 +106,8 @@ export const attentionSchema = z
     since: timestampSchema,
     requestId: idSchema.optional(),
     heuristic: z.boolean(),
+    /** The wait may be over: the engine was restarted while its request was open (M11.58). */
+    waitUncertain: z.literal(true).optional(),
   })
   .superRefine((record, ctx) => {
     const allowed: readonly string[] = ATTENTION_KINDS_BY_LEVEL[record.level];

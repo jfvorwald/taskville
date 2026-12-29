@@ -41,6 +41,14 @@ const silent = (agentId: string, lastSeenMs: number): Rec => ({
 });
 
 describe("bubbleCandidates per-agent choice", () => {
+  // M11.58: "Needs OK: Bash", and any line saying the agent waits, would state what nobody knows.
+  it("makes no bubble of an uncertain wait, and lets the agent's next record show", () => {
+    const kept = { ...needsYou("a1", "r-kept", T0), waitUncertain: true as const };
+    expect(bubbleCandidates([kept], { "r-kept": { toolName: "Bash" } }, T0 + 500)).toEqual([]);
+    const result = bubbleCandidates([kept, needsYou("a1", "r-new", T0)], {}, T0 + 500);
+    expect(result).toMatchObject([{ agentId: "a1", eventId: "r-new" }]);
+  });
+
   it("yields the open newer record when the agent's older, more urgent record has a closed window", () => {
     // The older record started 20 s ago: its first window is over and the next is 45 s+ away.
     // The newer one started 1 s ago: its first window is open.

@@ -428,6 +428,8 @@ describe("a foreign write lock", () => {
         db().exec("ROLLBACK");
       }
     }
-    expect(Math.min(...lockedRuns) - baseline).toBeLessThan(750);
+    // A virtual Mac draws SQLite's short waits out: on GitHub's runners 250 ms take 0.5 to 0.9 s.
+    const limit = process.platform === "darwin" ? 2250 : 750;
+    expect(Math.min(...lockedRuns) - baseline).toBeLessThan(limit);
   }, 90_000);
 });

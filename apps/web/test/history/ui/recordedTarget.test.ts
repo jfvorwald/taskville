@@ -68,6 +68,24 @@ describe("recordedCardTarget", () => {
     expect(of(BEA, true)).toBeUndefined();
   });
 
+  // Breaks if a recording words an end that was only inferred as an answer in the terminal (M11.58).
+  it("says which end of a kept request is not known", () => {
+    const restartedAt = "2026-10-31T12:01:00.000Z";
+    const of = (over: Partial<Request>) =>
+      recordedCardTarget({
+        strict: false,
+        state: stateWith(1, [request("r1", ADA, over)]),
+        moments: [moment(1, ADA, "r1")],
+        selectedId: ADA,
+      })?.answerUnknown;
+    expect(of({ restartedAt, state: "answered_elsewhere" })).toBe(true);
+    expect(
+      of({ restartedAt, state: "answered_elsewhere", resolvedAt: restartedAt }),
+    ).toBeUndefined();
+    expect(of({ restartedAt })).toBeUndefined();
+    expect(of({ state: "answered_elsewhere" })).toBeUndefined();
+  });
+
   it("never targets a late request: its moment carries no requestId", () => {
     const state = stateWith(3, [
       request("r-open", ADA),

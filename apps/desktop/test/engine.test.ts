@@ -4,6 +4,7 @@ import { PairingStore } from "@taskville/engine/src/auth/pairing.ts";
 import { createApp } from "@taskville/engine/src/http/app.ts";
 import { startServer } from "@taskville/engine/src/http/server.ts";
 import { afterEach, describe, expect, it } from "vitest";
+import { freePort } from "../../cli/test/free-port.ts";
 import {
   answersAsTaskville,
   chooseEngine,
@@ -17,14 +18,6 @@ const closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   await Promise.all(closers.splice(0).map((close) => close()));
 });
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((done) => server.close(done));
-  return port;
-}
 
 async function listen(status: number, body: string): Promise<string> {
   const server = createServer((_request, response) => {

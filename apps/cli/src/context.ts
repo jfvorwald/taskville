@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { accessSync, constants, statSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { givenHome } from "@taskville/engine/src/config/home.ts";
@@ -37,8 +39,8 @@ export interface Io {
   scheduleCleanup?: ((cleanup: () => void, delayMs: number) => void) | undefined;
   /** True when the CLI runs from a source checkout, so the web client can be built (`start`). */
   sourceCheckout?: boolean | undefined;
-  /** Builds the web client once (`start`, source checkout only). */
-  buildWeb?: (() => Promise<void>) | undefined;
+  /** Builds the web client once (`start`, source checkout only); `signal` ends the build. */
+  buildWeb?: ((signal?: AbortSignal) => Promise<void>) | undefined;
   /** Milliseconds between `import` status polls (M8.08); absent is 500. */
   importPollMs?: number | undefined;
   /** The facts `doctor` checks about the machine; each one left out falls back to the real probe (M7.10). */
@@ -268,3 +270,54 @@ export function required(values: Values, name: string, usage: string): string {
 export function printJson(io: Io, value: unknown): void {
   io.stdout(`${JSON.stringify(value, null, 2)}\n`);
 }
+
+/** Why a folder could not be made or written, by the code of the failure, and what to do. */
+const UNUSABLE: Record<string, readonly [why: string, mend: string]> = {
+  EACCES: ["permission denied", "give this account the right to read and write it"],
+  EPERM: ["permission denied", "give this account the right to read and write it"],
+  EROFS: ["the disk can only be read", "use a disk that can be written"],
+  ENOSPC: ["the disk is full", "free some space"],
+  ENOTDIR: ["a file is where a folder has to be", "move that file out of the way"],
+  EEXIST: ["a file is where a folder has to be", "move that file out of the way"],
+  ENAMETOOLONG: ["the name is too long", "shorten it"],
+  ELOOP: ["its links go round in a circle", "mend the links"],
+};
+
+const within = (folder: string, path: string): boolean =>
+  path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+
+function folderUsable(path: string): boolean {
+  try {
+    accessSync(path, constants.R_OK | constants.W_OK | constants.X_OK);
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Where `error` is the Taskville folder's failing to be made or used, a clause that says so and
+ * what to do; undefined for any other failure.
+ */
+export function homeUnusable(home: string, error: unknown): string | undefined {
+  const { code, path } = error as NodeJS.ErrnoException;
+  const known = code === undefined ? undefined : UNUSABLE[code];
+  if (known === undefined || path === undefined) return undefined;
+  const at = resolve(path);
+  if (!within(home, at) && !within(at, home)) return undefined;
+  const [why, mend] = known;
+  // The folder is named where it is the trouble, and the path in it where only that is. Either is
+  // shown on one line, whatever its names hold.
+  const what =
+    folderUsable(home) && at !== home
+      ? `${visible(at)}, in the Taskville folder`
+      : `the Taskville folder ${visible(home)}`;
+  return `cannot use ${what} (${why}); ${mend}, or name another with --home or TASKVILLE_HOME`;
+}
+
+/**
+ * A text on the terminal with nothing in it that acts on the terminal or breaks its line: control,
+ * format, line and paragraph characters are replaced.
+ */
+export const visible = (text: string): string =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");

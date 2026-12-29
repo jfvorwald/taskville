@@ -64,6 +64,7 @@ function attentionView(
     level: record.level,
     kind: record.kind,
     heuristic: record.heuristic,
+    ...(record.waitUncertain === true ? { waitUncertain: true } : {}),
     ...(Number.isNaN(sinceMs) ? {} : { sinceMs }),
     ...(detail === undefined ? {} : { detail: detail.text }),
     ...(breakActivity === undefined || record.level !== "waiting" ? {} : { breakActivity }),

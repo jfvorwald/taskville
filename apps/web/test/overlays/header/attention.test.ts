@@ -574,6 +574,19 @@ describe("decideDesktopNotifications", () => {
   });
 });
 
+// M11.58: an uncertain wait asks under either setting, and is never told as a certain one.
+describe("an uncertain wait", () => {
+  it.each([false, true])("is news as a possible one (strict %s)", (strict) => {
+    const news = createRequestNews();
+    news({ feed: EMPTY_ATTENTION_FEED, ready: true }, strict);
+    const kept = { ...needsYou("a1", "r1"), waitUncertain: true as const };
+    const feed = feedOf(project("alpha", [kept]));
+    expect(news({ feed, ready: true }, strict)).toMatchObject([
+      { requestId: "r1", heuristic: true },
+    ]);
+  });
+});
+
 // M11.19: under strict attribution a guess asks for nobody, wherever the number is used.
 describe("strict attribution", () => {
   const guess = { ...needsYou("g", "r9"), heuristic: true };

@@ -428,6 +428,7 @@ function ProjectAgents({
           attention: {
             level: record.level,
             heuristic: record.heuristic,
+            waitUncertain: record.waitUncertain === true,
             ...(detail === undefined ? {} : { detail: detail.text }),
           },
         });

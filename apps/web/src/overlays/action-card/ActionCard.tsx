@@ -59,6 +59,7 @@ export const ACTION_CARD_ID = "action-card";
 const TICK_MS = 1000;
 
 const GUESSED_TEXT = "the source guessed which agent this request belongs to.";
+const RESTARTED_TEXT = "Taskville restarted and cannot tell whether this was answered.";
 
 /** How long Allow stays off after an exact input renders, so a click made as it appears is not taken. */
 const SETTLE_MS = 500;
@@ -156,11 +157,16 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   sent: "Sent, unconfirmed. Waiting for the agent to report back.",
   // Also what a turn that ended without a recorded answer leaves (#590).
   answered_elsewhere: "Answered in the terminal, or its turn ended.",
-  expired: "This request expired. The bridge no longer holds it; answer it in the terminal.",
+  // The record does not say why: a late report, the computer restarted, or a start of an earlier
+  // engine. So no session is said to be waiting (M11.58).
+  expired: "This request is no longer open.",
   closed: "This request is no longer open.",
 };
 
 const NOT_HELD_TEXT = "The hold ended. Answer in the terminal, or open the session.";
+
+const UNKNOWN_END_TEXT =
+  "Taskville restarted while this waited, and its agent has gone on since. How it was answered is not known.";
 
 const REFUSAL_TEXT: Record<Refusal, string> = {
   failed: "Could not load the exact input, so this cannot be answered here.",
@@ -831,6 +837,7 @@ function CardBody({
     if (privacyMode) blocked = PRIVACY_TEXT;
     else if (!caps.answerRequests) blocked = ceilingText(surface, paired, connection);
     else if (sessionOnly) blocked = "Answer in the originating session.";
+    else if (target.holdEnded === true) blocked = NOT_HELD_TEXT;
     else if (!target.answerable) {
       const said =
         target.reason === undefined
@@ -850,7 +857,9 @@ function CardBody({
 
   // A notice can name the session and folder, so privacy never shows one.
   const notice = privacyMode ? "" : (review.notice ?? "");
-  const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
+  const ended =
+    state === "answered_elsewhere" && target.answerUnknown === true ? UNKNOWN_END_TEXT : undefined;
+  const statusText = state !== "open" ? (ended ?? STATUS_TEXT[state]) : notice;
   // Which namesake, as their card says it.
   const title = (
     <h2 ref={headingRef} className={styles.title} tabIndex={-1}>
@@ -871,9 +880,12 @@ function CardBody({
             ? "Permission request"
             : "Question";
   // Ended, it needs nobody any more, but whose it was is still a guess.
-  const guess = target.heuristic === true && (
+  const restarted = target.restarted === true && state === "open";
+  const possibly = target.heuristic === true || restarted;
+  const doubt = target.heuristic === true ? GUESSED_TEXT : RESTARTED_TEXT;
+  const guess = possibly && (
     <p className={styles.hint}>
-      {state === "open" ? `${GUESSED_NEED}: ${GUESSED_TEXT}` : `Note: ${GUESSED_TEXT}`}
+      {state === "open" ? `${GUESSED_NEED}: ${doubt}` : `Note: ${doubt}`}
     </p>
   );
   // Only what is available now is shown; an answered or ended request keeps Open session, off.
@@ -913,7 +925,7 @@ function CardBody({
   );
   // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
   const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
-  const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
+  const need = possibly ? "Possibly needs you" : "Needs you";
   // A source that was not told since when says no wait, open or ended (M12.02).
   const timed = target.sinceMs !== Date.parse(UNTIMED);
   const waited = (timed || state === "open") && (
@@ -1003,7 +1015,7 @@ function CardBody({
     } else {
       // The bridge records a question and a plan as requests for permission too.
       action = toolName === "ExitPlanMode" ? "Plan review" : "Answer needed";
-      if (target.heuristic === true) action = `${GUESSED_NEED} \u00b7 ${action}`;
+      if (possibly) action = `${GUESSED_NEED} \u00b7 ${action}`;
     }
   }
   return (

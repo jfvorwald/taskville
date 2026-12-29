@@ -8,6 +8,15 @@ import { fetchSnapshot } from "./status.ts";
 const USAGE = "taskville requests [--project <id>] [--all] [--json]";
 export const ANSWER_HINT = "Answer from the paired browser or in the agent's terminal.";
 
+/** The state in words: what a restart of the engine left unknown is not said as known (M11.58). */
+function stateText(r: { state: string; restartedAt?: string; resolvedAt?: string }): string {
+  if (r.restartedAt === undefined) return r.state;
+  if (r.state === "open") return "open (possibly needs you)";
+  if (r.state === "answered_elsewhere" && r.resolvedAt === undefined)
+    return "closed (answer unknown)";
+  return r.state;
+}
+
 /**
  * Read-only list of pending requests (FR-018), from each project's snapshot. The CLI never
  * answers a request: it has no flag or subcommand for that, and the engine refuses its token on
@@ -42,6 +51,8 @@ export async function requests(io: Io, args: string[]): Promise<number> {
         projectId,
         agentName: state.agents[request.agentId]?.displayName ?? request.agentId,
         ...request,
+        // The store keeps of a closed one that it was held.
+        answerable: request.answerable && request.state === "open",
       });
     }
   }
@@ -52,7 +63,7 @@ export async function requests(io: Io, args: string[]): Promise<number> {
   if (rows.length === 0) io.stdout(all ? "No requests.\n" : "No open requests.\n");
   for (const r of rows) {
     io.stdout(
-      `${[r.projectId, r.agentName, r.kind, r.toolName ?? "-", `since ${r.openedAt}`, `answerable: ${r.answerable ? "yes" : "no"}`, r.state, reasonText(r.reason) || "-"].join("\t")}\n`,
+      `${[r.projectId, r.agentName, r.kind, r.toolName ?? "-", `since ${r.openedAt}`, `answerable: ${r.answerable ? "yes" : "no"}`, stateText(r), reasonText(r.reason) || "-"].join("\t")}\n`,
     );
   }
   if (all) for (const note of retiredNotes(retired, ["requests"])) io.stdout(`${note}\n`);

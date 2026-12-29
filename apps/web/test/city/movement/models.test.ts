@@ -333,6 +333,14 @@ describe("attention wiring into the agent view", () => {
     expect(view).toBeDefined();
     expect(view).not.toHaveProperty("sinceMs");
   });
+
+  it("carries that a wait is uncertain onto the view", () => {
+    const record = { agentId: "a1", level: "needs_you", kind: "permission" } as const;
+    expect(build({ ...record, since: SEEN, heuristic: false, waitUncertain: true })).toMatchObject({
+      waitUncertain: true,
+      heuristic: false,
+    });
+  });
 });
 
 // M11.06: the moving bodies follow the recorded activity's certainty and the same closure rule as

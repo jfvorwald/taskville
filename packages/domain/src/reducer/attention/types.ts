@@ -28,6 +28,13 @@ export interface PendingRequest {
   /** A live named permission reported by the engine's unheld bridge source. */
   unheldBridge?: true;
   openedAt: string;
+  /** When the engine gave up, or lost, the hold of a request that waits on (M11.58). */
+  holdEndedAt?: string;
+  /**
+   * When the engine was first started over this request: nothing says whether it still waits, so
+   * the agent possibly needs you until it shows that it went on.
+   */
+  restartedAt?: string;
   /** Exact occurrence time of an explicit live resolution recorded by the engine. */
   resolvedAt?: string;
   /** End of an unheld wait inferred from completion or recorded by expiry. */

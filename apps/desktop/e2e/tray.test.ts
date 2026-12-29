@@ -17,11 +17,11 @@ import {
   answering,
   cleanUp,
   cli,
-  ENGINE_RUNS,
   folder,
   freePort,
   serve,
   settled,
+  slowNode,
   startAgain,
   startApp,
   TRAY,
@@ -219,13 +219,6 @@ async function twoProjects() {
   return { home, profile, port, engine, alpha, beta, app };
 }
 
-/** A Node that is slow to start: what the app runs with it takes a while. */
-function slowNode(): string {
-  const node = join(folder("node"), "node");
-  writeFileSync(node, `#!/bin/sh\nsleep 3\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
-  return node;
-}
-
 /**
  * Has the app see this checkout as one that no other account may write, however it was checked out:
  * with a umask of 002 its folders are its group's to write, and the app refuses to start those.
@@ -256,7 +249,7 @@ async function ownCity(
   return { ...launch, origin, app };
 }
 
-describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
+describe.skipIf(!TRAY_RUNS)("the tray", () => {
   it("counts who needs me in every project, tells once for each rise, and keeps it over a restart", async () => {
     const { home, port, engine, alpha, beta, app } = await twoProjects();
     const { origin } = engine;
@@ -293,15 +286,19 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
     expect(await spied(app)).toMatchObject(shows(0));
     expect((await spied(app)).items[0]).toBe("The engine does not answer");
 
-    // At its start an engine expires what was open: nothing of it can be answered any more.
+    // An engine that starts ends the holds, not the needs (M11.58): both agents may still wait in
+    // their terminals. What comes back the same is not told again.
     const again = await serve(home, port);
-    await tooltip(app, "Taskville");
-    expect((await spied(app)).notes).toHaveLength(2);
-    // A number that is gone counts as gone after a moment (rules/tray.ts).
+    await tooltip(app, "2 need you in Taskville");
     await new Promise((done) => setTimeout(done, 1500));
+    expect((await spied(app)).notes).toHaveLength(2);
     ask(home, origin, alpha, "session-three");
-    await tooltip(app, "1 needs you in Taskville");
-    expect((await spied(app)).notes).toHaveLength(3);
+    await tooltip(app, "3 need you in Taskville");
+    expect((await spied(app)).notes).toEqual([
+      "Somebody needs you in Taskville",
+      "2 need you in Taskville",
+      "3 need you in Taskville",
+    ]);
     await app.close();
     await again.stop();
   });
@@ -401,7 +398,7 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
 });
 
 // With no tray there is nothing to stay in. Only Linux has such a place: here, the headless one.
-describe.skipIf(!ENGINE_RUNS || TRAY)("with no tray", () => {
+describe.skipIf(TRAY)("with no tray", () => {
   it("ends the app and its engine when the window is closed, and says nothing of staying", async () => {
     const { profile, origin, app } = await ownCity({ tell: true });
     const gone = new Promise((done) => app.app.once("close", () => done("closed")));
@@ -416,7 +413,7 @@ describe.skipIf(!ENGINE_RUNS || TRAY)("with no tray", () => {
   });
 });
 
-describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("a window that is put away", () => {
+describe.skipIf(!TRAY_RUNS)("a window that is put away", () => {
   // Nothing is drawn where no frame is asked for: the city's drawing runs on the same frames.
   it("draws nothing while the window is closed into the tray", async () => {
     // The headless platform goes on drawing a hidden window: a screen is needed to see it stop.
@@ -432,7 +429,7 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("a window that is put away", () => {
   });
 });
 
-describe.skipIf(!ENGINE_RUNS)("the small window", () => {
+describe("the small window", () => {
   it("is the same window at 480 x 360 and on top, and gives back what it was", async () => {
     const { home, port, profile, origin, app } = await ownCity();
     const page = await app.city(origin);
@@ -479,7 +476,7 @@ describe.skipIf(!ENGINE_RUNS)("the small window", () => {
   });
 });
 
-describe.skipIf(!ENGINE_RUNS || process.platform !== "linux")("open at login", () => {
+describe.skipIf(process.platform !== "linux")("open at login", () => {
   const launcher = fileURLToPath(new URL("../scripts/desktop.ts", import.meta.url));
 
   it("writes one file of its own when chosen, and leaves nothing when turned off", async () => {

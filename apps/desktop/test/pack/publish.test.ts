@@ -51,20 +51,32 @@ const whole = (text: string) => ({
 });
 
 describe("a new build in --out", () => {
-  it("is made apart, in a folder only this account can reach, and replaces the last one", async () => {
+  it("is made apart, and replaces the last one", async () => {
     const into = out();
     await build(into, writes("first"));
     expect(there(into)).toEqual(whole("first"));
-    let mode = 0;
+    let staged = "";
     await build(into, async (staging) => {
-      mode = statSync(staging).mode & 0o777;
-      expect(staging.startsWith(into)).toBe(true);
+      staged = staging;
       expect(readFileSync(join(into, NAME, "program"), "utf8")).toBe("first");
       await writes("second")(staging);
     });
-    expect(mode).toBe(0o700);
+    expect(staged.startsWith(into)).toBe(true);
     expect(there(into)).toEqual(whole("second"));
   });
+
+  // Windows keeps no mode: there the folder has the access list of the one named by `--out`.
+  it.skipIf(process.platform === "win32")(
+    "is made in a folder only this account can reach",
+    async () => {
+      let mode = 0;
+      await build(out(), async (staging) => {
+        mode = statSync(staging).mode & 0o777;
+        await writes("new")(staging);
+      });
+      expect(mode).toBe(0o700);
+    },
+  );
 
   it("leaves the last one as it was when it fails", async () => {
     const into = out();

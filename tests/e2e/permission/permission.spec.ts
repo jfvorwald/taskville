@@ -6,6 +6,7 @@ import {
   HOLD_WINDOW_SECONDS,
   type HookAnswer,
   holdHook,
+  listedRequests,
   type PermissionEngine,
   recordedAllowBody,
   recordedPermissionRequest,
@@ -191,13 +192,15 @@ test("a viewer that never answers lets the hook fall through, and the card drops
   expect(eventsOfType(engine.home, "request.resolved")).toHaveLength(0);
   expect(eventsOfType(engine.home, "command.delivered")).toHaveLength(0);
 
-  // No event says the hold ended. The card asks again and, without a click, takes its answer
-  // buttons and the input away while the request stays (#271 D2, M11.17).
+  // The bridge says the hold ended (M11.58): without a click the card takes its answer buttons
+  // and the input away while the request stays (#271 D2, M11.17), and so does everything else.
   await expect(card(page)).toHaveAttribute("data-variant", "open-only", { timeout: 10_000 });
   await expect(card(page)).toHaveAttribute("data-state", "open");
   await expect(card(page)).toContainText(/ended/i);
   await expect(card(page)).toContainText(/terminal/i);
   await expect(allow(page)).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Review here");
+  expect(listedRequests(engine)).toMatchObject([{ state: "open", answerable: false }]);
   await expect(deny(page)).toHaveCount(0);
   await expect(page.getByTestId("action-card-input")).toHaveCount(0);
   await expect(openSession(page)).toBeEnabled();
