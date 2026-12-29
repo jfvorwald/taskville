@@ -106,7 +106,8 @@ and the sentence, and exits 0. Four cases exit 5 and never say "off":
 
 A running `watch on` holds the folder it started in, and ends within about a second when the path as
 it was given no longer leads there, or now leads to a share or a network drive, or where that cannot
-be told. Each drive's kind is asked once in a run.
+be told. Where the way to that folder itself has, it ends without reading or removing anything
+in it. Each drive's kind is asked once in a run.
 
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.
