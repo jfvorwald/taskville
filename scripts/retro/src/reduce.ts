@@ -5,9 +5,14 @@ import type { BoardFields, IssueRecord, MilestoneRecord, PullRecord, RunRecord }
 
 type Raw = { [key: string]: unknown };
 
-/** `[M1.05] Title` -> `M1.05`; gates (`[G1]`), decisions, and status PRs have no ticket key. */
+/**
+ * `[M1.05] Title`, `M1.05: Title` and `M1.05 · Title` -> `M1.05`; gates (`[G1]`), decisions, and
+ * status PRs have no ticket key.
+ */
 export function ticketKeyOf(title: string): string | null {
-  return /^\[(M\d+\.[A-Za-z0-9]+)\]/.exec(title)?.[1] ?? null;
+  const [, inBrackets, bare] =
+    /^(?:\[(M\d+\.[A-Za-z0-9]+)\]|(M\d+\.[A-Za-z0-9]+)(?::| ·))/.exec(title) ?? [];
+  return inBrackets ?? bare ?? null;
 }
 
 /** `M1 Headless foundation` -> `M1`. */
