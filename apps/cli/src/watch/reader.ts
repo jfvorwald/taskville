@@ -5,7 +5,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ProjectState, REDUCER_VERSION, reduce } from "@taskville/domain/reducer";
 import type { SnapshotResponse, StoredEnvelope } from "@taskville/protocol";
-import { cityFrames, LiveEngineClient } from "../city-stream.ts";
+import { cityFrames } from "../city-stream.ts";
+import { EngineClient, NoToken } from "../client.ts";
 import { discoverUrl, type Io } from "../context.ts";
 
 export type EngineProblem = "engine_unreachable" | "engine_version";
@@ -29,6 +30,8 @@ export interface ReaderOptions {
   opened?: () => void;
   /** Why the engine cannot be read, or undefined once it can again. */
   problem: (code: EngineProblem | undefined) => void;
+  /** The engine is there and this home's token file is not: told in the file's own words. */
+  noToken?: (why: NoToken) => void;
   /** `STALL_MS`, shorter in tests. */
   stallMs?: number;
 }
@@ -37,7 +40,7 @@ export interface ReaderOptions {
 class OtherVersion extends Error {}
 
 export function followEngine(options: ReaderOptions) {
-  const { home, signal, changed, opened, problem, stallMs = STALL_MS } = options;
+  const { home, signal, changed, opened, problem, noToken, stallMs = STALL_MS } = options;
   const states = new Map<string, ProjectState>();
   const builtins = new Set<string>();
   let whole = false;
@@ -51,7 +54,7 @@ export function followEngine(options: ReaderOptions) {
     // Looked up anew each time: an engine that came back may listen elsewhere.
     const url = discoverUrl({} as Io, home);
     if (url === undefined) throw new Error("No engine is running");
-    const client = new LiveEngineClient({ url, home, signal: cut });
+    const client = new EngineClient({ url, home, signal: cut });
 
     const snapshot = async (id: string): Promise<void> => {
       const path = `/v1/projects/${encodeURIComponent(id)}/snapshot`;
@@ -130,7 +133,8 @@ export function followEngine(options: ReaderOptions) {
         );
       } catch (error) {
         if (signal.aborted) break;
-        // The error itself is dropped: it can quote a path or a part of an answer.
+        if (error instanceof NoToken) noToken?.(error);
+        // Any other is dropped: it can quote a path or a part of an answer.
         problem(error instanceof OtherVersion ? "engine_version" : "engine_unreachable");
       } finally {
         clearTimeout(watchdog);

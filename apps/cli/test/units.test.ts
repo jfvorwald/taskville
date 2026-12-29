@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { batches, parseJsonl } from "../src/jsonl.ts";
 import { cli } from "./helpers.ts";
@@ -58,9 +59,10 @@ describe("arguments", () => {
     }
   });
 
-  it("exits 5 when there is no token yet, without creating one", async () => {
+  it("exits 3 where no engine is recorded yet, without creating the home", async () => {
     const result = await cli(["project", "list", "--home", "/nonexistent/taskville-home"]);
-    expect(result.code).toBe(5);
-    expect(result.stderr).toMatch(/token/);
+    expect(result.code).toBe(3);
+    expect(result.stderr).toContain("taskville start");
+    expect(existsSync("/nonexistent/taskville-home")).toBe(false);
   });
 });

@@ -208,8 +208,8 @@ describe("repeated global options keep last-wins order", () => {
     const trailing = otherHome(sb, "http://127.0.0.1:4777");
     const r = await sb.run(["--home", sb.tv, "project", "list", "--home", trailing]);
     expect(r.stderr).not.toMatch(/Unknown project command|Usage: taskville <command>/);
-    // Neither home has a token, so the error names the home that was actually read.
-    expect(r.stderr).toContain(join(trailing, "token"));
-    expect(r.stderr).not.toContain(join(sb.tv, "token"));
+    // Neither record has a key, so the error names the home that was actually read.
+    expect(r.stderr).toContain(join(trailing, "engine.json"));
+    expect(r.stderr).not.toContain(join(sb.tv, "engine.json"));
   });
 });

@@ -60,6 +60,15 @@ describe("why a folder was not connected", () => {
       ),
       /^The settings file \/x\/\.claude\/settings\.local\.json is not valid JSON\. Fix it first; nothing was written\.$/,
     ],
+    // Windows: `init` says first that it added nothing, and then quotes the file all the same.
+    [
+      "settings that are no JSON, said after another sentence",
+      1,
+      said(
+        'Taskville cannot install the hooks here, so nothing was added. settings file C:\\x\\.claude\\settings.local.json is not valid JSON (Unexpected token h, "{"key": hunter2}" is not valid JSON)',
+      ),
+      /^The settings file C:\\x\\\.claude\\settings\.local\.json is not valid JSON\. Fix it first; nothing was written\.$/,
+    ],
     [
       "a link where a folder should be",
       1,

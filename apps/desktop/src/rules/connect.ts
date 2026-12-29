@@ -100,8 +100,9 @@ export function whyNot(code: number | undefined, stderr: string): string {
   if (message.startsWith("This folder is not inside a Git repository")) {
     return "That folder is not inside a Git repository. Choose your project's folder, or run git init in it first.";
   }
-  // The reason in brackets quotes the file, and a settings file may hold a secret.
-  const broken = /^settings file (.+?) is not valid JSON \(/.exec(message)?.[1];
+  // The reason in brackets quotes the file, and a settings file may hold a secret. On Windows
+  // another sentence can stand before it.
+  const broken = /(?:^|\. )settings file (.+?) is not valid JSON \(/.exec(message)?.[1];
   if (broken !== undefined) {
     return visible(
       `The settings file ${broken} is not valid JSON. Fix it first; nothing was written.`,
