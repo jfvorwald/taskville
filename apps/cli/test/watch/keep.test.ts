@@ -6,6 +6,7 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -36,6 +37,8 @@ afterEach(async () => {
 });
 
 const WAIT = { timeout: 20_000, interval: 50 };
+/** Also a link that points at nothing, which `existsSync` takes for gone. */
+const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 const quiet = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function rig({ key = true } = {}) {
@@ -307,7 +310,8 @@ describe("watch on --keep", { timeout: 60_000 }, () => {
     expect(command.said.err).toMatch(/nothing is kept/);
     expect(at.kept()).toBeUndefined();
     expect(at.unitNames()).toEqual([]);
-    expect(existsSync(at.wants())).toBe(false);
+    const links = join(at.units, "default.target.wants");
+    expect(existsSync(links) ? readdirSync(links) : []).toEqual([]);
     expect(sharing(at.engine.home)).toBeUndefined();
   });
 
@@ -490,7 +494,7 @@ describe("watch off, where sharing is kept", { timeout: 60_000 }, () => {
     expect(off.said.out).toContain(`no longer comes back by itself: removed ${unit}`);
     expect(off.said.out).not.toMatch(/by hand/);
     expect(existsSync(unit)).toBe(false);
-    expect(existsSync(link)).toBe(false);
+    expect(there(link)).toBe(false);
     expect(at.kept()).toBeUndefined();
     expect(sharing(at.engine.home)).toBeUndefined();
     expect(await at.manager.service?.done).toBe(0);
@@ -511,7 +515,7 @@ describe("watch off, where sharing is kept", { timeout: 60_000 }, () => {
     expect(off.said.out).toContain("  systemctl --user daemon-reload\n");
     expect(off.said.out).toMatch(/sends nothing more/i);
     expect(existsSync(unit)).toBe(false);
-    expect(existsSync(link)).toBe(false);
+    expect(there(link)).toBe(false);
     expect(at.kept()).toBeUndefined();
     expect(await at.manager.service?.done).toBe(0);
   });
@@ -624,6 +628,19 @@ describe("watch status, where sharing is kept", { timeout: 60_000 }, () => {
     expect(text).toMatch(/will not come back by itself/);
     expect(text).toMatch(why);
     expect(JSON.parse(await at.status(true)).kept).toMatchObject({ comesBack: false });
+  });
+
+  it("says so where the service starts another Node or Taskville than this one", async () => {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    expect(await at.status()).not.toMatch(/not the ones/);
+    // An update beside the old one, which is still there.
+    const updated = { ...at.services, node: join(at.user.path, "newer", "node") };
+    const command = at.watch(["status"], { services: updated });
+    expect(await command.done).toBe(0);
+    expect(command.said.out).toMatch(/comes back by itself/);
+    expect(command.said.out).toContain(`the Node at ${at.node}`);
+    expect(command.said.out).toMatch(/not the ones this command runs on/);
   });
 
   it("says how to see why where it is kept and not running", async () => {

@@ -818,8 +818,14 @@ function comingBack(io: WatchIo, home: string, on: boolean) {
     typeof expected === "string" ? [expected] : keptProblems(home, kept, expected, platform);
   const comesBack = problems.length === 0;
   const stopped = on ? "" : `It is not running now. To see why: ${plan.why}\n`;
+  // Updated beside the old one, it comes back all the same, with what was there before.
+  const { services } = io;
+  const other =
+    services !== undefined && (kept.node !== services.node || kept.script !== services.script)
+      ? `It starts the Node at ${visible(kept.node)} and the Taskville at ${visible(kept.script)}, not the ones this command runs on. \`taskville watch off\`, then \`${keepAgain(kept)}\`, changes that.\n`
+      : "";
   const text = comesBack
-    ? `It comes back by itself after a restart, as written in ${plan.file}. \`taskville watch off\` ends that too.\n${stopped}`
+    ? `It comes back by itself after a restart, as written in ${plan.file}. \`taskville watch off\` ends that too.\n${other}${stopped}`
     : `It will not come back by itself:\n  ${problems.map(visible).join("\n  ")}\n\`taskville watch off\` takes it away; \`${keepAgain(kept)}\` then writes it anew.\n${stopped}`;
   return { text, json: { file: plan.file, comesBack, problems } };
 }
