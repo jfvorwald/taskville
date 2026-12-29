@@ -24,7 +24,8 @@ import { putKey, rigKey, testRelay } from "./watch/helpers.ts";
 const TOKEN = "t".repeat(43);
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
-const files = tempDir("tv-recorded-files-");
+// A short name: a long one that ends in random letters looks like a secret in a project root (#754).
+const files = tempDir("tv-rec-");
 const repository = join(files.path, "repository");
 const events = join(files.path, "events.jsonl");
 beforeAll(() => {
@@ -512,7 +513,7 @@ describe("a command that sends several requests", () => {
 });
 
 describe("with a real engine", () => {
-  const dir = tempDir("tv-recorded-real-");
+  const dir = tempDir("tv-real-");
   const at = join(dir.path, "home");
   let serve: Awaited<ReturnType<typeof startServe>>;
   beforeAll(async () => {
@@ -528,7 +529,7 @@ describe("with a real engine", () => {
       "--root",
       repository,
     ]);
-    expect(repo.code).toBe(0);
+    expect(repo).toMatchObject({ code: 0, stderr: "" });
   });
   afterAll(async () => {
     await serve.stop();
