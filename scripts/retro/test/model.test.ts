@@ -32,6 +32,16 @@ describe("buildModel", () => {
     expect(model.tickets.find((x) => x.key === "M9.05")?.lane).toBeNull();
   });
 
+  it("reads the lane from the ticket's label where the board was not read", () => {
+    const { board: _, ...rest } = example;
+    const issues = example.issues.map((i) =>
+      i.title.startsWith("[M9.03]") ? { ...i, labels: ["bug", "lane:web-city"] } : i,
+    );
+    const { tickets } = buildModel({ ...rest, issues }, NOW);
+    expect(tickets.find((x) => x.key === "M9.03")).toMatchObject({ lane: "web-city", size: null });
+    expect(tickets.find((x) => x.key === "M9.01")?.lane).toBeNull();
+  });
+
   it("splits planned from added at the milestone's first commit", () => {
     expect(model.start).toBe("2026-01-01T10:00:00Z");
     expect(keys(model.planned)).toEqual(["M9.01", "M9.02", "M9.03", "M9.04"]);
