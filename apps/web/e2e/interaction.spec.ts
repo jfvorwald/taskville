@@ -91,19 +91,18 @@ test("clicking an agent selects it, and Reset view restores the camera", async (
   await expect(controls).not.toHaveAttribute("data-zoom", "1");
 
   // The camera really moved: the agent is no longer under its default screen position.
-  await page.waitForTimeout(300);
-  const moved = await where(`fixture:${FRONT}`);
-  expect(Math.hypot(moved.x - agent.x, moved.y - agent.y)).toBeGreaterThan(30);
+  const away = async () => {
+    const now = await where(`fixture:${FRONT}`);
+    return Math.hypot(now.x - agent.x, now.y - agent.y);
+  };
+  await expect.poll(away).toBeGreaterThan(30);
 
   // Reset restores the default view: the agent is back under its default screen position.
   await page.getByRole("button", { name: "Reset view" }).click();
   await expect(controls).toHaveAttribute("data-azimuth-offset", "0");
   await expect(controls).toHaveAttribute("data-zoom", "1");
-  await page.waitForTimeout(300);
-  const back = await where(`fixture:${FRONT}`);
-  expect(back.x).toBeCloseTo(agent.x, 1);
-  expect(back.y).toBeCloseTo(agent.y, 1);
-  await page.mouse.click(back.x, back.y);
+  await expect.poll(away).toBeLessThan(0.05);
+  await page.mouse.click(agent.x, agent.y);
   await selected(FRONT);
   await page.mouse.click(empty.x, empty.y);
   await selected("");
@@ -114,17 +113,19 @@ test("selecting an agent behind a building fades that building, and Escape bring
   // camera half way round (12 steps of 15 degrees), where the agent is in plain view, select it.
   for (let i = 0; i < 12; i++) await page.getByRole("button", { name: "Turn right" }).click();
   await expect(controls).toHaveAttribute("data-azimuth-offset", "180");
-  await page.waitForTimeout(300);
-  const seen = await where(`fixture:${HIDDEN}`);
-  await page.mouse.click(seen.x, seen.y);
-  await selected(HIDDEN);
+  // The camera follows with the next frame, which on a slow machine takes a while.
+  await expect(async () => {
+    const seen = await where(`fixture:${HIDDEN}`);
+    await page.mouse.click(seen.x, seen.y);
+    await expect(controls).toHaveAttribute("data-selected-id", HIDDEN, { timeout: 500 });
+  }).toPass();
   await expect(canvas).not.toHaveAttribute("data-faded-areas", /review/);
 
   // Back to the default view: Review is in the way, and fades.
   await page.getByRole("button", { name: "Reset view" }).click();
   await expect(canvas).toHaveAttribute("data-faded-areas", /review/);
-  await page.waitForTimeout(400);
   if (process.env.E2E_SCREENSHOT_DIR) {
+    await page.waitForTimeout(400);
     await page.screenshot({ path: `${process.env.E2E_SCREENSHOT_DIR}/occlusion-fade.png` });
   }
 
