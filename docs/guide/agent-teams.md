@@ -10,6 +10,7 @@ Notes:
 
 - The mapping comes from the hook fields the tool sends (for Claude Code: `session_id`, `agent_id`, `agent_type` and `teammate_name`). If a teammate does not appear, check that its hooks are installed where Claude Code reads them (see [install](install.md)), then run `taskville doctor`.
 - Where a link between teammates is read from message text, it is a guess. The **Strict teammate attribution** setting shows only the links the session files record.
-- A permission request from a helper or teammate is answered the same way as any other.
+- A permission request from a helper, or from a teammate that runs inside the lead's session (Claude Code's default), is answered the same way as any other.
+- A teammate in a split pane of its own asks only in the lead's terminal. Taskville hears that somebody there needs an answer, but cannot give it. Answer it in the lead's terminal.
 - Taskville does not start, schedule or coordinate agents. It only observes them and relays your answers.
 - Anything the tools do not report through hooks is not shown.

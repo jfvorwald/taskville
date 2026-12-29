@@ -90,7 +90,7 @@ The request says why. The common notes:
 | This window is not paired with Taskville. Pair it again to answer. | Pair again. |
 | Possibly needs you: the source guessed which agent this request belongs to. | Check which agent asks before you answer. |
 
-If the engine is down or no window can hold the prompt, nothing is held and your agent asks in its terminal as if Taskville were not installed. That request is not sent later. What your agents did while the engine was down is written to a file in the Taskville home and shown as past events once the engine runs again. It never opens a prompt.
+If the engine is down or no window can hold the prompt, nothing is held and your agent asks in its terminal as if Taskville were not installed. The request itself is not sent again. What else your agents reported while the engine was down waits in a file in the Taskville home, also Claude Code's notice that it needed an answer. Once the engine runs again it is shown as past events. None of them can be answered.
 
 ## Looking around
 

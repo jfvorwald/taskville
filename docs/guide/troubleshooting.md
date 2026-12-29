@@ -37,7 +37,7 @@ Each check, with its fix:
 - **A Codex session does not show up.** Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks.
 - **Prompts do not appear in the city.** Check the `hooks` and `engine` checks.
 - **A prompt cannot be answered in the browser.** The request says why. See [when a request cannot be answered here](pairing-and-prompts.md#when-a-request-cannot-be-answered-here). For Codex, click the project's button at the top before the prompt arrives.
-- **A request shows no input.** **Hide code in the city** is on. Turn it off in settings to review and answer.
+- **A request shows no input.** Read the reason on its card first. If privacy mode is on, turn **Hide code in the city** off in settings to review and answer. If the request is not held by Taskville, that changes nothing: answer it in the terminal, and start Claude Code [with the token](install.md#let-the-browser-answer-prompts) next time.
 - **The page says the engine is offline.** Start it again with `taskville start`. What is on the screen is what was last known.
 - **No sound or no notifications.** Both are off until you turn them on in settings. A notification appears only while you are not looking at the tab.
 - **The single keys do nothing.** Check **Single-key shortcuts** in settings, and that the focus is not in a text field or a dialog.
