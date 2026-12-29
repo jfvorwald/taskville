@@ -24,8 +24,10 @@ buildDesktop(root, out).then(
     if (process.platform !== "win32") return;
     const found = programCheck(join(folder, "Taskville.exe"));
     if (!("problem" in found)) return;
+    // The sentence begins with the installer's subject, the program's hooks: only the reason is ours.
+    const why = found.problem.slice(found.problem.indexOf(": ") + 2);
     console.warn(
-      `Note: other accounts of this computer can change this folder, so do not start the app from it.\n  ${found.problem}\n  Unpack the archive in your own user folder.`,
+      `Note: do not start the app from this folder: ${why}\n  Unpack the archive in your own user folder.`,
     );
   },
   (error: Error) => {
