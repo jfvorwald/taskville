@@ -20,6 +20,30 @@ Entry format:
 
 ## Entries
 
+### L-310. A branch "merges cleanly" only after somebody has merged it
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** A report said that `main` merges cleanly into the Windows branches. Another ticket had been merged since. The merge had conflicts in the command, the key file and three tests, where both sides had added a rule of safety.
+- **Lesson** Try the merge just before the review, not when the report is written. Who wrote the rules settles the conflict, so that neither rule is lost.
+- **Action** None, awareness only.
+
+### L-309. To know who listens, ask for a proof, not for more signs
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The desktop app decided from the recorded port, the process and its start time whether the engine it had found was its own. Each review found another moment in which a stranger on that port would have been given the app's session.
+- **Lesson** After the second gap of the same kind, change the question. The engine now answers a random challenge with a key from a file that only its owner can read, and nothing is sent before that.
+- **Action** #714; every command follows in #738.
+
+### L-308. A control that edits source text goes stale without a sound
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #733 · **Recorded by** lead
+- **What happened** The rehearsal's leak control breaks a line of the publisher on purpose, to show that a leak would be found. M12.08 rewrote that line. The control stopped working, and no check on GitHub ran it.
+- **Lesson** A check that proves another check belongs in CI with it.
+- **Action** Repaired in #749; a `watch` job runs the rehearsal in #740.
+
+### L-307. A flaky app test may be too short for the first drawing
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #742 · **Recorded by** lead
+- **What happened** A lighting test failed on GitHub on a branch that touched no light. On two busy cores `main` failed the same way in 2 of 10 runs: the city's first drawing took longer than Playwright's 5 seconds.
+- **Lesson** Run `main` under the same load before looking for the fault in the branch. Runs side by side in one checkout share the pairing codes and fail for that reason alone.
+- **Action** 20 seconds for each wait of the app tests, #748; 16 of 16 passed.
+
 ### L-306. A limit that ends hung tests must not time slow ones
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
 - **What happened** Three GitHub runs failed on three different unit tests, each at 5 seconds, Vitest's default. None hung: they walk every way through the town, and GitHub's machine takes two to three times as long as ours.
