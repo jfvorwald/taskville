@@ -5,15 +5,21 @@ import { maskMarker, redactJson, redactText } from "../src/redact/index.ts";
 /** Windows counts CPU time in steps of this many microseconds: less reads as none at all. */
 const TICK = 15_625;
 
-/** The least of five runs, in CPU time: other work on the machine makes this process wait. */
-function cpuTime(work: () => unknown): number {
-  const runs = Array.from({ length: 5 }, () => {
-    const before = process.cpuUsage();
-    work();
-    const { user, system } = process.cpuUsage(before);
-    return user + system;
-  });
-  return Math.max(TICK, Math.min(...runs));
+/**
+ * The CPU time of each piece of work, as other work on the machine makes this process wait: the
+ * least of five runs. They take turns, so a machine that is slow for a while is so for all.
+ */
+function cpuTimes(...works: (() => unknown)[]): number[] {
+  const least = works.map(() => Number.POSITIVE_INFINITY);
+  for (let run = 0; run < 5; run++) {
+    works.forEach((work, i) => {
+      const before = process.cpuUsage();
+      work();
+      const { user, system } = process.cpuUsage(before);
+      least[i] = Math.min(least[i] as number, user + system);
+    });
+  }
+  return least.map((time) => Math.max(TICK, time));
 }
 
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
@@ -506,8 +512,11 @@ describe("localLine", () => {
   ])("stays fast on a long run of %s", (_name, piece) => {
     // By how it grows, whatever the machine: four times the text takes about four times as long,
     // and 16 times where each character looks at all the others.
-    const long = cpuTime(() => localLine(`Progress${piece.repeat(240_000 / piece.length)}done`));
-    const short = cpuTime(() => localLine(`Progress${piece.repeat(60_000 / piece.length)}done`));
+    const line = (length: number) => `Progress${piece.repeat(length / piece.length)}done`;
+    const [long = 0, short = 0] = cpuTimes(
+      () => localLine(line(240_000)),
+      () => localLine(line(60_000)),
+    );
     expect(long / short).toBeLessThan(10);
   });
 
