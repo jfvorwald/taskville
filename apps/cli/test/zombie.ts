@@ -10,16 +10,22 @@ export function reapAll(): void {
 }
 
 export async function unreaped(): Promise<number> {
-  // The shell's child ends at once; the shell has become a `sleep`, which waits for nobody.
-  const parent = spawn("sh", ["-c", "true & echo $!; exec sleep 30"], {
+  // The shell becomes a `sleep`, which waits for nobody. Its child is ended only after that: a
+  // shell still running would reap it.
+  const parent = spawn("sh", ["-c", "sleep 30 & echo $!; exec sleep 30"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
   parents.push(parent);
   const pid = await new Promise<number>((done) => {
     parent.stdout?.once("data", (line) => done(Number(String(line).trim())));
   });
-  while (!readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ")) {
-    await new Promise((done) => setTimeout(done, 20));
-  }
+  const until = async (file: string, says: string) => {
+    while (!readFileSync(file, "utf8").includes(says)) {
+      await new Promise((done) => setTimeout(done, 20));
+    }
+  };
+  await until(`/proc/${parent.pid}/comm`, "sleep");
+  process.kill(pid, "SIGKILL");
+  await until(`/proc/${pid}/stat`, ") Z ");
   return pid;
 }
