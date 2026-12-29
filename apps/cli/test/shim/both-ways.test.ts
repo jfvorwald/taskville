@@ -192,7 +192,8 @@ async function world(answer: (res: ServerResponse) => void = status(202), say?: 
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-function run(w: World, argv: string[], input: string | Buffer): Promise<Ran> {
+/** `open`: the input is never closed, and `open` follows it for as long as the hook runs. */
+function run(w: World, argv: string[], input: string | Buffer, open?: string): Promise<Ran> {
   const started = performance.now();
   const [command = "", ...args] = argv;
   const system = WINDOWS
@@ -207,10 +208,17 @@ function run(w: World, argv: string[], input: string | Buffer): Promise<Ran> {
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
     child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+    let feeder: NodeJS.Timeout | undefined;
     child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr, ms: performance.now() - started }));
+    child.on("close", (code) => {
+      clearInterval(feeder);
+      resolve({ code, stdout, stderr, ms: performance.now() - started });
+    });
     child.stdin.on("error", () => {});
-    child.stdin.end(input);
+    if (open === undefined) return void child.stdin.end(input);
+    child.stdin.write(input);
+    if (open !== "") feeder = setInterval(() => child.stdin.write(open), 20);
+    closers.push(() => void child.kill("SIGKILL"));
   });
 }
 
@@ -388,6 +396,40 @@ describe.each(ways)("$name", (way) => {
     expect(sent).toEqual([]);
     expect(waits).toMatchObject([{ payload: null, payloadBytesAtLeast: CAP + 1 }]);
   });
+
+  // A caller that never closes the input holds no hook.
+  it("ends on input over the limit that stays open, with its marker", async () => {
+    const w = await world();
+    const more = "a".repeat(65_536);
+
+    const ran = await run(w, way.tool(w, "claude-code"), Buffer.alloc(CAP + 4096, "a"), more);
+
+    expect([ran.code, ran.stdout]).toEqual([0, ""]);
+    expect(ran.ms).toBeLessThan(5000);
+    expect(spooled(w)).toMatchObject([{ payload: null, payloadBytesAtLeast: CAP + 1 }]);
+  }, 20_000);
+
+  it("ends where the filter gives up on a prompt whose input stays open", async () => {
+    const w = await world();
+    const command = way.context(w, "claude-code", "UserPromptSubmit", true);
+
+    const ran = await run(w, command, '{"hook_event_name":"UserPromptSubmit",', "");
+
+    expect([ran.code, ran.stdout]).toEqual([0, ""]);
+    expect(ran.stderr).toBe("Taskville: context hook skipped.\n");
+    expect(ran.ms).toBeLessThan(5000);
+    expect([w.engine.requests, spooled(w)]).toEqual([[], []]);
+  }, 20_000);
+
+  it("ends on a permission request over the limit that stays open", async () => {
+    const w = await world();
+    const large = Buffer.alloc(1024 * 1024 + 4096, "a");
+
+    const ran = await run(w, way.permission(w), large, "a".repeat(65_536));
+
+    expect([ran.code, ran.stdout, w.engine.requests]).toEqual([0, "", []]);
+    expect(ran.ms).toBeLessThan(5000);
+  }, 20_000);
 
   it.each<[string, (w: World) => void]>([
     ["a home others may write", (w) => openToOthers(w.home)],

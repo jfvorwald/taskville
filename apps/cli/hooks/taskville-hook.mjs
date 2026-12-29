@@ -37,6 +37,8 @@ const PERMISSION_CAP = 1024 * 1024;
 const ANSWER_CAP = 6400;
 const LOCK_TRIES = 20;
 const LOCK_NAP_MS = 50;
+/** How long input that nothing needs is still read for, before the hook ends. */
+const DRAIN_MS = 500;
 /** 32 bytes in base64url: the engine's key in its record (apps/engine/src/auth/proof.ts). */
 const PROOF_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const WINDOWS = process.platform === "win32";
@@ -165,13 +167,18 @@ function input(cap) {
   return Buffer.concat(parts).subarray(0, cap + 1);
 }
 
-/** Reads what is left, so the agent never writes into a closed pipe. */
-function drain() {
-  const rest = Buffer.alloc(65536);
+/**
+ * Ends the hook once what is left of its input has been read, so that the agent does not write into
+ * a closed pipe, and after `DRAIN_MS` where the input stays open, as the shell shims end. What was
+ * printed is written first.
+ */
+function drainAndEnd() {
+  const end = () => process.stdout.write("", () => process.exit(0));
+  setTimeout(end, DRAIN_MS);
   try {
-    while (read(0, rest) > 0);
+    process.stdin.on("end", end).on("error", end).resume();
   } catch {
-    // Nothing to read.
+    end();
   }
 }
 
@@ -455,10 +462,7 @@ const oversized = () => deliver(Buffer.from("null"), `,"payloadBytesAtLeast":${C
 
 async function toolEvent() {
   const raw = input(CAP);
-  if (raw.length > CAP) {
-    drain();
-    return oversized();
-  }
+  if (raw.length > CAP) return oversized();
   if (raw.every((byte) => byte === 32 || (byte >= 9 && byte <= 13))) return;
   let size = 0;
   for (const byte of raw) if (byte !== 10 && byte !== 13) raw[size++] = byte;
@@ -492,10 +496,7 @@ async function contextEvent() {
   );
   if (ran.status !== 0) return skipped();
   if (ran.stdout.length === 0) return;
-  if (ran.stdout.toString("latin1") === "oversized") {
-    drain();
-    return oversized();
-  }
+  if (ran.stdout.toString("latin1") === "oversized") return oversized();
   return deliver(ran.stdout);
 }
 
@@ -545,4 +546,4 @@ try {
 } catch {
   // A hook never fails its agent: nothing is printed and the exit status stays 0.
 }
-drain();
+drainAndEnd();
