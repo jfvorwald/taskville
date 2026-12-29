@@ -380,16 +380,16 @@ const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== 
 /**
  * Every folder and link that `path` passes through as it is written, and that what each link names
  * passes through, as far as it is there. Resolving shows only where the links end: one of them that
- * another account may point elsewhere would lead somewhere else later.
+ * another account may point elsewhere would lead somewhere else later. Nothing is looked up on a
+ * share; `share` says that the way led to one.
  */
-function passedThrough(path: string): { passed: string[]; links: string[] } {
+function passedThrough(path: string): { passed: string[]; links: string[]; share: boolean } {
   const passed: string[] = [];
   const links: string[] = [];
   let todo: string | undefined = path;
   try {
-    // Nothing is looked up on a share.
     for (let hops = 0; todo !== undefined && !SHARE.test(todo) && hops <= MAX_LINKS; hops++) {
-      let at = parse(todo).root;
+      let at: string = parse(todo).root;
       const names: string[] = todo.slice(at.length).split(sep).filter(Boolean);
       todo = undefined;
       passed.push(at);
@@ -400,7 +400,9 @@ function passedThrough(path: string): { passed: string[]; links: string[] } {
         passed.push(step);
         if (found.isSymbolicLink()) {
           links.push(step);
-          todo = join(resolve(at, readlinkSync(step)), ...names.slice(i + 1));
+          const target = readlinkSync(step);
+          // A share's two slashes would be lost in resolving.
+          todo = SHARE.test(target) ? target : join(resolve(at, target), ...names.slice(i + 1));
           break;
         }
         at = step;
@@ -409,7 +411,7 @@ function passedThrough(path: string): { passed: string[]; links: string[] } {
   } catch {
     // What cannot be looked at ends the way here; what was passed is still judged.
   }
-  return { passed, links };
+  return { passed, links, share: todo !== undefined && SHARE.test(todo) };
 }
 
 /** The paths as given that led to each folder in use: their folders and links are judged with it. */
@@ -484,9 +486,22 @@ export function deadWayProblem(
 const leadsNowhere = (link: string) =>
   `Taskville does not start: ${link} is a link that leads nowhere.`;
 
+/**
+ * On Windows, the refusal for a home that is on a share, by its text or through a link on the way.
+ * It looks up nothing on the share and runs nothing.
+ */
+export function shareProblem(
+  home: string,
+  platform: string = process.platform,
+): string | undefined {
+  if (platform !== "win32") return undefined;
+  return passedThrough(home).share ? onNetwork(home) : undefined;
+}
+
 /** The home as Taskville uses it: on Windows the real folder behind any link above it. */
 export function usedHome(home: string, platform: string = process.platform): string {
-  if (platform !== "win32" || SHARE.test(home)) return home;
+  // Resolving a home behind a link to a share would sign in to the server.
+  if (platform !== "win32" || shareProblem(home, platform) !== undefined) return home;
   const given = resolve(home);
   const at = reached(given);
   if (!("folder" in at)) return home;

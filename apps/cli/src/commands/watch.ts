@@ -10,6 +10,7 @@ import {
   deadWayProblem,
   openPrivateHome,
   presentHomeProblem,
+  shareProblem,
   untrustedWay,
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
@@ -441,6 +442,9 @@ const UNCONFIRMED =
 async function off(io: Io, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, OFF);
   const { home } = context;
+  // Nothing on a share is read or removed: looking at it signs in to the server it names.
+  const away = shareProblem(home, io.platform);
+  if (away !== undefined) fail(`${UNCONFIRMED}\n${away}`, EXIT.auth);
   // Where the way to the home leads nowhere, nothing here can be turned off, and nothing is said
   // to be.
   const dead = deadWayProblem(home, io.platform);

@@ -2,7 +2,7 @@
 // find the engine's address. The check is stood in for here: it is noted and refuses.
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { cli, freePort, tempDir } from "./helpers.ts";
 
@@ -72,14 +72,20 @@ describe("on Windows, before the home is checked", () => {
       ["watch", "off"],
       ["watch-state.json", "watch.lock"],
     ],
+    [["install", "claude-code", "--scope", "project", "--yes"], []],
   ])("`%s` opens only %s of it", async (command, expected) => {
     const { home, remove } = full();
     try {
-      const port = command[0] === "watch" ? [] : ["--port", String(await freePort())];
+      const port =
+        command[0] === "start" || command[0] === "serve"
+          ? ["--port", String(await freePort())]
+          : [];
+      // Where `install` would write: a folder beside the home.
+      const project = command[0] === "install" ? ["--project-dir", dirname(home)] : [];
       Object.assign(seen, { home, checked: false });
       seen.early.clear();
 
-      await cli([...command, ...port, "--home", home], { platform: "win32" });
+      await cli([...command, ...port, ...project, "--home", home], { platform: "win32" });
 
       expect(seen.checked).toBe(true);
       expect([...seen.early].sort()).toEqual(expected);

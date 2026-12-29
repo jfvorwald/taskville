@@ -19,6 +19,7 @@ import {
   presentHomeProblem,
   privateHomeProblem,
   type RunPowerShell,
+  shareProblem,
   untrustedWay,
 } from "../../src/config/private-files.ts";
 
@@ -677,5 +678,19 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
     } finally {
       process.env.SystemRoot = root;
     }
+  });
+});
+
+describe("a home on a share", () => {
+  it.each(["\\\\server\\share\\tv", "//server/share/tv", "\\\\?\\UNC\\server\\share\\tv"])(
+    "is told by its text: %s",
+    (home) => {
+      expect(shareProblem(home, "win32")).toContain("is on a network drive");
+      expect(shareProblem(home, "linux")).toBeUndefined();
+    },
+  );
+
+  it("is not a folder of this computer", () => {
+    expect(shareProblem(temp(), "win32")).toBeUndefined();
   });
 });

@@ -47,9 +47,9 @@ file modes, so this takes the place of the mode checks that this contract names.
 access list when it creates the folder: the folder, and every missing folder on the way to it, is
 made with that list in one call. A folder that was there is only checked, never changed. The check
 runs with the Windows PowerShell of the system folder, once per process: at every start of the
-engine (`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`; right
-before `start` and `serve` write the tokens it looks again. Other commands read the CLI token
-without it, as they read it without a mode check elsewhere.
+engine (`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`, before
+it opens one; right before `start` and `serve` write the tokens it looks again. Other commands read
+the CLI token without it, as they read it without a mode check elsewhere.
 
 `start` and `serve` write nothing into a folder that fails, and exit 1 with "Taskville does not
 start: ..." when:
@@ -86,13 +86,15 @@ one and is refused. Do not copy the old tokens back: somebody may have read them
 
 The `watch` commands fail with the same sentence and exit 5. `watch off` ends the sharing first: it
 removes the lock, then checks. Where only what is in the folder fails, it prints "Sharing is off."
-and the sentence, and exits 0. Three cases exit 5 and never say "off":
+and the sentence, and exits 0. Four cases exit 5 and never say "off":
 
 - the way to the folder cannot be trusted or checked (the rules above for folders and links on the
   way, the drive, and PowerShell): the lock that was removed may not be the publisher's, and the
   message says that Taskville cannot confirm that sharing stopped;
 - the way ends in a link to nothing: the same message, and nothing is touched, because what was
   behind it may be in use elsewhere;
+- the folder is on a network share, by its name or through a link on the way: nothing there is
+  looked at, read or removed, and the message says it cannot confirm that sharing stopped;
 - the lock cannot be removed (a process is named only where the folder passes the check).
 
 A running `watch on` holds the folder it started in, and ends within about a second when the path as
