@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WEB = fileURLToPath(new URL("../../../../apps/web", import.meta.url));
@@ -42,7 +42,8 @@ export async function startEngine(
   taken?: number,
 ): Promise<Engine> {
   const port = taken ?? (await freePort());
-  const folder = mkdtempSync(join(tmpdir(), "taskville-miniature-"));
+  // Whole: the engine runs in another folder, where a relative one would name another place.
+  const folder = mkdtempSync(join(resolve(tmpdir()), "taskville-miniature-"));
   const codesFile = join(folder, "codes.json");
   const clock = shift === undefined ? [] : ["--import", CLOCK];
   const child = spawn(process.execPath, [...clock, "e2e/engine.ts"], {

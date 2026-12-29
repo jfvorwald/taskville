@@ -30,7 +30,15 @@ import {
 import { type Stop, tabTo } from "./miniature/keyboard.ts";
 import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.ts";
 import { buildingAt } from "./miniature/places.ts";
-import { type Awaited_, installProbe, movements, type Probe, walking } from "./miniature/probe.ts";
+import {
+  type Awaited_,
+  installProbe,
+  movements,
+  type Probe,
+  WALKED_M,
+  walking,
+  wentOn,
+} from "./miniature/probe.ts";
 import { ingest, ingested } from "./miniature/replay.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
 import { missing, take, within } from "./miniature/take.ts";
@@ -81,6 +89,30 @@ test("an engine that cannot start leaves nothing behind", async () => {
     if (before === undefined) Reflect.deleteProperty(process.env, "TMPDIR");
     else process.env.TMPDIR = before;
     holder.close();
+    rmSync(kept, { recursive: true, force: true });
+  }
+});
+
+test("an engine starts with a temporary folder that is named from here", async () => {
+  const kept = mkdtempSync(join(tmpdir(), "taskville-kept-"));
+  const before = process.env.TMPDIR;
+  const here = process.cwd();
+  // The engine runs in a folder of its own, where the same words name another place.
+  process.chdir(kept);
+  process.env.TMPDIR = ".";
+  try {
+    const engine = await startEngine();
+    try {
+      expect(readdirSync(kept), "its folder").toHaveLength(1);
+      expect(await pair(engine, engine.codes.miniature as string)).toBe(200);
+    } finally {
+      await engine.stop();
+    }
+    expect(readdirSync(kept), "what was left").toEqual([]);
+  } finally {
+    process.chdir(here);
+    if (before === undefined) Reflect.deleteProperty(process.env, "TMPDIR");
+    else process.env.TMPDIR = before;
     rmSync(kept, { recursive: true, force: true });
   }
 });
@@ -502,10 +534,10 @@ test.describe("the Everyday minute, played as it happens", () => {
 
   // One rule each, and last: a test that fails has the minute played again for those after it.
   test("the one who asks stays where its request stopped it", () => {
-    const { moved, walker, stopped } = unsaid();
-    const after = moved.filter((m) => m.agent === walker && m.t > stopped + SETTLE_MS);
-    console.log(`quarter seconds the one who asks walked on: ${after.length}`);
-    expect(after.length, "walking again after its request stopped it").toBe(0);
+    const { walker, stopped } = unsaid();
+    const metres = wentOn(minute.probe.samples, walker, stopped + SETTLE_MS);
+    console.log(`the one who asks went ${metres.toFixed(3)} m on`);
+    expect(metres, "metres from where its request stopped it").toBeLessThan(WALKED_M);
   });
 
   test("a helper that walks with its parent says it is on the way", () => {
@@ -606,6 +638,24 @@ test("whether a robot moves is read from its place in the world, not from its ca
   expect(movements(lineless, session)).not.toEqual([]);
   expect(walking(lineless, "one", 3_000), "walking, with no line").toBe(true);
 
+  // From a moment on: a last step before it is not going on, and any step after it is, also one
+  // that leads back and one too slow to be seen in any few seconds.
+  const stops = seen([0, null, [2, 3]], [3_900, null, [4, 3]], [9_000, null, [4, 3]]);
+  expect(wentOn(stops, "one", 4_000), "a last step before").toBe(0);
+  const steps = seen([0, null, [2, 3]], [4_100, null, [2, 4]], [4_300, null, [2, 3]]);
+  expect(wentOn(steps, "one", 4_000), "a step after, and back").toBe(1);
+  const creeps = seen(
+    ...Array.from({ length: 20 }, (_, i): [number, Point, Point] => [
+      i * 2_000,
+      null,
+      [2 + i * 0.01, 3],
+    ]),
+  );
+  expect(movements(creeps, session)).toEqual([]);
+  expect(wentOn(creeps, "one", 4_000), "a creep").toBeGreaterThan(WALKED_M);
+  // With no place at that moment there is nothing to say it stood.
+  expect(wentOn(stops, "another", 4_000)).toBeNaN();
+
   // A helper's robot is drawn by the crew layer, and the hook's place for it stands still: its
   // line is all there is, and only farther than a card can carry it says that it walked.
   const helper = (...points: [number, number, number][]) =>
@@ -618,6 +668,55 @@ test("whether a robot moves is read from its place in the world, not from its ca
   // The farthest a card can take the line's start: across the figure's outline.
   expect(helper([0, 448, 370], [3_000, 470, 413], [6_000, 470, 413])).toEqual([]);
   expect(helper([0, 100, 100], [3_000, 200, 100], [6_000, 200, 100])).not.toEqual([]);
+});
+
+test("the probe reads a card's words only while a person can see them", async ({ page }) => {
+  await page.setContent(
+    `<div id="around"><div data-testid="agent-label" data-agent-id="one" data-state="walking"
+      >Toward Archives</div></div>`,
+  );
+  await page.evaluate(installProbe);
+  const said = await page.evaluate(async () => {
+    const hook = window as unknown as {
+      tvWait(w: Awaited_[]): void;
+      tvProbe(): Probe;
+      __taskvilleMovement(): { id: string; x: number; z: number }[];
+    };
+    let x = 0;
+    hook.__taskvilleMovement = () => [{ id: "one", x, z: 0 }];
+    const frames = async (count: number) => {
+      for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+    };
+    hook.tvWait([]);
+    await frames(3);
+    const around = document.getElementById("around") as HTMLElement;
+    for (const [name, hidden] of [
+      ["opacity", "0"],
+      ["visibility", "hidden"],
+      ["display", "none"],
+    ] as const) {
+      around.style.setProperty(name, hidden);
+      await frames(3);
+      // It walks on unseen, and that is still recorded.
+      x += 1;
+      await frames(3);
+      around.style.removeProperty(name);
+      await frames(3);
+    }
+    return hook.tvProbe().samples.map((s) => `${s.place?.x} ${s.said}`);
+  });
+  expect(said).toEqual([
+    "0 Toward Archives",
+    "0 ",
+    "1 ",
+    "1 Toward Archives",
+    "1 ",
+    "2 ",
+    "2 Toward Archives",
+    "2 ",
+    "3 ",
+    "3 Toward Archives",
+  ]);
 });
 
 test("the measuring sees a request that is cut, covered or faint", async ({ browser }) => {

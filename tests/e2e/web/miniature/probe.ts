@@ -14,7 +14,7 @@ export interface Awaited_ {
 export interface Sample {
   t: number;
   agent: string;
-  /** What the person's cards say, as read. */
+  /** What the person's cards say, of those that can be seen; empty when none can. */
   said: string;
   state: string;
   /** Where the card's line ends on the figure; absent where the card has no line. */
@@ -203,8 +203,11 @@ export function installProbe(): void {
     for (const card of document.querySelectorAll<HTMLElement>('[data-testid="agent-label"]')) {
       const agent = card.dataset.agentId ?? "";
       const person = people.get(agent) ?? { said: [], state: card.dataset.state ?? "" };
-      // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
-      person.said.push(card.innerText.replace(/\s+/g, " "));
+      // A card nobody can see says nothing, and where its robot stands is still recorded.
+      if (card.checkVisibility({ visibilityProperty: true }) && opacity(card) >= 0.05) {
+        // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
+        person.said.push(card.innerText.replace(/\s+/g, " "));
+      }
       people.set(agent, person);
     }
     for (const [agent, { said, state }] of people) {
@@ -264,7 +267,7 @@ export function installProbe(): void {
 }
 
 /** A robot that stands keeps its place to the millimetre: farther than this, it has walked. */
-const WALKED_M = 0.05;
+export const WALKED_M = 0.05;
 
 /**
  * Whether `agent`, a session, was walking at `t`: the city had it on a walk then, and its robot's
@@ -317,4 +320,18 @@ export function movements(
     }
   }
   return found;
+}
+
+/**
+ * How far `agent`, a session, got from where its robot stood at `since`, at any time after it, in
+ * metres. Not a number when there is no place to read at that moment.
+ */
+export function wentOn(samples: readonly Sample[], agent: string, since: number): number {
+  const own = samples.flatMap((s) =>
+    s.agent === agent && s.place ? [{ t: s.t, ...s.place }] : [],
+  );
+  const stood = own.filter((s) => s.t <= since).at(-1);
+  if (stood === undefined) return Number.NaN;
+  const later = own.filter((s) => s.t > since);
+  return Math.max(0, ...later.map(({ x, z }) => Math.hypot(x - stood.x, z - stood.z)));
 }
