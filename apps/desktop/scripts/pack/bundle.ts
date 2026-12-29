@@ -42,7 +42,8 @@ export function nodeForHooks(platform: NodeJS.Platform) {
       return { code: code.replaceAll("process.execPath", node), map: null };
     },
     check(): void {
-      for (const file of ["install.ts", "install-settings.ts"]) {
+      // The last writes the hooks on Windows.
+      for (const file of ["install.ts", "install-settings.ts", "install-windows.ts"]) {
         if (!reached.has(file)) throw new Error(`No Node path was found to replace in ${file}`);
       }
     },

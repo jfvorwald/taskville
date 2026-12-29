@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   checkLockfile,
   copyTree,
@@ -27,6 +27,7 @@ import {
 } from "../../../../scripts/release/src/release.ts";
 import { electronPath } from "../electron.ts";
 import { bundleMain, nodeForHooks, pageFiles, toolDirs } from "./bundle.ts";
+import { closeCompileCache } from "./compile-cache.ts";
 import { type Fuse, readFuses, writeFuses } from "./fuses.ts";
 import { ARTWORK, icns, ico, iconPng } from "./icon.ts";
 import { layOut } from "./layout.ts";
@@ -34,7 +35,7 @@ import { notices, packageDirs } from "./licenses.ts";
 import { closeModes, type Entry, listing, problemsOf } from "./listing.ts";
 import { nodeRuntime } from "./node.ts";
 import { replaceBuild } from "./publish.ts";
-import { brandWindows } from "./windows.ts";
+import { brandedWindows } from "./windows.ts";
 
 /** What the finished binary no longer does, whatever it is started with. */
 export const CLOSED: Partial<Record<Fuse, boolean>> = {
@@ -89,8 +90,11 @@ function archiveFolder(out: string, name: string, archive: string): void {
   } else if (process.platform === "darwin") {
     execFileSync("ditto", ["-c", "-k", "--keepParent", join(out, name, "Taskville.app"), archive]);
   } else {
-    // Windows' own tar writes a zip where the name asks for one.
-    execFileSync("tar", ["-a", "-cf", archive, "-C", out, name]);
+    // Windows' own tar writes a zip where the name asks for one. By its whole path: another `tar`
+    // on PATH, such as the one of Git, takes `C:` for another computer. Only names go to it, so a
+    // folder with any letters in it stays in the working folder, which Windows hands over whole.
+    const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+    execFileSync(tar, ["-a", "-cf", basename(archive), name], { cwd: out });
   }
 }
 
@@ -202,19 +206,27 @@ async function make(
       chmodSync(join(folder, "Taskville"), 0o755);
     } else if (platform === "darwin") {
       writeFileSync(join(folder, "Taskville.app/Contents/Resources/taskville.icns"), icns(artwork));
-    } else {
-      await brandWindows(at.binary, ico(artwork), version);
     }
 
-    const bytes = readFileSync(at.binary);
-    writeFuses(bytes, CLOSED);
-    writeFileSync(at.binary, bytes);
+    /** What the build does to the program: on every system the fuses, on Windows two things more. */
+    const rewritten = async (program: Buffer) => {
+      const bytes =
+        platform === "win32" ? await brandedWindows(program, ico(artwork), version) : program;
+      writeFuses(bytes, CLOSED);
+      // Elsewhere the start script takes the variable away, or there is none to do it (macOS).
+      if (platform === "win32") closeCompileCache(bytes);
+      return bytes;
+    };
+    writeFileSync(at.binary, await rewritten(readFileSync(at.binary)));
     closeModes(folder);
 
+    const source = at.from.get(relative(folder, at.binary).split(sep).join("/")) as string;
     checkContents(folder, at, dist, {
       runtime,
       runtimeSource: node.binary,
-      paths: [root, homedir(), work, out],
+      program: sha256(await rewritten(readFileSync(join(dist, source)))),
+      // A temporary folder may be named in a short form, as on Windows: both names are looked for.
+      paths: [root, homedir(), work, out].flatMap((path) => [path, realpathSync.native(path)]),
     });
 
     if (platform === "darwin") {
@@ -245,14 +257,14 @@ async function make(
 }
 
 /**
- * Every file is either the download's, unchanged (the program but for its fuses), or one of ours
- * that may be there and names no folder of this computer.
+ * Every file is either the download's, unchanged (the program as the build rewrites it), or one of
+ * ours that may be there and names no folder of this computer.
  */
 function checkContents(
   folder: string,
   at: ReturnType<typeof layOut>,
   dist: string,
-  checks: { runtime: string; runtimeSource: string; paths: string[] },
+  checks: { runtime: string; runtimeSource: string; program: string; paths: string[] },
 ): void {
   const problems: string[] = [];
   const ours: { path: string; content: Buffer }[] = [];
@@ -272,11 +284,8 @@ function checkContents(
     } else if (source === undefined) {
       ours.push({ path, content: readFileSync(join(folder, path)) });
     } else if (path === binary) {
-      // Windows' program is rewritten for its icon; elsewhere only the fuses may differ.
-      const original = readFileSync(join(dist, source));
-      writeFuses(original, CLOSED);
-      if (process.platform !== "win32" && sha256(original) !== hash) {
-        problems.push(`${path} differs from the download by more than its fuses`);
+      if (hash !== checks.program) {
+        problems.push(`${path} differs from the download by more than the build rewrites`);
       }
     } else if (hash !== sha256(readFileSync(join(dist, source)))) {
       problems.push(`${path} differs from the download`);

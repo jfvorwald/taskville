@@ -5,7 +5,7 @@ import * as ResEdit from "resedit";
 import { afterEach, expect, it } from "vitest";
 import { ico } from "../../scripts/pack/icon.ts";
 import { encodePng } from "../../scripts/pack/png.ts";
-import { brandWindows } from "../../scripts/pack/windows.ts";
+import { brandedWindows } from "../../scripts/pack/windows.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "tv-brand-"));
 afterEach(() => rmSync(scratch, { recursive: true, force: true }));
@@ -32,12 +32,13 @@ function program(file: string): void {
 }
 
 it("gives the Windows program our name, version and icon, and keeps the rest", async () => {
-  const file = join(scratch, "Taskville.exe");
+  const file = join(scratch, "electron.exe");
   program(file);
-  await brandWindows(file, ico(artwork), "1.2.3");
-  const { entries } = ResEdit.NtExecutableResource.from(
-    ResEdit.NtExecutable.from(readFileSync(file)),
-  );
+  const branded = await brandedWindows(readFileSync(file), ico(artwork), "1.2.3");
+  // The build holds what it made against what the download's program gives the same way.
+  const again = await brandedWindows(readFileSync(file), ico(artwork), "1.2.3");
+  expect(again.equals(branded)).toBe(true);
+  const { entries } = ResEdit.NtExecutableResource.from(ResEdit.NtExecutable.from(branded));
   const [version] = ResEdit.Resource.VersionInfo.fromEntries(entries);
   expect(version?.getStringValues({ lang: 1033, codepage: 1200 })).toMatchObject({
     ProductName: "Taskville",

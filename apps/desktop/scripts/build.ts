@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { programCheck } from "../../engine/src/config/private-files.ts";
 import { buildDesktop } from "./pack/build.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -18,6 +19,14 @@ buildDesktop(root, out).then(
     console.log(`Folder:   ${folder}`);
     console.log(`Archive:  ${archive} (${mb(statSync(archive).size)})`);
     console.log(`Manifest: ${manifest}`);
+    // Windows has no modes: a build takes the access list of the folder it is made in. Whether
+    // another account can change it there is asked as the installer of the hooks asks it.
+    if (process.platform !== "win32") return;
+    const found = programCheck(join(folder, "Taskville.exe"));
+    if (!("problem" in found)) return;
+    console.warn(
+      `Note: other accounts of this computer can change this folder, so do not start the app from it.\n  ${found.problem}\n  Unpack the archive in your own user folder.`,
+    );
   },
   (error: Error) => {
     console.error(`desktop:build: ${error.message}`);

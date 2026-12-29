@@ -31,12 +31,7 @@ describe("the name of the compile cache in the program", () => {
 
   it("is the string on its boundary, not a mention or the copy in Node's snapshot", () => {
     // A comment in a module's source, the snapshot's copy behind its length, and a longer name.
-    const bytes = program(
-      [`see ${NAME} here`, 4],
-      [NAME, 7],
-      [`${NAME}_PORTABLE`, 0],
-      [NAME, 0],
-    );
+    const bytes = program([`see ${NAME} here`, 4], [NAME, 7], [`${NAME}_PORTABLE`, 0], [NAME, 0]);
     const before = bytes.toString("latin1");
     const at = closeCompileCache(bytes);
     expect(at % 8).toBe(0);
