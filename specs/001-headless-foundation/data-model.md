@@ -33,7 +33,7 @@ ProjectState
 | BridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `promptId?`, `closedAt?`, `retired?` | Stored by request ID in `bridgeAliases` for a folded bridge call |
 | ClosedBridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `closedAt`, `promptId?` | A wait from a retired request in `closedBridgeAliases`. It has no request ID or answer controls. |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
-| Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
+| Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic`, `waitUncertain?` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
 `reason` values in state are always the stored form `{ text, masked, truncated }`
 (FR-017): masked by the redaction module, then cut to 280 characters.
@@ -301,6 +301,11 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   known. A notice folded into the
   request and split out again later gets its `restartedAt`. On a watch page,
   where `possibly` is all that is sent, strict attribution does set it aside.
+- The attention record of such a request has `waitUncertain: true`, apart from
+  `heuristic`, which keeps its meaning: who asks was guessed. No speech bubble is
+  made of that record, and a browser notification of it says "Possibly needs
+  you": one raised earlier is replaced, silently, and a notice counting many
+  waits as certain is closed.
 - At start the engine writes `request.expired` for every open request and folded
   bridge alias. It omits `stillWaits`, which closes the request, for an alias, and
   where the computer was started since the request was opened: no session outlives

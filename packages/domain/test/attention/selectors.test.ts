@@ -49,6 +49,19 @@ function request(id: string, extra: Partial<PendingRequest> = {}): PendingReques
 const now = ms(T0) + minutes(1);
 
 describe("needs_you", () => {
+  // M11.58: a request kept over a restart may have been answered since. Who asks is no guess, so
+  // strict attribution keeps it: the doubt has a field of its own.
+  it("says of a kept request that its wait is uncertain, and nothing of who asks", () => {
+    const state = stateOf(
+      [agent("a1")],
+      [request("r1", { restartedAt: T0 }), request("r2", { openedAt: "2026-10-30T10:00:05Z" })],
+    );
+    const [kept, certain] = attention(state, now);
+    expect(kept).toMatchObject({ requestId: "r1", heuristic: false, waitUncertain: true });
+    expect(attentionSchema.parse(kept)).toEqual(kept);
+    expect(certain).not.toHaveProperty("waitUncertain");
+  });
+
   it("raises one record per open request, carrying its kind, reason, and ID", () => {
     const state = stateOf(
       [agent("a1")],

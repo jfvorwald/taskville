@@ -205,7 +205,8 @@ data: {}
 
 `attention` holds only the `needs_you` and `trouble` records of the domain
 `attention(state, now)` selector at `computedAt` (engine clock), never `waiting`;
-silence-based trouble keeps `heuristic: true`. The snapshot lists only projects with
+silence-based trouble keeps `heuristic: true`. A request kept over a restart of the engine
+has `waitUncertain: true`: it may have been answered since (M11.58). The snapshot lists only projects with
 at least one such record. An `attention` frame with an empty array means the project
 cleared. A frame is sent only when the set of records changes (agent, level, kind,
 request ID); a change in reason text alone sends nothing. The engine recomputes on
