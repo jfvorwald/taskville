@@ -128,9 +128,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        include:
+          # Windows takes longer at each test: its files are run in two jobs.
+          - { os: windows-latest, files: app.test }
+          - { os: windows-latest, files: --exclude app.test.ts }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
+      # Windows would turn line ends into its own, and fixtures are compared byte for byte.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -140,12 +146,19 @@ jobs:
           node-version: 26.8.2
           cache: pnpm
       - name: Use a Node that only this account can change
+        if: runner.os != 'Windows'
         run: |
           umask 022
           mkdir "$HOME/node-private"
           cp "$(command -v node)" "$HOME/node-private/node"
           chmod 755 "$HOME/node-private/node"
           echo "$HOME/node-private" >> "$GITHUB_PATH"
+      - name: Use a Node that only this account can change (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory "$env:USERPROFILE\node-private" | Out-Null
+          Copy-Item (Get-Command node).Source "$env:USERPROFILE\node-private\node.exe"
+          "$env:USERPROFILE\node-private" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - run: pnpm install --frozen-lockfile
       # Ubuntu lets no ordinary program make a sandbox, so Chromium's helper has to belong to root,
       # as a person there arranges once. Without it the app does not start, and is not made to.
@@ -156,4 +169,4 @@ jobs:
           sudo chown root:root "$(dirname "$electron")/chrome-sandbox"
           sudo chmod 4755 "$(dirname "$electron")/chrome-sandbox"
       # A tray needs a screen, which the Linux runner lacks: a virtual one, from the image's own xvfb.
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} pnpm test:desktop
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} pnpm test:desktop ${{ matrix.files }}

@@ -16,6 +16,7 @@ import {
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { freePort } from "../free-port.ts";
 
 export const SHIM = join(import.meta.dirname, "..", "..", "hooks", "claude-code-shim.sh");
 
@@ -206,12 +207,7 @@ export async function startServer(initial: Mode = { kind: "status", status: 202 
 
 /** A port nothing listens on (bound and released a moment ago). */
 export async function deadUrl(): Promise<string> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return `http://127.0.0.1:${port}`;
+  return `http://127.0.0.1:${await freePort()}`;
 }
 
 export interface SpoolLine {

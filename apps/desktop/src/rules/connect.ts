@@ -88,6 +88,9 @@ export const changedMeanwhile = (code: number | undefined, stderr: string): bool
   (code === 1 && / changed while waiting; /.test(said(stderr) ?? "")) ||
   (code === 2 && / already exists$/.test(said(stderr) ?? ""));
 
+/** What `init` says first on Windows, before its reason (`apps/cli/src/commands/init.ts`). */
+const TRIED_FIRST = "Taskville cannot install the hooks here, so nothing was added. ";
+
 /** One sentence on why the folder was not connected, with what to do. `code` none: it was ended. */
 export function whyNot(code: number | undefined, stderr: string): string {
   if (code === undefined) {
@@ -100,14 +103,16 @@ export function whyNot(code: number | undefined, stderr: string): string {
   if (message.startsWith("This folder is not inside a Git repository")) {
     return "That folder is not inside a Git repository. Choose your project's folder, or run git init in it first.";
   }
-  // The reason in brackets quotes the file, and a settings file may hold a secret.
-  const broken = /^settings file (.+?) is not valid JSON \(/.exec(message)?.[1];
+  const reason = message.startsWith(TRIED_FIRST) ? message.slice(TRIED_FIRST.length) : message;
+  // The reason in brackets quotes the file, and a settings file may hold a secret: it is kept out
+  // also where some other sentence stands before this one.
+  const broken = /(?:^|\. )settings file (.+?) is not valid JSON \(/.exec(reason)?.[1];
   if (broken !== undefined) {
     return visible(
       `The settings file ${broken} is not valid JSON. Fix it first; nothing was written.`,
     );
   }
-  const link = /^(.+?) is a symlink; refusing/.exec(message)?.[1];
+  const link = /^(.+?) is a symlink; refusing/.exec(reason)?.[1];
   if (link !== undefined) {
     return visible(
       `${link} is a symlink, so nothing was written. Put a real file or folder there, then try again.`,

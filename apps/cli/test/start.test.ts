@@ -498,6 +498,36 @@ describe("the web client", () => {
     await r.stop();
   });
 
+  // The desktop app quits while its engine builds (M13.07).
+  it.each([
+    ["that fails for it", true],
+    ["that has just come to its end", false],
+  ])("stops cleanly when asked during a build %s", async (_name, fails) => {
+    const s = setup();
+    let asked: AbortSignal | undefined;
+    const port = await freePort();
+    const r = launch(["start", "--home", s.home, "--port", String(port), "--no-open"], s.home, {
+      env: { TASKVILLE_WEB_DIR: join(s.home, "web-dist") },
+      stdoutIsTTY: true,
+      sourceCheckout: true,
+      buildWeb: (signal) =>
+        new Promise((resolve, reject) => {
+          asked = signal;
+          signal?.addEventListener("abort", () =>
+            fails ? reject(new Error("pnpm build exited with code null")) : resolve(),
+          );
+        }),
+    });
+    await until(() => asked !== undefined, "the build");
+    expect(existsSync(join(s.home, "engine.lock"))).toBe(true);
+    expect(await r.stop()).toBe(0);
+    expect(r.out()).toContain("Taskville engine stopped\n");
+    expect(r.out()).not.toContain("listening");
+    expect(r.err()).toBe("");
+    expect(existsSync(engineJson(s.home))).toBe(false);
+    expect(existsSync(join(s.home, "engine.lock"))).toBe(false);
+  });
+
   it("does not build when the client is already there", async () => {
     const s = setup();
     let builds = 0;
