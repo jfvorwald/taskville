@@ -476,7 +476,7 @@ while an eligible viewer is connected (below), for `bridge.holdWindowSeconds` (d
   falls through to its own dialog. With no eligible viewer the request is still recorded (the agent
   turns red) under the source `taskville:bridge-unheld`, so it is never answerable. A request that fell
   through stays open until a matching `PostToolUse` or a later turn boundary of its agent closes it
-  (data-model.md), or the next engine start expires it.
+  (data-model.md). The next engine start ends its hold, not its need (data-model.md).
 - Over a cap: at most 64 responses are held at once and a held request's serialized input is at
   most 256 KiB (262,144 UTF-8 bytes). A request over either cap is recorded unheld (source
   `taskville:bridge-unheld`) and answered at once with the empty `2xx`.
@@ -484,7 +484,11 @@ while an eligible viewer is connected (below), for `bridge.holdWindowSeconds` (d
   `request.resolved { resolution: "answered_elsewhere", decision: "deny" }` (decision #116 D2).
 
 After fall-through the request stays open and unanswerable: the bridge no longer holds it, so a
-later city decision cannot reach Claude Code (decision #271).
+later city decision cannot reach Claude Code (decision #271). A hold that is given up without an
+answer (the window ran out, the Codex hook's connection was lost, or Claude Code closed after the
+window) is recorded as `request.expired { stillWaits: "yes" }` (source `taskville:bridge`), which
+sets `answerable: false` for the city, `requests --json` and every other reader (M11.58). A shutdown
+records nothing.
 
 A matching `PostToolUse` (exactly one request with the same session, prompt, agent, tool name, and
 input) closes the request as `answered_elsewhere` with `decision: "allow"` (decision #116 D3).

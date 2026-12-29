@@ -29,7 +29,7 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `testRun?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `namedTelemetryPromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `holdEndedAt?`, `restartedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `namedTelemetryPromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
 | BridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `promptId?`, `closedAt?`, `retired?` | Stored by request ID in `bridgeAliases` for a folded bridge call |
 | ClosedBridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `closedAt`, `promptId?` | A wait from a retired request in `closedBridgeAliases`. It has no request ID or answer controls. |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
@@ -269,8 +269,36 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   its lead's prompt. A bridge-held request is never closed by a same-session
   event (decision #116): only the engine closes it, from a matching PostToolUse or a
   closed hook (M4), `request.resolved`, or `request.expired`. `request.resolved` (engine only) closes it as
-  `answered_here` or `answered_elsewhere`; `request.expired` (engine only, emitted
-  for every open request at engine start) closes it as `expired`.
+  `answered_here` or `answered_elsewhere`; `request.expired` (engine only) ends the
+  hold, and closes the request as `expired` unless it says that the request still
+  waits (below).
+- `request.expired` and where the request still waits (M11.58). `stillWaits: "yes"`:
+  the bridge gave up a hold without an answer (the window ran out, or the
+  connection was lost). `stillWaits: "possibly"`: the engine wrote it at a start,
+  and nothing says whether the request was answered while it was away. Either way
+  the request stays `open` with `answerable: false` and keeps `openedAt`;
+  `holdEndedAt` records the end of a hold the bridge had, and `restartedAt` the
+  first start over it. One with `holdEndedAt` is otherwise treated as a held
+  request: it is closed and merged as before.
+- A request with `restartedAt` is shown as a guess ("Possibly needs you", and
+  `possibly` for a watch), though `heuristic` is not set, so strict teammate
+  attribution does not set it aside. Because it is a guess, it closes as
+  `answered_elsewhere` on the first sign that its agent went on, whichever rules
+  applied before: `tool_call.started` or `finished`, `session.started`,
+  `prompt_submitted`, `turn_ended`, `turn_failed` or `idle_prompt`,
+  `agent.finished` or `activity.ended`, of the same session and agent; and
+  `session.ended` of its session from any agent. A `late` event counts only if it
+  occurred no earlier than the request was opened. No other request is merged
+  into or with it, except a `permission_prompt` notice of the same prompt.
+- At start the engine writes `request.expired` for every open request and folded
+  bridge alias. It omits `stillWaits`, which closes the request, for an alias, and
+  where the computer was started since the request was opened: no session outlives
+  that. It knows by the boot ID (Linux, WSL2: `/proc/sys/kernel/random/boot_id`;
+  macOS: `kern.bootsessionuuid`), which it keeps in `boot-id` in the home. Where
+  either start cannot name its boot (Windows, or the first start with this rule),
+  the request must be older than the uptime by more than one hour. A request kept
+  over an earlier start is written again only to close it in this way. The answer
+  is in the event, so a replay never asks the computer.
 - A held response that ends unanswered leaves its request open and visible. The
   bridge marks the request released, in memory, only when it takes the response
   away itself (its monotonic hold timer, or a fall-through back to the terminal,
@@ -286,7 +314,8 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   request of that turn. A request still held, one folded into
   another record, and a session that lost a tracked request are left open. A
   boundary never stands in for another agent's: a lead's does not close its
-  helper's request. A restart forgets the mark, and startup expiry applies.
+  helper's request. A restart forgets the mark, and the rule for a request with
+  `restartedAt` applies.
 - A live Claude Code tool completion from the core mapper carries
   the tool use ID but omits the input needed to distinguish bridge requests.
   For an unheld Claude bridge call, including one folded into a different

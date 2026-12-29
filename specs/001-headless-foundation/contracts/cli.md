@@ -371,8 +371,8 @@ stable enough to diff in tests. With `--all` it also carries `"retired": { "agen
 ## `requests` output
 
 Without `--project`, lists every project's requests. One line per request: project,
-agent, kind, tool, waiting since, `answerable: yes|no` (yes only for bridge-held
-requests, M4), and reason. Only `open` requests unless `--all`. The command reads
+agent, kind, tool, waiting since, `answerable: yes|no` (yes only while the bridge
+holds the request, M4), and reason. Only `open` requests unless `--all`. The command reads
 the `requests` map from each project's snapshot; there is no separate route.
 
 With `--all`, a line `N older closed requests are in the event log` (singular `1 older

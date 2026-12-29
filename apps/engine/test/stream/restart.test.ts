@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
 import { type ProjectState, projectStateHash, replay } from "@taskville/domain/reducer";
 import { afterEach, describe, expect, it } from "vitest";
+import { commitEngineEvent } from "../../src/bridge/commit.ts";
 import { type Computer, computerNow } from "../../src/stream/computer.ts";
 import { addProject, bootInProcess, type Engine, ingest, input, useDbPath } from "./helpers.ts";
 
@@ -108,6 +110,56 @@ describe("a request open when the engine starts", () => {
     await waiting(boot(undefined));
     start(boot(undefined, HOUR), ASKED + HOUR + 30 * 60_000);
     expect(request()?.state).toBe("open");
+  });
+
+  it("takes the late notice of its own prompt for the same wait, and no new one", async () => {
+    const first = start(boot("boot-1"));
+    addProject(first.engine.storage, "demo");
+    const who = { sessionId: "sess-1", agentId: "claude-code:sess-1", projectId: "demo" };
+    const { storage, hub } = first.engine;
+    commitEngineEvent(
+      { storage, hub, now: () => new Date(ASKED) },
+      input("request.opened:req-1", {
+        ...who,
+        type: "request.opened",
+        sourceId: "taskville:bridge",
+        occurredAt: new Date(ASKED).toISOString(),
+        payload: { requestId: "req-1", kind: "permission", toolName: "Bash" },
+      }),
+    );
+    const { app } = start(boot("boot-1"), ASKED + 1000);
+    const { events } = mapClaudeCodeHook(
+      {
+        session_id: who.sessionId,
+        hook_event_name: "Notification",
+        notification_type: "permission_prompt",
+        message: "Claude Code needs your permission",
+      },
+      {
+        projectId: "demo",
+        sourceEventId: "notice-1",
+        receivedAt: new Date(ASKED + 6000).toISOString(),
+        late: false,
+      },
+    );
+    await ingest(app, events);
+    const requests = engine?.storage.projection<ProjectState>("demo")?.state.requests ?? {};
+    expect(Object.keys(requests)).toEqual(["req-1"]);
+    expect(requests["req-1"]).toMatchObject({ state: "open", answerable: false });
+    expect(requests["req-1"]?.restartedAt).toBeDefined();
+    // The agent goes on: the wait and the notice folded into it end together.
+    await ingest(app, [
+      input("turn-1", {
+        ...who,
+        type: "session.turn_ended",
+        occurredAt: new Date(ASKED + 9000).toISOString(),
+        payload: {},
+      }),
+    ]);
+    expect(request()?.state).toBe("answered_elsewhere");
+    expect(request()?.leadNotices?.requests.map((notice) => notice.state) ?? []).not.toContain(
+      "open",
+    );
   });
 
   it("remembers the boot in a file of the user's own", async () => {
