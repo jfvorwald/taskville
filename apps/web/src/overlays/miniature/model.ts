@@ -466,7 +466,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
 
   /**
    * `next`, with every card that says what it said before as the very card it was, so that what
-   * draws it need not draw it again; and the very list where all of them are.
+   * draws it need not draw it again.
    */
   function kindred(next: Card[]): Card[] {
     const held = new Map<string, readonly [string, Card]>();
@@ -478,7 +478,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       return one;
     });
     given = held;
-    return same(cards, built) ? built : cards;
+    return cards;
   }
 
   /**
