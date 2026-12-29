@@ -1,5 +1,5 @@
-// M13.15 (#773): the rule for a Mac's access lists, on what `/bin/ls -lde` prints there. The lines
-// are as GitHub's Mac printed them. The real `ls` is asked in apps/cli/test/install/mac-lists.test.ts.
+// M13.15 (#773): the rule for a Mac's access lists, on what `/bin/ls -lde` prints there, some of it
+// word for word from GitHub's Mac. The real `ls` is asked in apps/cli/test/install/mac-lists.test.ts.
 
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -151,6 +151,51 @@ describe("macListProblem", () => {
     expect(problem(listed(path), path)).toBeUndefined();
     expect(problem(listed(path, "user:nobody allow write"), path)).toContain("lets user:nobody");
     expect(problem(listed(path, "user:nobody deny write"), path)).toBeUndefined();
+  });
+});
+
+// Printed by macOS 26.7.3 for items given these entries with `chmod +a`.
+const TMP = "/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.UZYM90gZWr";
+const ALL = "delete,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,chown";
+const RECORDED: Record<string, string> = {
+  [`${TMP}/folder`]: `drwxr-xr-x+ 4 runner  staff  128 Dec 29 14:46 ${TMP}/folder
+ 0: group:everyone deny delete
+ 1: user:nobody allow list,add_file,search,add_subdirectory
+ 2: user:nobody allow list,add_file,search,delete,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,chown,file_inherit,directory_inherit,limit_inherit,only_inherit
+`,
+  [`${TMP}/folder/child`]: `drwxr-xr-x+ 2 runner  staff  64 Dec 29 14:46 ${TMP}/folder/child
+ 0: user:nobody inherited allow list,add_file,search,delete,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,chown
+`,
+  [`${TMP}/folder/inner`]: `-rw-r--r--+ 1 runner  staff  3 Dec 29 14:46 ${TMP}/folder/inner
+ 0: user:nobody inherited allow read,write,execute,delete,append,${ALL.slice("delete,".length)}
+`,
+  [`${TMP}/file`]: `-rw-r--r--@ 1 runner  staff  3 Dec 29 14:46 ${TMP}/file
+ 0: group:everyone deny delete
+ 1: user:runner allow write
+ 2: group:admin allow read,write,execute,delete,append,${ALL.slice("delete,".length)}
+ 3: user:nobody allow write
+`,
+};
+
+describe("what GitHub's Mac printed", () => {
+  const read: ReadAcl = (path) => RECORDED[path];
+  const why = (path: string, admins = false) =>
+    macListProblem(path, read, { admins, user: () => "runner" });
+
+  it.each(["folder", "folder/child", "folder/inner"])("refuses %s", (name) => {
+    expect(why(`${TMP}/${name}`)).toContain("lets user:nobody change it");
+  });
+
+  it("refuses a file for the group `admin`, and where that is let in for the account after it", () => {
+    expect(why(`${TMP}/file`)).toContain("lets group:admin change it");
+    expect(why(`${TMP}/file`, true)).toContain("lets user:nobody change it");
+  });
+
+  it("accepts a home folder, which macOS closes against its own removal", () => {
+    const home = `drwxr-x---+ 41 runner  staff  1312 Dec 29 14:46 /Users/runner
+ 0: group:everyone deny delete
+`;
+    expect(macListProblem("/Users/runner", () => home)).toBeUndefined();
   });
 });
 

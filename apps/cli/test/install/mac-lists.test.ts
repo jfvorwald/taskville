@@ -23,7 +23,13 @@ import { guardRealSettings, type Sandbox, sandbox, tv } from "./helpers.ts";
 guardRealSettings();
 
 let sb: Sandbox;
-afterEach(() => sb?.remove());
+afterEach(() => {
+  // An entry that denies `delete` would keep its file from being removed.
+  if (process.platform === "darwin" && sb !== undefined && existsSync(sb.root)) {
+    execFileSync("/bin/chmod", ["-R", "-N", sb.root]);
+  }
+  sb?.remove();
+});
 
 /** A sandbox named by its real path: the temporary folder of a Mac lies behind a link. */
 function made(): Sandbox & { real: string } {
