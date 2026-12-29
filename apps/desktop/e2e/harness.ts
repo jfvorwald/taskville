@@ -108,11 +108,43 @@ export function markingProgram(path: string, mark: string): void {
     writeFileSync(path, `#!/bin/sh\n: > '${mark}'\nexit 1\n`, { mode: 0o755 });
     return;
   }
-  // Windows starts a program by name only if it is one: a small one is compiled.
-  const source = `public class Mark { public static int Main() { System.IO.File.WriteAllText(@"${mark}", ""); return 1; } }`;
+  compiled(
+    path,
+    `public class Mark { public static int Main() { System.IO.File.WriteAllText(@"${mark}", ""); return 1; } }`,
+  );
+}
+
+/** Windows starts a program by name only if it is one: a small one is compiled, at `path`.exe. */
+function compiled(path: string, source: string): string {
   powershell(
     "Add-Type -TypeDefinition $env:TV_SOURCE -OutputType ConsoleApplication -OutputAssembly $env:TV_OUT",
     { TV_SOURCE: source, TV_OUT: `${path}.exe` },
+  );
+  return `${path}.exe`;
+}
+
+/** A Node that is slow to start: what the app runs with it takes a while. */
+export function slowNode(): string {
+  const node = join(folder("node"), "node");
+  if (!WINDOWS) {
+    writeFileSync(node, `#!/bin/sh\nsleep 3\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
+    return node;
+  }
+  // It waits, then runs Node with what it was given after its own name, on its own three streams.
+  return compiled(
+    node,
+    `public class Slow {
+  public static int Main() {
+    System.Threading.Thread.Sleep(3000);
+    var line = System.Environment.CommandLine;
+    var rest = line.Substring(line.StartsWith("\\"") ? line.IndexOf('"', 1) + 1 : line.IndexOf(' '));
+    var start = new System.Diagnostics.ProcessStartInfo(@"${process.execPath}", rest);
+    start.UseShellExecute = false;
+    var real = System.Diagnostics.Process.Start(start);
+    real.WaitForExit();
+    return real.ExitCode;
+  }
+}`,
   );
 }
 

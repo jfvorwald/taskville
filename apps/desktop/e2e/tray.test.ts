@@ -21,6 +21,7 @@ import {
   freePort,
   serve,
   settled,
+  slowNode,
   startAgain,
   startApp,
   TRAY,
@@ -216,13 +217,6 @@ async function twoProjects() {
     return ["alpha", "beta"].every((name) => listed.includes(name));
   });
   return { home, profile, port, engine, alpha, beta, app };
-}
-
-/** A Node that is slow to start: what the app runs with it takes a while. */
-function slowNode(): string {
-  const node = join(folder("node"), "node");
-  writeFileSync(node, `#!/bin/sh\nsleep 3\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
-  return node;
 }
 
 /**

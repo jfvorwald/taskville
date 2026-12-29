@@ -450,7 +450,7 @@ describe("an engine that this home records", () => {
     });
     await paste(app, `${other.origin}/#pair=abc`);
     await expect
-      .poll(() => ask.getByRole("alert").textContent())
+      .poll(() => ask.getByRole("alert").textContent(), SAID)
       .toMatch(/records an engine at that address/);
     expect(other.asked).toEqual(["/health"]);
     await app.close();
@@ -652,7 +652,7 @@ describe("whoever takes the port of a recorded engine", () => {
       await pasteLink(again, engine.link);
       const ask = await again.ownPage("ask");
       await expect
-        .poll(() => ask.getByRole("alert").textContent())
+        .poll(() => ask.getByRole("alert").textContent(), SAID)
         .toMatch(/records an engine at that address/);
       expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
       expect(other.sessions).toEqual([]);
@@ -708,6 +708,11 @@ const pasteLink = async (app: App, link: string) => {
   await ask.getByLabel("Pairing link").press("Enter");
 };
 
+/**
+ * How long a sentence under the field is waited for. Longer than the second `poll` gives: on
+ * Windows the first look at a record asks PowerShell who may open the home, which takes seconds.
+ */
+const SAID = { timeout: 20_000 };
 /** What is said of a home that another account could write to. Windows has no mode to say it by. */
 const OPEN_TO_OTHERS = WINDOWS ? /may be opened by another account/ : /writable/;
 
@@ -812,7 +817,7 @@ describe("a home that another account could have written", () => {
     writeRecord(home, "http://127.0.0.1:1");
     letOthersRead(home, 0o775);
     await pasteLink(app, `${other.origin}/#pair=abc`);
-    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(OPEN_TO_OTHERS);
+    await expect.poll(() => ask.getByRole("alert").textContent(), SAID).toMatch(OPEN_TO_OTHERS);
     expect(other.asked).toEqual([]);
     await app.close();
     await other.close();
@@ -974,7 +979,7 @@ describe("an engine that changed while it was opened", () => {
     await clear.reached();
     writeRecord(home, other.origin, another);
     await clear.release();
-    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(changed);
+    await expect.poll(() => ask.getByRole("alert").textContent(), SAID).toMatch(changed);
     expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
     await app.close();
     await other.close();
@@ -989,7 +994,7 @@ describe("an engine that changed while it was opened", () => {
     other.asked.length = 0;
     writeRecord(home, other.origin);
     await pasteLink(app, `${other.origin}/#pair=abc`);
-    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/could not prove/);
+    await expect.poll(() => ask.getByRole("alert").textContent(), SAID).toMatch(/could not prove/);
     expect(await ask.getByRole("alert").textContent()).not.toMatch(/delete|not running/);
     expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
     await app.close();
@@ -1040,7 +1045,9 @@ describe("an engine from before keys", () => {
     other.asked.length = 0;
     writeRecord(home, other.origin, { proof: undefined });
     await pasteLink(app, `${other.origin}/#pair=abc`);
-    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/Restart the engine/);
+    await expect
+      .poll(() => ask.getByRole("alert").textContent(), SAID)
+      .toMatch(/Restart the engine/);
     expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
     await app.close();
     await other.close();
@@ -1058,7 +1065,9 @@ describe("a home whose engine is from before keys", () => {
     other.asked.length = 0;
     writeRecord(home, old.origin, { proof: undefined });
     await pasteLink(app, `${other.origin}/#pair=abc`);
-    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/Restart the engine/);
+    await expect
+      .poll(() => ask.getByRole("alert").textContent(), SAID)
+      .toMatch(/Restart the engine/);
     expect(other.asked).toEqual([]);
     await app.close();
     await old.close();
@@ -1764,7 +1773,7 @@ describe("a program that answers as Taskville does", () => {
       mark = said;
       await ask.getByLabel("Pairing link").fill(`${other.origin}/#pair=abc`);
       await ask.getByLabel("Pairing link").press("Enter");
-      await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(sentence);
+      await expect.poll(() => ask.getByRole("alert").textContent(), SAID).toMatch(sentence);
     }
     expect(other.asked).not.toContain("/handed-a-link");
     await app.close();
@@ -1802,7 +1811,7 @@ describe("a program that answers as Taskville does", () => {
     });
     await ask.getByLabel("Pairing link").fill(engine.link);
     await ask.getByRole("button", { name: "Connect" }).click();
-    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/went wrong/);
+    await expect.poll(() => ask.getByRole("alert").textContent(), SAID).toMatch(/went wrong/);
     expect(await ask.getByRole("button", { name: "Connect" }).isEnabled()).toBe(true);
     await app.close();
 
