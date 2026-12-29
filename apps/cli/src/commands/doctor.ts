@@ -13,7 +13,7 @@ import { onLocalDrive, presentHomeProblem } from "@taskville/engine/src/config/p
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
-import { EngineClient } from "../client.ts";
+import { EngineClient, OtherAddress } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
@@ -52,7 +52,8 @@ function realProbes(context: Context): DoctorProbes {
     engineHealthy: async (url) => {
       // The proof's two askings, and the question itself.
       const signal = AbortSignal.timeout(6000);
-      const client = new EngineClient({ url, home: context.home, signal, io: context.io });
+      const { home, io, askedBy } = context;
+      const client = new EngineClient({ url, home, signal, io, askedBy });
       try {
         await (await client.send("GET", "/health")).body?.cancel();
         return true;
@@ -60,7 +61,9 @@ function realProbes(context: Context): DoctorProbes {
         if (!(error instanceof CliError)) return false;
         if (error.code === EXIT.auth) return "unauthorized";
         // An engine that could not answer well is no answer; else, why nothing was sent.
-        return error.message.startsWith("Engine error") ? false : { why: error.message };
+        if (error.message.startsWith("Engine error")) return false;
+        const fix = error instanceof OtherAddress ? { fix: error.fix } : {};
+        return { why: error.message, ...fix };
       }
     },
     onPath: (command) =>
@@ -351,7 +354,8 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
         : health === false
           ? `no answer from ${engineUrl}`
           : health.why;
-    checks.push(fail("engine", visible(why), "taskville start"));
+    const fix = typeof health === "object" ? health.fix : undefined;
+    checks.push(fail("engine", visible(why), fix ?? "taskville start"));
   }
 
   checks.push(checkHooks(io, context.home, engineUrl ?? context.url));

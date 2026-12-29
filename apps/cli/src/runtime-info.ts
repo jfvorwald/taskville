@@ -168,9 +168,14 @@ const health = async (
 
 /** An engine refuses `/health` to a caller with no credential, in a shape of its own. */
 async function refusesAsEngine(origin: string): Promise<boolean> {
-  const response = await health(origin, oneConnection());
-  const body = JSON.parse(await shortBody(response)) as { error?: { code?: unknown } } | null;
-  return response.status === 401 && body?.error?.code === "unauthorized";
+  const connection = oneConnection();
+  try {
+    const response = await health(origin, connection);
+    const body = JSON.parse(await shortBody(response)) as { error?: { code?: unknown } } | null;
+    return response.status === 401 && body?.error?.code === "unauthorized";
+  } finally {
+    connection.destroy();
+  }
 }
 
 export const answersAsTaskville = (origin: string): Promise<boolean> =>
@@ -294,24 +299,32 @@ export function readRecord(
 /**
  * Whether what listens at the record's address holds the record's key: asked with a new challenge
  * each time and nothing else, so a process that has merely got the port and the number is told
- * apart. "wrong" for a record with no key. Each asking takes a new `connection`; the last one made
- * is the one that answered.
+ * apart. "wrong" for a record with no key. Each asking takes a new `connection`, and closes it
+ * unless it proved; a proven one stays open for the caller that gave it, the last one made.
  */
 export async function proves(
   { origin, proof }: Pick<EngineRecord, "origin" | "proof">,
-  connection: () => Agent = oneConnection,
+  connection?: () => Agent,
   stop?: AbortSignal,
 ): Promise<Answer> {
   if (proof === undefined) return "wrong";
   return askTwice(async () => {
     const challenge = randomBytes(32).toString("base64url");
     const headers = { "Taskville-Challenge": challenge };
-    const response = await health(origin, connection(), headers, stop);
-    // Read to its end, which frees the connection for what follows; an engine's answer is short.
-    await shortBody(response);
-    const given = Buffer.from(response.headers.get("taskville-proof") ?? "");
-    const wanted = Buffer.from(engineProof(proof, origin, challenge));
-    return given.length === wanted.length && timingSafeEqual(given, wanted);
+    const agent = connection?.() ?? oneConnection();
+    let proved = false;
+    try {
+      const response = await health(origin, agent, headers, stop);
+      // Read to its end, which frees the connection for what follows; an engine's answer is short.
+      await shortBody(response);
+      const given = Buffer.from(response.headers.get("taskville-proof") ?? "");
+      const wanted = Buffer.from(engineProof(proof, origin, challenge));
+      proved = given.length === wanted.length && timingSafeEqual(given, wanted);
+      return proved;
+    } finally {
+      // Otherwise a listener that keeps it open is left one more socket at each asking.
+      if (!proved || connection === undefined) agent.destroy();
+    }
   });
 }
 

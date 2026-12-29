@@ -362,25 +362,46 @@ describe("taskville events follow --all", () => {
     expect(engine.requests).toHaveLength(1);
   });
 
-  it.each([
+  /** Every look at a process is answered with this error. */
+  function signalling(code: string): void {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error(code), { code });
+    });
+    cleanup.push(async () => kill.mockRestore());
+  }
+
+  const stale: [string, string | undefined][] = [
     ["no engine is recorded in the home", undefined],
-    ["the recorded pid is another user's", "EPERM"],
     ["the recorded pid is gone", "ESRCH"],
-  ])("sends the token nowhere when %s", async (_name, code) => {
+  ];
+  // On Windows the account's own engine, run as administrator, answers EPERM too.
+  if (process.platform !== "win32") stale.push(["the recorded pid is another user's", "EPERM"]);
+
+  it.each(stale)("sends the token nowhere when %s", async (_name, code) => {
     const engine = fakeEngine([{ frames: [registry(project("a", 4))], ending: "hold" }]);
     const url = await engine.listen();
     cleanup.push(() => engine.close());
     if (code !== undefined) {
       recordEngine(home.path, url);
-      const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-        throw Object.assign(new Error(code), { code });
-      });
-      cleanup.push(async () => kill.mockRestore());
+      signalling(code);
     }
     const run_ = follow(url);
     expect(await run_.exited).toBe(3);
     expect(engine.requests).toEqual([]);
   });
+
+  it.runIf(process.platform === "win32")(
+    "follows the recorded engine whose pid may not be signalled, on Windows",
+    async () => {
+      signalling("EPERM");
+      const run_ = await scripted([
+        { frames: [registry(project("a", 4)), event("a", 5)], ending: "hold" },
+      ]);
+      await run_.until(1);
+      expect(run_.printed()).toEqual(["a 5"]);
+      expect(await run_.stop()).toBe(0);
+    },
+  );
 
   it("takes localhost for the recorded 127.0.0.1, for the stream and for a gap", async () => {
     const engine = fakeEngine([
@@ -639,8 +660,12 @@ describe("taskville events follow --all", () => {
   );
 
   it("exits 3 when the engine is unreachable", async () => {
-    const run_ = follow(`http://127.0.0.1:${await freePort()}`);
+    // Recorded, so that it is asked there: and nothing answers.
+    const url = `http://127.0.0.1:${await freePort()}`;
+    recordEngine(home.path, url);
+    const run_ = follow(url);
     expect(await run_.exited).toBe(3);
+    expect(run_.out.stderr).toContain(`Engine unreachable at ${url}`);
   });
 
   it.each([

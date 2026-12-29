@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   realpathSync,
   renameSync,
@@ -402,11 +403,14 @@ describe("taskville doctor real engine probe", () => {
       const wrong = tempDir("taskville-doctor-wrongtoken-");
       dirs.push(wrong);
       writeFileSync(join(wrong.path, "token"), "not-the-token\n", { mode: 0o600 });
+      // The running engine's own record, so that it is asked and refuses the token.
+      copyFileSync(join(engineHome.path, "engine.json"), join(wrong.path, "engine.json"));
       const r = await doctorOn(wrong.path, serve.url);
       const engine = line(r.stdout, "engine") ?? "";
       expect(r.code).toBe(1);
       expect(engine).toMatch(/^fail engine/);
-      expect(engine).toMatch(/token/i);
+      // The engine's own refusal: the folder's name has "token" in it too.
+      expect(engine).toContain("rejected the token in");
       expect(engine).not.toMatch(/no answer/i);
       expect(engine).toMatch(/\n {6}fix: .*(taskville start|pair)/);
     } finally {

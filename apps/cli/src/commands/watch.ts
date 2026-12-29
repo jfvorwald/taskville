@@ -131,8 +131,6 @@ async function shownByEngine(
  */
 async function projects(io: Io, home: string): Promise<ProjectsResponse["projects"]> {
   const client = new EngineClient({ url: engineUrl(io, home), home, signal: io.signal, io });
-  // Ahead of the client's own reading of it: what fails below is told as the engine's answer.
-  readToken(home);
   try {
     const { projects: list } = await client.json<ProjectsResponse>("GET", "/v1/projects");
     // By what is read of it here, and no more: a newer engine may say more.
@@ -145,6 +143,8 @@ async function projects(io: Io, home: string): Promise<ProjectsResponse["project
     if (isAbort(error) || (error instanceof CliError && error.code === EXIT.unreachable)) {
       throw error;
     }
+    // A token file that is not there or is empty has a sentence of its own, not the engine's.
+    if (error instanceof CliError && error.code === EXIT.auth) readToken(home);
     return fail(
       "The program at the engine's address gave no usable answer; restart the engine with `taskville start`",
       error instanceof CliError ? error.code : EXIT.failure,

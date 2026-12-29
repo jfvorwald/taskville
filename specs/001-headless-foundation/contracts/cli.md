@@ -28,12 +28,14 @@ recorded in the home, once that engine has proven itself. Before each request th
 `startedAt` and `proof`; its address has to be the command's (`localhost` counts as `127.0.0.1`);
 its process has to run, as for `start`; and what listens there has to prove that it holds the
 record's `proof` ([desktop.md](desktop.md#the-proof)), asked with no token. The request then goes
-over the same connection. A connection that has proven itself is kept for the next request for 2 s; a new one
-is proven first. Otherwise nothing is sent and the command exits 3 and says to run
-`taskville start`: no record, or one whose process is gone; one for another address, which the
-sentence names, so `--url` and `$TASKVILLE_URL` can only name the recorded engine; one with no
-`proof`, from an engine that an older Taskville started (end it and start it again); or no valid
-proof. Every request goes straight to 127.0.0.1, past any proxy of the environment
+over the same connection. A connection that has proven itself is kept for the next request for 2 s
+and then closed; a new one is proven first, and one that proves nothing is closed at once. Otherwise
+nothing is sent and the command exits 3 and says what helps. With no record, one whose process is
+gone, or no valid proof, that is `taskville start`. A record for another address is named in the
+sentence, which says to leave out `--url` or to unset `$TASKVILLE_URL`, whichever named the other
+one: they can only name the recorded engine. For a record with no `proof`, from an engine that an
+older Taskville started, the sentence says to end the process of the recorded number if it is
+Taskville's engine, then to run `taskville start`. Every request goes straight to 127.0.0.1, past any proxy of the environment
 (`NODE_USE_ENV_PROXY`, `HTTP_PROXY`), and follows no redirect. So do the questions that `start`,
 `serve` and the desktop app ask of a recorded engine.
 

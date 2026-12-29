@@ -310,10 +310,13 @@ describe("taskville import: engine errors", () => {
 
   it("engine not running gives the existing hint and exit 3", async () => {
     const dead = await freePort();
+    // A home with no record, as a stopped engine leaves it.
+    const stopped = tempDir();
+    writeFileSync(join(stopped.path, "token"), "cli-token\n");
     const result = await cli(
       [
         "--home",
-        home.path,
+        stopped.path,
         "--url",
         `http://127.0.0.1:${dead}`,
         "import",
@@ -326,7 +329,9 @@ describe("taskville import: engine errors", () => {
       { cwd: rootAlpha, importPollMs: 5 },
     );
     expect(result.code).toBe(3);
+    expect(result.stderr).toContain("No running engine is recorded");
     expect(result.stderr).toContain("taskville start");
+    stopped.remove();
   });
 });
 

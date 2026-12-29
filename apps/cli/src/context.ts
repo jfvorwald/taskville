@@ -3,7 +3,7 @@ import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { givenHome } from "@taskville/engine/src/config/home.ts";
 import { enterHome, type RunPowerShell } from "@taskville/engine/src/config/private-files.ts";
-import { DEFAULT_URL, EngineClient } from "./client.ts";
+import { type AskedBy, DEFAULT_URL, EngineClient } from "./client.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { type Refused, recordText } from "./runtime-info.ts";
 
@@ -53,7 +53,7 @@ export interface DoctorProbes {
    * true or false (nothing answered); "unauthorized" when the engine rejected the CLI token; or why
    * the token was not sent.
    */
-  engineHealthy(url: string): Promise<boolean | "unauthorized" | { why: string }>;
+  engineHealthy(url: string): Promise<boolean | "unauthorized" | { why: string; fix?: string }>;
   onPath(command: string): boolean;
   listProjects(): Promise<{ id: string; name: string; roots: string[] }[]>;
 }
@@ -152,6 +152,8 @@ export interface Context {
   /** Why the address was not to be had from the home's record, where it was looked for there. */
   readonly refused: string | undefined;
   json: boolean;
+  /** How the person named `url`, where they did. */
+  askedBy: AskedBy | undefined;
   /** A client for `url`, which sends to none but the live engine recorded in the home. */
   client(): EngineClient;
 }
@@ -217,6 +219,8 @@ export function parseCommand(
   if ("problem" in entered) throw refused(entered.problem);
   const { home } = entered;
   const explicit = (values.url as string | undefined) ?? io.env.TASKVILLE_URL;
+  const askedBy =
+    values.url !== undefined ? "--url" : explicit !== undefined ? "TASKVILLE_URL" : undefined;
   if (explicit !== undefined && !isLoopbackUrl(explicit)) {
     // The engine listens on loopback only; never send the CLI token anywhere else.
     throw new CliError(
@@ -247,7 +251,8 @@ export function parseCommand(
       return engine().refused;
     },
     json: values.json === true,
-    client: () => new EngineClient({ url: engine().url, home, signal: io.signal, io }),
+    askedBy,
+    client: () => new EngineClient({ url: engine().url, home, signal: io.signal, io, askedBy }),
   };
   return { values, context };
 }

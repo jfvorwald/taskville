@@ -56,6 +56,26 @@ interface Proven {
   connection: Agent;
   key: string;
   since: number;
+  /** Closes it once it has waited too long to be used again. */
+  idle?: NodeJS.Timeout;
+}
+
+/** How the person named an address, to say what to take back. */
+export type AskedBy = "--url" | "TASKVILLE_URL";
+
+/** The address the person named is not the recorded engine's. */
+export class OtherAddress extends CliError {
+  /** What helps, as `doctor` puts it after `fix:`. */
+  readonly fix: string;
+
+  constructor(why: string, askedBy: AskedBy) {
+    const [did, fix] =
+      askedBy === "--url"
+        ? ["leave out `--url`", "leave out --url"]
+        : ["unset `TASKVILLE_URL`", "unset TASKVILLE_URL"];
+    super(EXIT.unreachable, `${why}, so nothing was sent; ${did}`);
+    this.fix = fix;
+  }
 }
 
 export class EngineClient {
@@ -64,6 +84,7 @@ export class EngineClient {
   readonly #home: string;
   readonly #signal: AbortSignal | undefined;
   readonly #io: Pick<Io, "isAlive" | "checkWindows">;
+  readonly #askedBy: AskedBy | undefined;
   #token: string | undefined;
   #free: Proven | undefined;
 
@@ -72,6 +93,8 @@ export class EngineClient {
     home: string;
     signal?: AbortSignal | undefined;
     io?: Pick<Io, "isAlive" | "checkWindows">;
+    /** What named `url`, where the person did: said where that is not the recorded engine. */
+    askedBy?: AskedBy | undefined;
   }) {
     const url = new URL(options.url);
     if (url.hostname === "localhost") url.hostname = "127.0.0.1";
@@ -79,6 +102,7 @@ export class EngineClient {
     this.#home = options.home;
     this.#signal = options.signal;
     this.#io = options.io ?? {};
+    this.#askedBy = options.askedBy;
   }
 
   /** Sends a request; returns the response for 2xx and throws a CliError otherwise. */
@@ -125,6 +149,7 @@ export class EngineClient {
     const record = this.#recorded();
     const free = this.#free;
     this.#free = undefined;
+    clearTimeout(free?.idle);
     if (free?.key === record.proof && performance.now() - free.since < KEPT_MS) {
       try {
         return await this.#sendOn(free, url, init);
@@ -133,6 +158,7 @@ export class EngineClient {
         if (!(error instanceof ConnectionGone)) throw error;
       }
     }
+    free?.connection.destroy();
     return this.#sendOn(await this.#prove(record), url, init);
   }
 
@@ -152,14 +178,17 @@ export class EngineClient {
       throw nothing(`No running engine is recorded in ${this.#home}`);
     }
     if (record.origin !== this.base) {
-      throw nothing(`The engine recorded in ${file} is at ${record.origin}, not at ${this.base}`);
+      const why = `The engine recorded in ${file} is at ${record.origin}, not at ${this.base}`;
+      if (this.#askedBy === undefined) throw nothing(why);
+      // `start` would only say that it runs.
+      throw new OtherAddress(why, this.#askedBy);
     }
     const { proof } = record;
     if (proof === undefined) {
-      // `start` alone would find it running, and leave it.
+      // `start` alone would find it running, and leave it. Only the number was looked at.
       throw new CliError(
         EXIT.unreachable,
-        `The engine recorded in ${file} was started by an older Taskville and cannot prove itself, so nothing was sent; end process ${record.pid} and run \`taskville start\``,
+        `The engine recorded in ${file} was started by an older Taskville and cannot prove itself, so nothing was sent; if process ${record.pid} is Taskville's engine, end it; then run \`taskville start\``,
       );
     }
     return { ...record, proof };
@@ -169,6 +198,7 @@ export class EngineClient {
   async #prove(record: EngineRecord & { proof: string }): Promise<Proven> {
     let connection!: Agent;
     const answer = await proves(record, () => (connection = oneConnection()), this.#signal);
+    if (this.#signal?.aborted) connection?.destroy();
     this.#signal?.throwIfAborted();
     if (answer === "proved") return { connection, key: record.proof, since: performance.now() };
     throw new CliError(
@@ -180,7 +210,12 @@ export class EngineClient {
   }
 
   async #sendOn(on: Proven, url: string, init: RequestInit): Promise<Response> {
-    this.#token ??= readToken(this.#home);
+    try {
+      this.#token ??= readToken(this.#home);
+    } catch (error) {
+      on.connection.destroy();
+      throw error;
+    }
     const headers = init.headers as Record<string, string>;
     const incoming = await direct(
       url,
@@ -194,7 +229,8 @@ export class EngineClient {
     );
     // Read to its end, the connection is free again. A stream holds it for as long as it lasts.
     incoming.on("end", () => {
-      this.#free = { ...on, since: performance.now() };
+      const idle = setTimeout(() => on.connection.destroy(), KEPT_MS).unref();
+      this.#free = { ...on, since: performance.now(), idle };
     });
     return asResponse(incoming);
   }

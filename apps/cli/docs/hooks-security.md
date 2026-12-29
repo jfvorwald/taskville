@@ -25,6 +25,8 @@ Treat the spool and local `$TASKVILLE_HOME/taskville.db` as sensitive. The hook 
 
 The shim posts the CLI token and the payload for its hook mode, and the helper prints the token, only when `$TASKVILLE_HOME/engine.json` (written by `taskville serve`) exists as a regular file, its `url` equals the target origin (`TASKVILLE_URL` with trailing slashes stripped) and its `pid` is alive (`kill -0`). Otherwise the shim spools the event without contacting the port, and the helper prints nothing and exits 0.
 
+The helper checks that `engine.json` is a plain file, names the target address and has a live process number. It does not ask for the proof that every `taskville` command asks for (M13.10) and does not look at who could have written the file, so a reused number, or a record with no `proof`, still gets it the token. The shell shims ask for no proof either.
+
 The host `localhost` is treated as `127.0.0.1` in both the target origin and the recorded `url`; no other host is rewritten. The recorded `pid` must be 1 to 7 digits (some shells truncate an oversized pid to 0, and `kill 0` would signal the caller's process group).
 
 This closes the case where the engine has exited and some other process took its port: a stale or missing `engine.json` no longer lets that process receive the token or the payloads.

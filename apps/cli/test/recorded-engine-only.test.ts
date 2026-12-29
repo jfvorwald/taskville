@@ -13,8 +13,11 @@ import {
 } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { EngineClient } from "../src/client.ts";
 import { run } from "../src/main.ts";
+import { liveEngine } from "../src/runtime-info.ts";
+import { followEngine } from "../src/watch/reader.ts";
 import { cli, freePort, proving, recordEngine, startServe, tempDir } from "./helpers.ts";
 import { putKey, rigKey, testRelay } from "./watch/helpers.ts";
 
@@ -144,10 +147,10 @@ function home(): string {
 }
 
 /** Runs one command of the table. One that would go on forever is stopped. */
-function command(args: string[], at: string, url?: string) {
+function command(args: string[], at: string, url?: string, env: Record<string, string> = {}) {
   return cli([...args, "--home", at, ...(url === undefined ? [] : ["--url", url])], {
     cwd: repository,
-    env: { HOME: at },
+    env: { HOME: at, ...env },
     // `watch on` asks again and again for 15 s before it gives up: a few questions are enough.
     signal: AbortSignal.timeout(args[0] === "watch" ? 3_000 : 15_000),
     // `doctor` otherwise looks at this computer.
@@ -169,6 +172,13 @@ function expectRefused(name: string, result: Awaited<ReturnType<typeof cli>>, wh
   expect(result.stderr).toMatch(why);
   expect(result.code).toBe(3);
 }
+
+/** What was said of the engine: the whole of stderr, or `doctor`'s line and its fix. */
+const ofEngine = (name: string, result: Awaited<ReturnType<typeof cli>>): string =>
+  name === "doctor" ? (/fail engine: .*\n.*fix: .*/.exec(result.stdout)?.[0] ?? "") : result.stderr;
+
+/** What ends an engine of before: only if the number is still its own. */
+const OLDER = /older Taskville.*if process \d+ is Taskville's engine, end it.*`taskville start`/s;
 
 /** A process that has ended. */
 const goneProcess = (): number => spawnSync(process.execPath, ["-e", ""]).pid as number;
@@ -242,6 +252,11 @@ describe.each(COMMANDS)("`taskville %s` sends nothing", (name, args) => {
     const result = await command(args(), at, other.url);
     // The sentence names the address that is recorded.
     expectRefused(name, result, new RegExp(`at ${engine.url}`));
+    // `start` would only say that it runs: what helps is said instead.
+    const said = ofEngine(name, result);
+    expect(said).toContain("leave out `--url`");
+    expect(said).not.toContain("taskville start");
+    if (name === "doctor") expect(said).toContain("fix: leave out --url");
     expect(other.seen).toEqual([]);
     expect(engine.seen).toEqual([]);
   });
@@ -251,7 +266,7 @@ describe.each(COMMANDS)("`taskville %s` sends nothing", (name, args) => {
     const at = home();
     recordEngine(at, older.url, { proof: undefined });
     const result = await command(args(), at);
-    expectRefused(name, result, /older Taskville.*`taskville start`/s);
+    expectRefused(name, result, OLDER);
     expect(older.seen).toEqual([]);
   });
 
@@ -269,15 +284,130 @@ describe.each(COMMANDS)("`taskville %s` sends nothing", (name, args) => {
   }, 20_000);
 });
 
-it("exits 5 where the recorded engine proves itself and the home has no token", async () => {
-  const engine = await listener(proving((_, response) => response.end("{}")));
+/** A home with no record and no token. */
+function bare(): string {
   const dir = tempDir("tv-recorded-");
   cleanups.push(dir.remove);
-  recordEngine(dir.path, engine.url);
-  const result = await command(["project", "list"], dir.path);
-  expect(result.stderr).toContain("No token at");
-  expect(result.code).toBe(5);
-  expectNothingSent(engine.seen);
+  return dir.path;
+}
+
+// `watch on` is left out: its preview asks first, for 15 s, and has a sentence of its own.
+it.each(COMMANDS.filter(([name]) => name !== "watch on"))(
+  "`taskville %s` says why nothing was sent, though the home has no token either",
+  async (name, args) => {
+    const older = await listener(posing);
+    const at = bare();
+    recordEngine(at, older.url, { proof: undefined });
+    const result = await command(args(), at);
+    expect(ofEngine(name, result)).toMatch(OLDER);
+    expect(result.code).toBe(name === "doctor" ? 1 : 3);
+    expect(older.seen).toEqual([]);
+  },
+);
+
+it.each(COMMANDS.filter(([name]) => name === "project list" || name === "watch name"))(
+  "`taskville %s` exits 5 where the recorded engine proves itself and the home has no token",
+  async (_name, args) => {
+    const engine = await listener(proving((_, response) => response.end("{}")));
+    const at = bare();
+    recordEngine(at, engine.url);
+    const result = await command(args(), at);
+    expect(result.stderr).toContain("No token at");
+    expect(result.code).toBe(5);
+    expectNothingSent(engine.seen);
+  },
+);
+
+it.each(COMMANDS.filter(([name]) => name === "project list" || name === "doctor"))(
+  "`taskville %s` says to unset TASKVILLE_URL where that named another address",
+  async (name, args) => {
+    const engine = await listener(proving((_, response) => response.end("{}")));
+    const other = await listener(proving((_, response) => response.end("{}")));
+    const at = home();
+    recordEngine(at, engine.url);
+    const result = await command(args(), at, undefined, { TASKVILLE_URL: other.url });
+    const said = ofEngine(name, result);
+    expect(said).toContain("unset `TASKVILLE_URL`");
+    expect(said).not.toContain("taskville start");
+    if (name === "doctor") expect(said).toContain("fix: unset TASKVILLE_URL");
+    expect([...engine.seen, ...other.seen]).toEqual([]);
+  },
+);
+
+describe("a connection that nobody needs is closed", () => {
+  /** A listener that never closes a connection itself. */
+  async function patient(answer: RequestListener) {
+    const it = await listener(answer);
+    it.server.keepAliveTimeout = 60_000;
+    const open = () =>
+      new Promise<number>((resolve) => it.server.getConnections((_, count) => resolve(count)));
+    const closed = (timeout = 1_000) =>
+      vi.waitFor(async () => expect(await open()).toBe(0), { timeout });
+    return { ...it, open, closed };
+  }
+
+  /** A home whose record names `url`. */
+  function recorded(url: string, record: Parameters<typeof recordEngine>[2] = {}): string {
+    const at = home();
+    recordEngine(at, url, record);
+    return at;
+  }
+
+  const empty: RequestListener = proving((_, response) => response.end("{}"));
+
+  it("by the client, after each proof that is wrong", async () => {
+    const wrong = await patient(posing);
+    const client = new EngineClient({ url: wrong.url, home: recorded(wrong.url) });
+    for (let asked = 0; asked < 5; asked++) {
+      await expect(client.json("GET", "/v1/projects")).rejects.toThrow(/nreachable/);
+    }
+    expect(wrong.seen).toHaveLength(5);
+    await wrong.closed();
+  });
+
+  it("by the follower of `watch`, after each proof that is wrong", async () => {
+    const wrong = await patient(posing);
+    const stop = new AbortController();
+    cleanups.push(() => stop.abort());
+    followEngine({
+      home: recorded(wrong.url),
+      signal: stop.signal,
+      changed: () => {},
+      problem: () => {},
+    });
+    await vi.waitFor(() => expect(wrong.seen.length).toBeGreaterThanOrEqual(3), {
+      timeout: 15_000,
+    });
+    await wrong.closed();
+  }, 20_000);
+
+  it.each([
+    ["a proof that is wrong", posing, {}],
+    ["a proof that is right", empty, {}],
+    ["the one question to an engine without a key", posing, { proof: undefined }],
+  ])("by `liveEngine`, after %s", async (_name, answer, record) => {
+    const engine = await patient(answer);
+    const at = recorded(engine.url, record);
+    for (let asked = 0; asked < 3; asked++) await liveEngine(at);
+    expect(engine.seen).toHaveLength(3);
+    await engine.closed();
+  });
+
+  it("by the client, where the token is not there to send", async () => {
+    const engine = await patient(empty);
+    const at = bare();
+    recordEngine(at, engine.url);
+    const client = new EngineClient({ url: engine.url, home: at });
+    await expect(client.json("GET", "/v1/projects")).rejects.toThrow(/No token/);
+    await engine.closed();
+  });
+
+  it("by the client, once it has kept a proven one and asked for nothing more", async () => {
+    const engine = await patient(empty);
+    const client = new EngineClient({ url: engine.url, home: recorded(engine.url) });
+    await client.json("GET", "/v1/projects");
+    await engine.closed(4_000);
+  });
 });
 
 describe("a command that sends several requests", () => {
