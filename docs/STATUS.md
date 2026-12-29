@@ -77,19 +77,21 @@ The owner took every recommended answer: G10 for the hosted half of the live vie
 
 The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pull/741) and [#746](https://github.com/jfvorwald/taskville/pull/746) made them reliable: a Node that no other account can change, the browser tests in six parts, and 20 seconds for a unit test. [#743](https://github.com/jfvorwald/taskville/pull/743) fixed a real fault that a slow machine had shown: the agent list took the keyboard back from somebody who had moved on.
 
+[#749](https://github.com/jfvorwald/taskville/pull/749) merged [M12.08](tasks/M12.08.md) at 8f75cdc8: the publisher reaches a hosted relay over TLS, sends a rig's key to one address only, and sends a change at most every four seconds there. [#748](https://github.com/jfvorwald/taskville/pull/748) merged [M11.49](tasks/M11.49.md) at f98d33e8: the city no longer works on what did not change. It computes 13 to 14 percent less than before and its longest frame fell from 75 to 50 ms, but it still computes 2.1 times what the old app did while agents move and 1.6 times at rest, both at the same 60 and 20 frames a second. Whether that is enough is [decision #750](https://github.com/jfvorwald/taskville/issues/750); work goes on as if it is.
+
 Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m12/tls` ([#733](https://github.com/jfvorwald/taskville/issues/733)) | The publisher reaches a hosted relay over TLS, and keeps a key for one address only | Points of the first review and of the security review |
-| `m13/app` ([#714](https://github.com/jfvorwald/taskville/issues/714)) | The desktop app: finds or starts the engine, pairs, shows the city. On Linux under WSL2 its 26 app runs pass | Its new session store is in a fresh security review; Windows and macOS after it |
-| `m13/windows-private-files`, `m13/windows-hooks` ([#712](https://github.com/jfvorwald/taskville/issues/712), [#713](https://github.com/jfvorwald/taskville/issues/713)) | The engine, the command line and the hooks on Windows. Pairing, `init`, one hook event, `doctor` and uninstalling ran on a real Windows 11 | Points of the third review, and the unit tests on GitHub's Windows machine, where hundreds that assume Linux still fail |
-| `m13/ci` ([#717](https://github.com/jfvorwald/taskville/issues/717), #740) | macOS and Windows in the checks. The whole check passed on a GitHub Mac with 11,206 tests | The two Windows branches |
-| `m11/speed` ([#742](https://github.com/jfvorwald/taskville/issues/742)) | The new city's work per second near the old one's. Both draw 60 frames moving and 20 still, but the new one computes 2.4 times as much moving and 1.75 times still | Being built |
+| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Seven points of its first review |
+| `m13/app` ([#714](https://github.com/jfvorwald/taskville/issues/714)) | The desktop app: finds or starts the engine, pairs, shows the city. The engine proves who it is before the app sends it anything | Small points of the last security review, which found nothing serious |
+| `m13/windows-private-files`, `m13/windows-hooks` ([#712](https://github.com/jfvorwald/taskville/issues/712), [#713](https://github.com/jfvorwald/taskville/issues/713)) | The engine, the command line and the hooks on Windows. The whole test suite passed on GitHub's Windows machine | Two points of a review, and one more run with `main` in both |
+| `m13/ci` ([#717](https://github.com/jfvorwald/taskville/issues/717), #740) | macOS and Windows in the checks, and the live view's rehearsal. The whole check passed on a GitHub Mac with 11,206 tests | The two Windows branches |
+| `m11/cards` ([#745](https://github.com/jfvorwald/taskville/issues/745)) | Cards nearer to their robot, and a long name on one row | Being built |
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then.
 
-The final proof of M11 (#588) has passed its 44 checks and waits for the speed work and [#745](https://github.com/jfvorwald/taskville/issues/745), after which its measurements and pictures are repeated. Then the old app, the mockup and the new app side by side for the owner, the M11 retrospective (#692), the app's screen for connecting a project (#715), and #716 to #718. Next stops for the owner: the second yes for the live view, and [G11](https://github.com/jfvorwald/taskville/issues/568) before anything is published.
+The final proof of M11 (#588) has passed its 44 checks and waits for [#745](https://github.com/jfvorwald/taskville/issues/745), after which its measurements and pictures are repeated. Then the old app, the mockup and the new app side by side for the owner, the M11 retrospective (#692), the app's screen for connecting a project (#715), and #716 to #718. Next stops for the owner: the second yes for the live view, and [G11](https://github.com/jfvorwald/taskville/issues/568) before anything is published.
 
 ## Earlier work
 
