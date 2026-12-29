@@ -13,6 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ProjectState } from "@taskville/domain/reducer";
 import { projectWatch } from "@taskville/domain/watch";
 import { encodeWatchState } from "@taskville/protocol";
+import type { NoToken } from "../client.ts";
 import { discoverUrl, type Io } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { type RelayAddress, relayAddress } from "./address.ts";
@@ -151,6 +152,7 @@ export async function preview(options: {
   const project = projector(home);
   const reading = new AbortController();
   let cause: EngineProblem = "engine_unreachable";
+  let noToken: NoToken | undefined;
   const reader = followEngine({
     home,
     signal: reading.signal,
@@ -158,12 +160,17 @@ export async function preview(options: {
     problem: (code) => {
       if (code !== undefined) cause = code;
     },
+    noToken: (why) => {
+      noToken = why;
+    },
   });
   try {
     const deadline = Date.now() + waitMs;
     let states = reader.states();
     while (states === undefined && Date.now() < deadline && signal?.aborted !== true) {
       await sleep(50);
+      // Asking again brings no token file back.
+      if (noToken !== undefined) throw noToken;
       states = reader.states();
     }
     if (states === undefined) {

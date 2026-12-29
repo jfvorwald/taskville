@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type { ClientRequest } from "node:http";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { afterAll, describe, expect, it } from "vitest";
@@ -385,14 +386,12 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
     const late = join(folder("late"), "late.mjs");
     writeFileSync(
       late,
-      `const real = globalThis.fetch;
-globalThis.fetch = async (input, init) => {
-  const answer = await real(input, init);
-  if (init?.method === "POST" && String(init.body).includes('"slow"')) {
-    await new Promise((done) => setTimeout(done, 10_000));
-  }
-  return answer;
-};
+      // Its whole process sleeps when the engine's answer arrives, before it is read.
+      `import { subscribe } from "node:diagnostics_channel";
+subscribe("http.client.response.finish", ({ request }) => {
+  if (request.method !== "POST" || !process.cwd().endsWith("slow")) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+});
 `,
     );
     const env = { TASKVILLE_NODE: node("", `--import '${late}'`) };
@@ -442,15 +441,18 @@ globalThis.fetch = async (input, init) => {
     await says(page, /^Choose a project's folder/);
     // The proof is slow here, within the two seconds it is given.
     await app.app.evaluate(() => {
-      const real = globalThis.fetch;
       Object.assign(globalThis, { asked: 0 });
-      globalThis.fetch = async (input, init) => {
-        if (new Headers(init?.headers).has("Taskville-Challenge")) {
-          (globalThis as unknown as { asked: number }).asked++;
-          await new Promise((done) => setTimeout(done, 1200));
-        }
-        return real(input, init);
-      };
+      const { subscribe } = process.getBuiltinModule("node:diagnostics_channel");
+      subscribe("http.client.request.created", (message) => {
+        const { request } = message as { request: ClientRequest };
+        if (!request.hasHeader("Taskville-Challenge")) return;
+        (globalThis as unknown as { asked: number }).asked++;
+        const end = request.end.bind(request);
+        request.end = (() => {
+          setTimeout(end, 1200);
+          return request;
+        }) as typeof request.end;
+      });
     });
     const asked = () => app.app.evaluate(() => (globalThis as unknown as { asked: number }).asked);
     /** The record names another start, so the engine is asked anew. */

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { REDUCER_VERSION, replay } from "@taskville/domain/reducer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { followEngine } from "../../src/watch/reader.ts";
-import { tempDir } from "../helpers.ts";
+import { recordEngine, tempDir } from "../helpers.ts";
 import { eventsOf, type ScriptedEngine, scriptedEngine as startScripted } from "./helpers.ts";
 
 const KITE = "kite-fen";
@@ -27,9 +27,7 @@ async function scriptedEngine(heads: Record<string, number>) {
 function reading(url: string | undefined, stallMs?: number) {
   const home = tempDir("taskville-watch-reader-");
   writeFileSync(join(home.path, "token"), "t".repeat(43), { mode: 0o600 });
-  if (url !== undefined) {
-    writeFileSync(join(home.path, "engine.json"), JSON.stringify({ url, pid: process.pid }));
-  }
+  if (url !== undefined) recordEngine(home.path, url);
   const abort = new AbortController();
   const problems: (string | undefined)[] = [];
   const reader = followEngine({

@@ -5,7 +5,7 @@ import type { StoredEnvelope } from "@taskville/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { run } from "../src/main.ts";
 import { readSse } from "../src/sse.ts";
-import { cli, freePort, startServe, tempDir } from "./helpers.ts";
+import { cli, freePort, proving, recordEngine, startServe, tempDir } from "./helpers.ts";
 
 // M11.10 (#578): the CLI is not a paired session, so no command prints `title` or `promptLine`,
 // while a paired browser reading the same events at the same time gets both.
@@ -18,15 +18,18 @@ const home = tempDir();
 let serve: Awaited<ReturnType<typeof startServe>>;
 let url = "";
 let session = "";
+/** Where the home's record leads, which is where a command of this home may send. */
+let recorded = "";
 const cleanup: (() => Promise<unknown> | unknown)[] = [];
 
 const at = (...args: string[]) =>
-  cli([...args, "--home", home.path, "--url", url], { cwd: home.path });
+  cli([...args, "--home", home.path, "--url", recorded], { cwd: home.path });
 
 beforeAll(async () => {
   const port = await freePort();
   serve = await startServe(home.path, port, () => new Date("2026-10-30T09:05:00Z"));
   url = serve.url;
+  recorded = url;
   const code = /#pair=([A-Za-z0-9_-]+)/.exec(serve.output())?.[1];
   const paired = await fetch(`${url}/v1/pairing`, {
     method: "POST",
@@ -221,14 +224,13 @@ describe("events follow --all", () => {
     const id = "all-caught-up";
     await addProject(id);
     const relay = await relayTo(url);
-    writeFileSync(
-      join(home.path, "engine.json"),
-      JSON.stringify({ url: relay.url, pid: process.pid }),
-    );
     const record = readFileSync(join(home.path, "engine.json"), "utf8");
+    recordEngine(home.path, relay.url);
+    recorded = relay.url;
     cleanup.push(() => {
       // Put the engine's own record back for whatever follows.
-      writeFileSync(join(home.path, "engine.json"), record.replace(relay.url, url));
+      writeFileSync(join(home.path, "engine.json"), record);
+      recorded = url;
     });
 
     const command = follow(["--all", "--json"], relay.url);
@@ -278,33 +280,35 @@ async function relayTo(target: string) {
   const streams = new Set<ServerResponse>();
   let gate: Promise<void> = Promise.resolve();
   let open: () => void = () => {};
-  const server = createServer((req, res) => {
-    const path = req.url ?? "/";
-    requests.push(path);
-    const city = path.startsWith("/v1/attention/events");
-    void (city ? gate : Promise.resolve()).then(() => {
-      if (city) {
-        streams.add(res);
-        res.on("close", () => streams.delete(res));
-      }
-      const forwarded = request(
-        {
-          host: engine.hostname,
-          port: engine.port,
-          path,
-          method: req.method,
-          headers: { ...req.headers, host: engine.host },
-        },
-        (answer) => {
-          res.writeHead(answer.statusCode ?? 502, answer.headers);
-          answer.pipe(res);
-          res.on("close", () => answer.destroy());
-        },
-      );
-      forwarded.on("error", () => res.destroy());
-      req.pipe(forwarded);
-    });
-  });
+  const server = createServer(
+    proving((req, res) => {
+      const path = req.url ?? "/";
+      requests.push(path);
+      const city = path.startsWith("/v1/attention/events");
+      void (city ? gate : Promise.resolve()).then(() => {
+        if (city) {
+          streams.add(res);
+          res.on("close", () => streams.delete(res));
+        }
+        const forwarded = request(
+          {
+            host: engine.hostname,
+            port: engine.port,
+            path,
+            method: req.method,
+            headers: { ...req.headers, host: engine.host },
+          },
+          (answer) => {
+            res.writeHead(answer.statusCode ?? 502, answer.headers);
+            answer.pipe(res);
+            res.on("close", () => answer.destroy());
+          },
+        );
+        forwarded.on("error", () => res.destroy());
+        req.pipe(forwarded);
+      });
+    }),
+  );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   cleanup.push(async () => {
     open();
