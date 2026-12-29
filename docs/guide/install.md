@@ -19,7 +19,7 @@ pnpm bootstrap
 
 Bootstrap checks Node and pnpm, installs dependencies, builds the web client, and offers a `taskville` command. The web build runs quietly; if it fails, bootstrap prints the last 30 lines of its output.
 
-If you decline the `taskville` command, you can still run every command as `pnpm taskville <command>` from the checkout.
+If you decline the `taskville` command, you can still run every command as `pnpm taskville <command>` from the checkout, and as `pnpm --dir <checkout> taskville <command>` from any other folder, such as the repository you want to watch.
 
 ## 2. Start the engine and pair your browser
 

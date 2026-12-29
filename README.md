@@ -89,7 +89,7 @@ taskville start    # runs the engine and opens the browser to pair
 taskville init     # adds the repository as a project and offers the Claude Code hooks
 ```
 
-Without the `taskville` command, write `pnpm taskville` instead. For Codex, run `taskville install codex --scope project`. No real session handy? `taskville demo` plays invented agents. If something is off, `taskville doctor` checks each piece and says how to fix it.
+Without the `taskville` command, write `pnpm --dir <checkout> taskville` instead, with the folder of your Taskville checkout. That works from any repository. For Codex, run `taskville install codex --scope project`. No real session handy? `taskville demo` plays invented agents. If something is off, `taskville doctor` checks each piece and says how to fix it.
 
 The **[user guide](docs/guide/README.md)** covers [install](docs/guide/install.md), [pairing and answering prompts](docs/guide/pairing-and-prompts.md), [privacy](docs/guide/privacy.md), [agent teams](docs/guide/agent-teams.md) and [troubleshooting](docs/guide/troubleshooting.md).
 

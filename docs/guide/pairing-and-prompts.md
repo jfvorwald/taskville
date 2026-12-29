@@ -42,6 +42,8 @@ The header's "N need you" opens the one that has waited longest. Some requests m
 
 Click a request's card, or press its number. The request opens with who is asking, the project, how long it has waited, the working directory and the exact input.
 
+Taskville has the exact input only of a request that it holds. Of any other, such as one of a Claude Code that was [started without the token](install.md#let-the-browser-answer-prompts), the card says who asks and sends you to the terminal. History has no exact input either.
+
 ![A request opened beside the city, with the exact input of the command and the buttons Allow once, Deny and Open session.](../screenshots/permission-card.png)
 
 - **Allow once** lets that one request through. It stays disabled until the exact input is on the screen, every masked value has been revealed, and a long input has been scrolled to its end.
@@ -88,7 +90,7 @@ The request says why. The common notes:
 | This window is not paired with Taskville. Pair it again to answer. | Pair again. |
 | Possibly needs you: the source guessed which agent this request belongs to. | Check which agent asks before you answer. |
 
-If the engine is down or no window can hold the prompt, nothing is held and your agent behaves as if Taskville were not installed. Prompts that arrived while the engine was down are shown from the spool as past events. They never open a new prompt.
+If the engine is down or no window can hold the prompt, nothing is held and your agent asks in its terminal as if Taskville were not installed. That request is not sent later. What your agents did while the engine was down is written to a file in the Taskville home and shown as past events once the engine runs again. It never opens a prompt.
 
 ## Looking around
 
@@ -112,4 +114,4 @@ The **Single-key shortcuts** setting turns the single keys off. `Escape` and `Al
 
 - In a small window the city shrinks and the requests come first. A very low window shows two requests and counts the rest ("+N"). If the city cannot be drawn, requests and agents are listed instead.
 - **Reduced motion** follows your system unless you set it in settings.
-- **Hide code in the city** is for a shared screen: file names, commands, titles, prompt lines and names are replaced or left out. See [privacy](privacy.md#hiding-code).
+- **Hide code in the city** is for a shared screen: file names, commands, titles, prompt lines and names are replaced or left out. A request then shows no input, and cannot be answered until you turn the setting off.
