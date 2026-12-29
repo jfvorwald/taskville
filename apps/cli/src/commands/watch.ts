@@ -31,6 +31,7 @@ import {
   keptText,
   type Plan,
   planKeep,
+  publisherWords,
   readKept,
   removal,
   type Services,
@@ -38,10 +39,13 @@ import {
   startProblems,
   startsProblem,
   takeAway,
+  taskProblems,
   thereIs,
+  windowsHomeProblem,
   writeFiles,
   writeKept,
 } from "../watch/keep/service.ts";
+import { isWritten, programsCheck, readTask, startDetached } from "../watch/keep/windows.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
@@ -93,8 +97,8 @@ const KEEP_WAIT_MS = START_MS + 10_000;
 const STOPPED = 130;
 
 const ON = "taskville watch on [--relay <url>] [--keep] [--yes] [--home <dir>]";
-/** What the service starts, not a command for people. */
-const RUN = "taskville watch run [--home <dir>]";
+/** What the service starts, not a command for people. `--detach`: the Windows task's. */
+const RUN = "taskville watch run [--detach] [--home <dir>]";
 const OFF = "taskville watch off [--home <dir>]";
 const STATUS = "taskville watch status [--json] [--home <dir>]";
 const NAME = "taskville watch name [(--project <id> | --sessions) --name <name>] [--home <dir>]";
@@ -215,10 +219,6 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
     ON,
     { refused: turnedAway },
   );
-  // Before anything of the home is read for it: the check of the home does not make it ready.
-  if (values.keep === true && (io.platform ?? process.platform) === "win32") {
-    fail("`--keep` is not ready on Windows yet, so nothing was written.");
-  }
   const typed = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
   // As it is shown, kept and sent to. What is refused is refused by the publisher, unrepeated.
   const relay = relayAddress(typed)?.url ?? typed;
@@ -270,8 +270,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
           "Another `taskville watch on --keep` or `watch off` is at work on this home, so nothing was changed: try again.",
         );
         // Again, before the first write: the question may have been answered much later.
-        refuseUnsafe(keep.services, keep.name);
-        await refuseToWrite(keep.services, home, keep.plan);
+        refuseUnsafe(io, keep.services, keep.name);
+        await refuseToWrite(io, keep.services, home, keep.plan);
       }
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
@@ -283,9 +283,10 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
         keep &&
         (async () => {
           // A file that came meanwhile is left by the write itself; a job has to be asked for.
-          const held = await keep.services.run(keep.plan.loaded);
-          if (held.ok) await refuseToWrite(keep.services, home, keep.plan);
-          refuseUnsafe(keep.services, keep.name);
+          if (await holds(io, keep.services, keep.plan)) {
+            await refuseToWrite(io, keep.services, home, keep.plan);
+          }
+          refuseUnsafe(io, keep.services, keep.name);
           refuseOpenFolders(keep.services, keep.plan);
         });
       if (!(await keepKey(io, home, relay, at.moved, again))) return strayed();
@@ -519,30 +520,72 @@ interface Keeping {
   name: string;
 }
 
+const onWindows = (io: Io): boolean => (io.platform ?? process.platform) === "win32";
+
+/**
+ * On Windows the real paths of what runs now: they are what is checked and written, and a Node
+ * behind a link, as version managers have it, would not pass the check.
+ */
+function servicesFor(io: WatchIo): Services | undefined {
+  const { services } = io;
+  if (services === undefined || !onWindows(io)) return services;
+  const real = (path: string) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return path;
+    }
+  };
+  return { ...services, node: real(services.node), script: real(services.script) };
+}
+
 /** The plan for this home: with what its record names, or with what runs now. */
-const planFor = (io: WatchIo, home: string, kept?: Kept): Plan | string =>
-  planKeep(
+const planFor = (io: WatchIo, home: string, kept?: Kept, user?: string): Plan | string => {
+  const services = servicesFor(io);
+  return planKeep(
     {
       platform: io.platform ?? process.platform,
       env: io.env,
-      uid: io.services?.uid,
-      node: kept?.node ?? io.services?.node ?? "",
-      script: kept?.script ?? io.services?.script ?? "",
+      uid: services?.uid,
+      node: kept?.node ?? services?.node ?? "",
+      script: kept?.script ?? services?.script ?? "",
       home,
+      user,
     },
     kept,
   );
+};
 
-/** What the service would run and read has to be out of other accounts' reach. */
-function refuseUnsafe(services: Services, home: string): void {
+/**
+ * What the service would run and read has to be out of other accounts' reach. On Windows the answer
+ * is this account's SID.
+ */
+function refuseUnsafe(io: WatchIo, services: Services, home: string): string | undefined {
+  if (onWindows(io)) {
+    const open = windowsHomeProblem(home, io.checkWindows);
+    if (open !== undefined) fail(open, EXIT.auth);
+    const found = programsCheck(services.node, services.script, io.checkWindows);
+    if ("me" in found) return found.me;
+    return fail(
+      `Nothing is kept, as the task runs it unattended: ${found.problem}. Use a Node and a Taskville that only you, the system and administrators can change.`,
+    );
+  }
   const problem = homeProblem(home, services.view);
   if (problem !== undefined) fail(problem);
   const open = startsProblem(services.node, services.script, services.view);
   if (open !== undefined) fail(`Nothing is kept, as the service runs it unattended: ${open}.`);
 }
 
-/** And so have the folders it is started from. */
+/** Whether the service manager runs or holds a job of this name. */
+async function holds(io: WatchIo, services: Services, plan: Plan): Promise<boolean> {
+  if (plan.task === undefined) return (await services.run(plan.loaded)).ok;
+  const task = readTask(plan.name, io.checkWindows);
+  return task !== undefined && task !== "none";
+}
+
+/** And so have the folders it is started from. On Windows that is the home, which was checked. */
 function refuseOpenFolders(services: Services, plan: Plan): void {
+  if (plan.task !== undefined) return;
   const open = foldersProblem(plan, services.view);
   if (open !== undefined) fail(`Nothing is kept, as the service is started from there: ${open}.`);
 }
@@ -554,23 +597,27 @@ async function keeping(io: WatchIo, home: string, relay: string): Promise<Keepin
       "--keep takes a relay over https only: one on this computer is plain http, and after a restart whoever takes its port first would get the key, with nobody watching. `watch on` without --keep works as before.",
     );
   }
-  const { services } = io;
+  const services = servicesFor(io);
   if (services === undefined) return fail("Sharing cannot be kept from here.");
   const platform = io.platform ?? process.platform;
   const paths = { node: services.node, script: services.script, home };
   const odd = pathProblem(platform, paths);
   if (odd !== undefined) fail(odd);
-  refuseUnsafe(services, home);
-  const plan = planFor(io, home);
+  const user = refuseUnsafe(io, services, home);
+  const plan = planFor(io, home, undefined, user);
   if (typeof plan === "string") return fail(plan);
-  if (!(await services.run(plan.check)).ok) {
+  if (plan.task !== undefined) {
+    if (readTask(plan.name, io.checkWindows) === undefined) {
+      fail("The Task Scheduler does not answer, so nothing was written.");
+    }
+  } else if (!(await services.run(plan.check)).ok) {
     fail(
       `The service manager of your account does not answer (\`${shownCommand(plan, plan.check)}\` failed), so nothing was written.${
         plan.kind === "systemd" ? " In WSL2, systemd has to be turned on." : ""
       }`,
     );
   }
-  await refuseToWrite(services, home, plan);
+  await refuseToWrite(io, services, home, plan);
   return { services, plan, name: home, when: await comesBackWhen(io, services, plan) };
 }
 
@@ -578,7 +625,12 @@ async function keeping(io: WatchIo, home: string, relay: string): Promise<Keepin
  * `--keep` is for a home where nothing is kept. Looked at before the question and again after the
  * yes: fails where writing would replace something, leave something behind or be unsafe.
  */
-async function refuseToWrite(services: Services, home: string, plan: Plan): Promise<void> {
+async function refuseToWrite(
+  io: WatchIo,
+  services: Services,
+  home: string,
+  plan: Plan,
+): Promise<void> {
   const record = join(home, KEEP_FILE);
   // Also one that cannot be read.
   if (thereIs(record)) {
@@ -587,14 +639,18 @@ async function refuseToWrite(services: Services, home: string, plan: Plan): Prom
     );
   }
   refuseOpenFolders(services, plan);
-  const left = removal(plan, (await services.run(plan.loaded)).ok);
+  const left = removal(plan, await holds(io, services, plan));
   if (left.length === 0) return;
+  const what = plan.task === undefined ? "A service" : "A task or a file";
   fail(
-    `A service of this home's name is there and this home has no record of it, so nothing was changed; see that it is yours, then remove it:\n  ${left.join("\n  ")}`,
+    `${what} of this home's name is there and this home has no record of it, so nothing was changed; see that it is yours, then remove it:\n  ${left.join("\n  ")}`,
   );
 }
 
 async function comesBackWhen(io: WatchIo, services: Services, plan: Plan): Promise<string> {
+  if (plan.kind === "schtasks") {
+    return "It comes back when you log in to Windows after a restart. A console window may show\nfor a moment then.";
+  }
   if (plan.kind !== "systemd") return "It comes back when you log in after a restart.";
   const wsl = io.env.WSL_DISTRO_NAME
     ? "\nIn WSL2 it comes back when WSL starts, which Windows does not do by itself."
@@ -623,18 +679,26 @@ const keptFor = (relay: string, { services, plan, name }: Keeping): Kept => ({
   file: plan.file,
   node: services.node,
   script: services.script,
+  ...(plan.task === undefined ? {} : { user: plan.task.user }),
 });
 
 /** The whole of each file and each command, before any of it. */
 function showKeep(io: Io, relay: string, keep: Keeping): void {
   const { plan } = keep;
-  const octal = (mode: number) => mode.toString(8).padStart(4, "0");
+  // Windows has no modes: there the home's access list closes both files.
+  const mode = (bits: number) =>
+    plan.task === undefined ? ` (mode ${bits.toString(8).padStart(4, "0")})` : "";
   io.stdout("To come back after a restart, two files are written and then commands are run.\n\n");
-  io.stdout(`${plan.file} (mode ${octal(plan.mode)}):\n${plan.text}\n`);
-  io.stdout(`${join(keep.name, KEEP_FILE)} (mode 0600):\n${keptText(keptFor(relay, keep))}\n`);
+  io.stdout(`${plan.file}${mode(plan.mode)}:\n${plan.text}\n`);
+  io.stdout(`${join(keep.name, KEEP_FILE)}${mode(0o600)}:\n${keptText(keptFor(relay, keep))}\n`);
   io.stdout("Then it runs:\n");
   for (const argv of plan.start) io.stdout(`  ${shownCommand(plan, argv)}\n`);
   if (plan.link !== undefined) io.stdout(`which adds the link ${plan.link}\n`);
+  if (plan.task !== undefined) {
+    io.stdout(
+      `which adds the task ${plan.name} to the Task Scheduler, for your account (${plan.task.user})\nalone and with no more than your rights.\n`,
+    );
+  }
   io.stdout(`\`taskville watch off\` takes all of it away.\n${keep.when}\n\n`);
 }
 
@@ -653,7 +717,7 @@ async function keepOn(
   const { services, plan } = keep;
   // Nothing was there before, so all of it is this attempt's to take back.
   const undo = async () => {
-    const byHand = await takeAway(home, plan, services);
+    const byHand = await takeAway(home, plan, services, io.checkWindows);
     return byHand.length === 0 ? "" : ` To finish by hand:\n  ${byHand.join("\n  ")}`;
   };
   let since: string;
@@ -667,6 +731,13 @@ async function keepOn(
     for (const argv of plan.start) {
       const { ok, out } = await services.run(argv);
       if (!ok) fail(`\`${shownCommand(plan, argv)}\` failed (${visible(out.trim())})`);
+      // Before it is started: what the scheduler holds is what runs, and what `off` will remove.
+      if (plan.task !== undefined && argv[1] === "/Create") {
+        const task = readTask(plan.name, io.checkWindows);
+        if (task === undefined || task === "none" || !isWritten(task, plan.task)) {
+          fail("The Task Scheduler does not hold the task as it was written");
+        }
+      }
     }
     const found = await sharingKept(io, home, at, earlier);
     if (found === undefined) {
@@ -679,7 +750,7 @@ async function keepOn(
   } catch (error) {
     // Something came between the last look and the write: refused as that look would have.
     if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      await refuseToWrite(services, home, plan);
+      await refuseToWrite(io, services, home, plan);
     }
     const message = error instanceof CliError ? error.message : (error as Error).message;
     const rest = written ? await undo() : "";
@@ -744,20 +815,31 @@ async function pageNote(io: Io, home: string): Promise<string> {
  * for an engine, starts none, and asks nothing.
  */
 async function runKept(io: WatchIo, args: string[]): Promise<number> {
-  const { context } = parseCommand(io, args, {}, RUN, { refused: turnedAway });
+  const { values, context } = parseCommand(io, args, { detach: { type: "boolean" } }, RUN, {
+    refused: turnedAway,
+  });
+  // The task's own process only leaves the publisher behind, without its console window.
+  if (values.detach === true) {
+    const { services } = io;
+    if (services === undefined) return fail("Sharing cannot be kept from here.");
+    const words = publisherWords(services.script, context.given);
+    await (services.detach ?? startDetached)([services.node, ...words]);
+    return EXIT.ok;
+  }
   const refusal = failedHome(io, context.home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
   const kept = readKept(context.home);
   if (kept === undefined) {
     return fail("Nothing is kept for this home: `taskville watch on --keep` does that.");
   }
-  const { services } = io;
+  const services = servicesFor(io);
   const { why, auth } = keptProblems(context.home, kept, {
     platform: io.platform ?? process.platform,
     // What runs now.
     node: services?.node ?? kept.node,
     script: services?.script ?? kept.script,
     view: services?.view,
+    check: io.checkWindows,
   });
   if (why.length > 0) {
     const newKey =
@@ -988,9 +1070,9 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     record !== undefined && isFresh(record.at) && holder === record.pid && ownProcessAlive(holder)
       ? record
       : undefined;
-  // Nothing is kept on Windows yet, and reading the record there would run the check first.
-  const windows = (io.platform ?? process.platform) === "win32";
-  const kept = windows ? undefined : readKept(home);
+  // As `asFound`: on Windows the check of the home would come first.
+  const windows = onWindows(io);
+  const kept = readKept(home, windows);
   // Without its lock the publisher sends nothing more, and the page shows no mark.
   const lock = join(home, WATCH_LOCK_FILE);
   // With the record goes the yes: from here on nothing starts again by itself. Each on its own,
@@ -1005,12 +1087,14 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
       }
     });
     if (stuck.length === 0) return;
-    // The service is taken away all the same, which ends what it runs.
-    const keep = windows ? undefined : keptHere(io, home, of);
-    const rest = keep?.ours === true ? await takeAway(home, keep.plan, io.services) : [];
     const what = stuck.map(({ path, code }) => `${path} cannot be removed (${code})`).join(", ");
     // What was read says who is sharing only in a home that passes.
     const unchecked = failedHome(io, home);
+    // The service is taken away all the same, which ends what it runs. Not by the record of a
+    // home that does not pass.
+    const keep = unchecked === undefined ? keptHere(io, home, of) : undefined;
+    const rest =
+      keep?.ours === true ? await takeAway(home, keep.plan, io.services, io.checkWindows) : [];
     if (unchecked !== undefined) fail(`${what}. ${unchecked}`, EXIT.auth);
     const on = running !== undefined && stuck.some(({ path }) => path === lock);
     fail(
@@ -1029,13 +1113,20 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   if (refusal !== undefined) {
     // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
     io.stdout("Sharing is off.\n");
+    // The task is left to the person: what a home that does not pass says of it is not acted on.
+    const left = windows && kept !== undefined ? keptHere(io, home, kept) : undefined;
+    if (left !== undefined) {
+      io.stdout(
+        `The task ${left.plan.name} may still be in the Task Scheduler. It shares nothing without its record. To remove it yourself:\n  ${removal(left.plan, true).map(visible).join("\n  ")}\n`,
+      );
+    }
     io.stderr(`${refusal}\n`);
     return EXIT.ok;
   }
 
   // One that `--keep` is writing just now sees its record gone and takes back what it wrote.
-  const nothing = windows || (kept === undefined && keptHere(io, home, kept) === undefined);
-  const keeping = !windows && (!nothing || thereIs(join(home, KEEP_LOCK_FILE)));
+  const nothing = kept === undefined && keptHere(io, home, kept) === undefined;
+  const keeping = !nothing || thereIs(join(home, KEEP_LOCK_FILE));
   // Where there is no home, nothing is writing into it, and none is made.
   const release =
     keeping && existsSync(home)
@@ -1100,6 +1191,7 @@ async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Prom
     return EXIT.failure;
   }
   const { plan } = keep;
+  if (plan.task !== undefined) return takeTask(io, home, keep);
   const { file, link } = plan;
   if (!keep.ours) {
     // A link that points at nothing enables nothing, whoever made it.
@@ -1129,6 +1221,55 @@ async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Prom
 }
 
 /**
+ * `takeKept` on Windows, where the task is what brings it back: only the task that the record says
+ * was written is removed, and every other of this name is left and named.
+ */
+async function takeTask(
+  io: WatchIo,
+  home: string,
+  { kept, plan, home: named }: NonNullable<ReturnType<typeof keptHere>>,
+): Promise<number> {
+  const task = readTask(plan.name, io.checkWindows);
+  // Where that cannot be told, it may be there.
+  const commands = removal(plan, task !== "none")
+    .map(visible)
+    .join("\n  ");
+  const leftAlone = (why: string) => {
+    if (commands !== "") io.stdout(`${why} To remove it yourself:\n  ${commands}\n`);
+    return EXIT.ok;
+  };
+  if (kept === undefined) {
+    return leftAlone(
+      "Nothing is kept for this home, yet something of its name is there; see that it is yours.",
+    );
+  }
+  if (kept.home !== named) {
+    return leftAlone(
+      `The task ${plan.name} is left alone: it was written for ${visible(kept.home)}, which this home was moved or copied from.`,
+    );
+  }
+  if (task !== undefined && task !== "none" && plan.task && !isWritten(task, plan.task)) {
+    return leftAlone(
+      `The task ${plan.name} is left alone: it is not what \`--keep\` wrote for this home.`,
+    );
+  }
+  const had = [
+    ...(task === "none" ? [] : [`the task ${plan.name}`]),
+    ...(thereIs(plan.file) ? [plan.file] : []),
+  ];
+  const byHand = await takeAway(home, plan, io.services, io.checkWindows);
+  if (byHand.length === 0) {
+    const removed = had.length === 0 ? "" : `: removed ${had.join(" and ")}`;
+    io.stdout(`It no longer comes back by itself${removed}.\n`);
+    return EXIT.ok;
+  }
+  io.stdout(
+    `Not all of it could be taken away. It sends nothing more either way. To finish by hand:\n  ${byHand.join("\n  ")}\n`,
+  );
+  return EXIT.failure;
+}
+
+/**
  * What is where an earlier `--keep` wrote for this home. It is this home's, to take away, only
  * where the record names this home and the file is byte for byte what it says was written, or gone.
  */
@@ -1140,7 +1281,9 @@ function keptHere(io: WatchIo, home: string, kept: Kept | undefined) {
   if (typeof plan === "string") return undefined;
   const linked = plan.link !== undefined && thereIs(plan.link);
   if (kept === undefined && !thereIs(plan.file) && !linked) return undefined;
-  return { kept, plan, home: named, ours: kept?.home === named && fileState(plan) !== "other" };
+  // On Windows the task is looked at where it is taken away, not the file it was made from.
+  const unchanged = plan.task !== undefined || fileState(plan) !== "other";
+  return { kept, plan, home: named, ours: kept?.home === named && unchanged };
 }
 
 function sameFolder(one: string, other: string): boolean {
@@ -1164,8 +1307,6 @@ function taking({ answer, problems }: WatchRecord): string {
 
 /** What `status` says about coming back: from files alone. */
 function comingBack(io: WatchIo, home: string, on: boolean) {
-  // Nothing is kept on Windows yet.
-  if ((io.platform ?? process.platform) === "win32") return { text: "" };
   const read = readKept(home);
   const here = keptHere(io, home, read);
   if (here === undefined) {
@@ -1178,28 +1319,51 @@ function comingBack(io: WatchIo, home: string, on: boolean) {
   }
   const { kept, plan } = here;
   if (kept === undefined) {
+    const how =
+      plan.task === undefined
+        ? "removes a link that points at nothing, and says how to remove the rest"
+        : "says how to remove it";
     return {
-      text: `${thereIs(plan.file) ? plan.file : plan.link} is there, though nothing is kept for this home: \`taskville watch off\` removes a link that points at nothing, and says how to remove the rest.\n`,
+      text: `${thereIs(plan.file) ? plan.file : plan.link} is there, though nothing is kept for this home: \`taskville watch off\` ${how}.\n`,
     };
   }
   const view = io.services?.view;
   const platform = io.platform ?? process.platform;
   const { node, script } = kept;
+  // On Windows the scheduler is asked for the task, which is what brings it back.
+  const task = plan.task === undefined ? undefined : readTask(plan.name, io.checkWindows);
   const problems = [
-    ...keptProblems(here.home, kept, { platform, node, script, view }).why,
+    ...keptProblems(here.home, kept, { platform, node, script, view, check: io.checkWindows }).why,
     // A moved home's file is another's, and said so above.
-    ...(kept.home === here.home ? startProblems(plan, view) : []),
+    ...(kept.home !== here.home
+      ? []
+      : plan.task === undefined
+        ? startProblems(plan, view)
+        : task === undefined
+          ? []
+          : taskProblems(plan, task)),
   ];
+  if (plan.task !== undefined && task === undefined && problems.length === 0) {
+    const why = "The Task Scheduler does not answer.";
+    return {
+      text: `It is kept, by the task ${plan.name}, and it cannot tell whether it comes back: ${why}\n`,
+      json: { file: plan.file, problems: [why] },
+    };
+  }
   const comesBack = problems.length === 0;
   const stopped = on ? "" : `It is not running now. To see why: ${plan.why}\n`;
   // Updated beside the old one, it comes back all the same, with what was there before.
-  const { services } = io;
+  const services = servicesFor(io);
   const other =
     services !== undefined && (kept.node !== services.node || kept.script !== services.script)
       ? `It starts the Node at ${visible(kept.node)} and the Taskville at ${visible(kept.script)}, not the ones this command runs on. \`taskville watch off\`, then \`${keepAgain(kept)}\`, changes that.\n`
       : "";
+  const how =
+    plan.task === undefined
+      ? `after a restart, as written in ${plan.file}`
+      : `when you log in after a restart, by the task ${plan.name} in the Task Scheduler`;
   const text = comesBack
-    ? `It comes back by itself after a restart, as written in ${plan.file}. \`taskville watch off\` ends that too.\n${other}${stopped}`
+    ? `It comes back by itself ${how}. \`taskville watch off\` ends that too.\n${other}${stopped}`
     : `It will not come back by itself:\n  ${problems.map(visible).join("\n  ")}\n\`taskville watch off\`, then \`${keepAgain(kept)}\`, writes it anew.\n${stopped}`;
   return { text, json: { file: plan.file, comesBack, problems } };
 }

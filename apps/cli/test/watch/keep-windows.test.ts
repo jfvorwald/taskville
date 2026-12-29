@@ -1,0 +1,640 @@
+// `taskville watch on --keep` on Windows (M13.12), against a real engine and a little relay, with a
+// Task Scheduler and a PowerShell of the test's own: one task of this user, started by the real
+// `watch run`, what is run judged by the Windows check, and `watch off` taking away only what it
+// wrote. No program of Windows is ever run: the commands and the scripts go to the stand-ins, and
+// every file lives in a temporary home.
+
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { WatchIo } from "../../src/commands/watch.ts";
+import { planKeep } from "../../src/watch/keep/service.ts";
+import { sharing } from "../../src/watch/state.ts";
+import { spellings } from "./helpers.ts";
+import { type Rig, rig, WAIT } from "./keep-rig.ts";
+
+const ME = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+const EVERYONE = "S-1-1-0";
+const SYSTEM_ROOT = "C:\\Windows";
+const SCHTASKS = `${SYSTEM_ROOT}\\System32\\schtasks.exe`;
+
+/** A task as the scheduler holds it. */
+interface Registered {
+  path: string;
+  arguments: string;
+  folder: string;
+  user: string;
+  logon: string;
+  level: string;
+  enabled: boolean;
+  atLogon: boolean;
+  more: number;
+}
+
+const unxml = (text: string) =>
+  text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+
+/** What `schtasks /Create /XML` takes from the file, which is UTF-16 with its mark. */
+function register(file: string): Registered {
+  const bytes = readFileSync(file);
+  expect([...bytes.subarray(0, 2)]).toEqual([0xff, 0xfe]);
+  const text = bytes.subarray(2).toString("utf16le");
+  const tag = (name: string, within = text) =>
+    unxml(new RegExp(`<${name}>(.*?)</${name}>`, "s").exec(within)?.[1] ?? "");
+  const principal = /<Principal id="Author">(.*?)<\/Principal>/s.exec(text)?.[1] ?? "";
+  return {
+    path: tag("Command"),
+    arguments: tag("Arguments"),
+    folder: "",
+    user: tag("UserId", principal),
+    logon: tag("LogonType", principal) === "InteractiveToken" ? "3" : "?",
+    level: tag("RunLevel", principal) === "LeastPrivilege" ? "0" : "1",
+    enabled: true,
+    atLogon: text.includes("<LogonTrigger>"),
+    more: 0,
+  };
+}
+
+/** The words of a command line as this file writes them: each in quotes. */
+const wordsOf = (line: string) =>
+  [...line.matchAll(/"(.*?)"(?= |$)/g)].map((m) => (m[1] as string).replace(/\\\\$/, "\\"));
+
+async function windows(options?: Parameters<typeof rig>[0]) {
+  const at: Rig = await rig(options);
+  /** Files and folders that everyone may write to. */
+  const open = new Set<string>();
+  const scheduler = {
+    tasks: new Map<string, Registered>(),
+    calls: [] as string[][],
+    silent: false,
+    refuses: (_: string[]): boolean => false,
+    startsNothing: false,
+    /** What it keeps instead of what the file says. */
+    alters: (task: Registered) => task,
+    /** The command lines it was asked to detach, and the publisher started by the last. */
+    detached: [] as string[][],
+    service: undefined as ReturnType<Rig["watch"]> | undefined,
+    launcher: undefined as ReturnType<Rig["watch"]> | undefined,
+  };
+
+  /** The answer of the script that reads a task, field by field. */
+  const report = (name: string) => {
+    const task = scheduler.tasks.get(name);
+    const say = (key: string, value: unknown) =>
+      `${key}\t${Buffer.from(String(value)).toString("base64")}`;
+    const lines =
+      task === undefined
+        ? []
+        : [
+            say("enabled", task.enabled ? "True" : "False"),
+            say("user", task.user),
+            say("logon", task.logon),
+            say("level", task.level),
+            ...Array.from({ length: 1 + task.more }, () => [
+              say("action", "0"),
+              say("path", task.path),
+              say("arguments", task.arguments),
+              say("folder", task.folder),
+            ]).flat(),
+            ...(task.atLogon ? [say("trigger", "9 True")] : []),
+          ];
+    return [...lines, "end", ""].join("\n");
+  };
+
+  const check: WatchIo["checkWindows"] = (_script, env) => {
+    if (env.TASKVILLE_TASK !== undefined) {
+      return scheduler.silent ? undefined : report(env.TASKVILLE_TASK);
+    }
+    if (env.TASKVILLE_DRIVE !== undefined) return "Fixed";
+    const target = env.TASKVILLE_CHECK_DIR as string;
+    const list = (path: string) =>
+      `A;2032127;3;${ME}${open.has(path) ? `,A;2032127;0;${EVERYONE}` : ""}`;
+    const above = (env.TASKVILLE_CHECK_ABOVE ?? "").split("\n").filter(Boolean);
+    const lines = above.map((path) => `above\tplain\t${ME}\t${list(path)}\t${path}`);
+    const kind = statSync(target).isDirectory() ? "folder" : "file";
+    lines.push(`item\t${kind}\t${ME}\t${list(target)}\t`);
+    return [`me\t${ME}`, "volume\tFixed\tNTFS", ...lines, `end\t${lines.length}`, ""].join("\n");
+  };
+
+  const win = (args: string[], io: Partial<WatchIo> = {}, home = at.engine.home) =>
+    at.watch(
+      args,
+      {
+        platform: "win32",
+        env: { SystemRoot: SYSTEM_ROOT },
+        checkWindows: check,
+        services,
+        ...io,
+      } as Partial<WatchIo>,
+      home,
+    );
+
+  const services = {
+    node: at.node,
+    script: at.script,
+    uid: undefined,
+    run: async (argv: string[]) => {
+      scheduler.calls.push(argv);
+      if (argv[0] !== SCHTASKS) return { ok: false, out: "not found\n" };
+      if (scheduler.refuses(argv)) return { ok: false, out: "ERROR: synthetic\n" };
+      const [, verb, , name = ""] = argv;
+      const task = scheduler.tasks.get(name);
+      if (verb === "/Create") {
+        // Without /F, which the real one then answers with this.
+        if (task !== undefined) return { ok: false, out: "ERROR: Cannot create a file\n" };
+        scheduler.tasks.set(name, scheduler.alters(register(argv[5] as string)));
+        return { ok: true, out: "SUCCESS\n" };
+      }
+      if (task === undefined) return { ok: false, out: "ERROR: cannot find the file\n" };
+      if (verb === "/Run" && !scheduler.startsNothing) {
+        const words = wordsOf(task.arguments);
+        expect(words.slice(0, 2)).toEqual(["--max-semi-space-size=8", at.script]);
+        expect(words.slice(-2)[0]).toBe("--home");
+        // The task's own command line, as the real command takes it.
+        scheduler.launcher = win(words.slice(3, -2), {}, words.at(-1) as string);
+      }
+      if (verb === "/Delete") scheduler.tasks.delete(name);
+      // `/End` does not reach a process that was detached.
+      return { ok: true, out: "SUCCESS\n" };
+    },
+    detach: async (argv: string[]) => {
+      scheduler.detached.push(argv);
+      scheduler.service = win(["run"], {}, argv.at(-1) as string);
+    },
+  };
+
+  const keep = (io: Partial<WatchIo> = {}, more: string[] = []) =>
+    win(["on", "--keep", "--relay", at.relay.url, ...more], {
+      confirm: async () => true,
+      stdoutIsTTY: true,
+      ...io,
+    });
+  const record = () => join(at.engine.home, "watch-keep.json");
+  const file = () => join(at.engine.home, "watch-task.xml");
+  const name = () => [...scheduler.tasks.keys()][0] as string;
+  const verbs = () => scheduler.calls.map((argv) => argv[1]);
+  const nothingWritten = () => {
+    expect(existsSync(record())).toBe(false);
+    expect(existsSync(file())).toBe(false);
+    expect(scheduler.calls).toEqual([]);
+    expect(scheduler.service).toBeUndefined();
+  };
+  /** What an earlier `--keep` left, without one having run: no check of the home is cached. */
+  const left = () => {
+    const input = {
+      platform: "win32",
+      env: { SystemRoot: SYSTEM_ROOT },
+      uid: undefined,
+      node: at.node,
+      script: at.script,
+      home: at.engine.home,
+      user: ME,
+    };
+    const plan = planKeep(input);
+    if (typeof plan === "string") throw new Error(plan);
+    const kept = {
+      home: at.engine.home,
+      relay: at.relay.url,
+      file: plan.file,
+      node: at.node,
+      script: at.script,
+      user: ME,
+    };
+    writeFileSync(record(), JSON.stringify(kept), { mode: 0o600 });
+    writeFileSync(plan.file, Buffer.from(`\u{FEFF}${plan.text}`, "utf16le"), { mode: 0o600 });
+    scheduler.tasks.set(plan.name, register(plan.file));
+    return plan.name;
+  };
+  const status = async () => {
+    const command = win(["status"]);
+    expect(await command.done, command.said.err).toBe(0);
+    return command.said.out;
+  };
+  return {
+    at,
+    open,
+    scheduler,
+    win,
+    keep,
+    record,
+    file,
+    name,
+    verbs,
+    nothingWritten,
+    left,
+    status,
+  };
+}
+
+/** Kept, and the relay has heard from it. */
+async function keeping() {
+  const on = await windows();
+  const command = on.keep();
+  expect(await command.done, command.said.err).toBe(0);
+  await vi.waitFor(() => expect(on.at.relay.states().length).toBeGreaterThan(0), WAIT);
+  return on;
+}
+
+describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
+  it("shows the task, the record and the commands, and writes nothing without a yes", async () => {
+    const on = await windows();
+    const command = on.keep({ confirm: async () => false });
+
+    expect(await command.done).toBe(1);
+
+    const said = command.said.out;
+    expect(said).toContain("<LogonType>InteractiveToken</LogonType>");
+    expect(said).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+    expect(said).toContain(`<UserId>${ME}</UserId>`);
+    expect(said).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
+    expect(said).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
+    expect(said).toMatch(
+      new RegExp(
+        `\n {2}${SCHTASKS.replaceAll("\\", "\\\\")} /Create /TN taskville-watch-\\S+ /XML `,
+      ),
+    );
+    expect(said).not.toMatch(/\/F\b|\(mode|systemctl|\brm /);
+    on.nothingWritten();
+    expect(on.at.relay.received).toEqual([]);
+  });
+
+  it("writes exactly what it showed, runs those commands, and shares", async () => {
+    const on = await windows();
+    const command = on.keep({ confirm: undefined }, ["--yes"]);
+
+    expect(await command.done, command.said.err).toBe(0);
+
+    const task = readFileSync(on.file()).subarray(2).toString("utf16le");
+    const record = readFileSync(on.record(), "utf8");
+    expect(command.said.out).toContain(`${on.file()}:\n${task}`);
+    expect(command.said.out).toContain(`${on.record()}:\n${record}`);
+    expect(JSON.parse(record)).toMatchObject({ user: ME, file: on.file(), node: on.at.node });
+    const name = on.name();
+    expect(on.scheduler.calls).toEqual([
+      [SCHTASKS, "/Create", "/TN", name, "/XML", on.file()],
+      [SCHTASKS, "/Run", "/TN", name],
+    ]);
+    expect(on.scheduler.tasks.get(name)).toMatchObject({
+      path: on.at.node,
+      arguments: `"--max-semi-space-size=8" "${on.at.script}" "watch" "run" "--detach" "--home" "${on.at.engine.home}"`,
+      user: ME,
+      logon: "3",
+      level: "0",
+      atLogon: true,
+    });
+    // The task's own process ends at once and leaves the publisher, without a console window.
+    expect(await on.scheduler.launcher?.done).toBe(0);
+    expect(on.scheduler.detached).toEqual([
+      [
+        on.at.node,
+        "--max-semi-space-size=8",
+        on.at.script,
+        "watch",
+        "run",
+        "--home",
+        on.at.engine.home,
+      ],
+    ]);
+    expect(sharing(on.at.engine.home)?.kept).toBe(true);
+    await vi.waitFor(() => expect(on.at.relay.states().length).toBeGreaterThan(0), WAIT);
+    expect(command.said.out.split("\n")).toContain(on.at.relay.states()[0]);
+    expect(command.said.out).toMatch(/comes back by itself/);
+    expect(await on.status()).toMatch(
+      /It comes back by itself when you log in[\s\S]*Task Scheduler/,
+    );
+  });
+
+  it("puts the rig key into no argument, no file of the task and no output", async () => {
+    const on = await windows({ key: false });
+    const command = on.keep({ readSecret: async () => on.at.key });
+
+    expect(await command.done, command.said.err).toBe(0);
+
+    const all = [
+      command.said.out,
+      command.said.err,
+      JSON.stringify(on.scheduler.calls),
+      JSON.stringify(on.scheduler.detached),
+      JSON.stringify([...on.scheduler.tasks.values()]),
+      readFileSync(on.file()).toString("utf16le"),
+      readFileSync(on.record(), "utf8"),
+    ].join("\n");
+    for (const spelling of spellings(on.at.key)) expect(all).not.toContain(spelling);
+  });
+
+  it.each([
+    [
+      "the record",
+      (on: Awaited<ReturnType<typeof windows>>) => writeFileSync(on.record(), "mine\n"),
+      /kept already[\s\S]*watch off/,
+    ],
+    [
+      "the file",
+      (on: Awaited<ReturnType<typeof windows>>) => writeFileSync(on.file(), "mine\n"),
+      /del "?.*watch-task\.xml/,
+    ],
+    [
+      "a task of its name",
+      (on: Awaited<ReturnType<typeof windows>>) => {
+        const name = on.left();
+        rmSync(on.record());
+        rmSync(on.file());
+        expect([...on.scheduler.tasks.keys()]).toEqual([name]);
+      },
+      /schtasks\.exe \/End \/TN taskville-watch-\S+\n {2}\S+schtasks\.exe \/Delete \/TN \S+ \/F/,
+    ],
+  ])("refuses where %s is there already", async (_, put, said) => {
+    const on = await windows();
+    put(on);
+    const before = [...on.scheduler.tasks];
+    const files = readdirSync(on.at.engine.home).filter((n) => /^watch-(keep|task)/.test(n));
+
+    const command = on.keep();
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toMatch(said);
+    expect(on.scheduler.calls).toEqual([]);
+    expect([...on.scheduler.tasks]).toEqual(before);
+    expect(readdirSync(on.at.engine.home).filter((n) => /^watch-(keep|task)/.test(n))).toEqual(
+      files,
+    );
+  });
+
+  it.each([
+    ["Node's folder", (on: Awaited<ReturnType<typeof windows>>) => dirname(on.at.node)],
+    ["Taskville's folder", (on: Awaited<ReturnType<typeof windows>>) => dirname(on.at.script)],
+    [
+      "the home, where the task's file goes",
+      (on: Awaited<ReturnType<typeof windows>>) => on.at.engine.home,
+    ],
+  ])("refuses by name where another account may write to %s", async (_, of) => {
+    const on = await windows();
+    on.open.add(of(on));
+
+    const command = on.keep();
+
+    expect(await command.done).not.toBe(0);
+    expect(command.said.err).toContain(of(on));
+    expect(command.said.err).toContain(EVERYONE);
+    expect(command.said.err).not.toContain("hooks cannot");
+    expect(command.said.err).not.toContain("used for hooks:");
+    on.nothingWritten();
+  });
+
+  it("looks again after the yes, and writes nothing where Node's folder was opened", async () => {
+    const on = await windows();
+    const command = on.keep({
+      confirm: async () => {
+        on.open.add(dirname(on.at.node));
+        return true;
+      },
+    });
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toContain(dirname(on.at.node));
+    on.nothingWritten();
+  });
+
+  it("writes nothing where the Task Scheduler does not answer", async () => {
+    const on = await windows();
+    on.scheduler.silent = true;
+
+    const command = on.keep();
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toMatch(/Task Scheduler.*does not answer.*nothing was written/);
+    on.nothingWritten();
+  });
+
+  it("writes nothing where SystemRoot is not there to find schtasks.exe by", async () => {
+    const on = await windows();
+    const command = on.keep({ env: {} });
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toContain("SystemRoot");
+    on.nothingWritten();
+  });
+
+  it.each([
+    [
+      "does not create the task",
+      (on: Awaited<ReturnType<typeof windows>>) => {
+        on.scheduler.refuses = (argv) => argv[1] === "/Create";
+      },
+    ],
+    [
+      "does not start it",
+      (on: Awaited<ReturnType<typeof windows>>) => {
+        on.scheduler.refuses = (argv) => argv[1] === "/Run";
+      },
+    ],
+    [
+      "starts nothing that shares",
+      (on: Awaited<ReturnType<typeof windows>>) => {
+        on.scheduler.startsNothing = true;
+      },
+    ],
+  ])("takes it all back where the scheduler %s", async (_, broken) => {
+    const on = await windows();
+    broken(on);
+
+    const command = on.keep();
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toMatch(/nothing is kept/);
+    expect(command.said.err).not.toMatch(/by hand/);
+    expect(existsSync(on.record())).toBe(false);
+    expect(existsSync(on.file())).toBe(false);
+    expect(on.scheduler.tasks.size).toBe(0);
+    expect(sharing(on.at.engine.home)).toBeUndefined();
+  });
+
+  it("leaves a task that is not what it wrote, and names it", async () => {
+    const on = await windows();
+    on.scheduler.alters = (task) => ({ ...task, arguments: '"-e" "1"' });
+
+    const command = on.keep();
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toMatch(/nothing is kept/);
+    expect(command.said.err).toContain(`/Delete /TN ${on.name()} /F`);
+    expect(on.verbs()).toEqual(["/Create"]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(on.record())).toBe(false);
+  });
+});
+
+describe("watch off on Windows", { timeout: 60_000 }, () => {
+  it("ends it, and removes the task and the file", async () => {
+    const on = await keeping();
+    const name = on.name();
+    on.scheduler.calls.length = 0;
+
+    const off = on.win(["off"]);
+
+    expect(await off.done, off.said.err).toBe(0);
+    expect(off.said.out).toContain("Sharing is off.\n");
+    expect(off.said.out).toContain(`removed the task ${name} and ${on.file()}`);
+    expect(off.said.out).not.toMatch(/by hand/);
+    expect(on.scheduler.calls).toEqual([
+      [SCHTASKS, "/End", "/TN", name],
+      [SCHTASKS, "/Delete", "/TN", name, "/F"],
+    ]);
+    expect(on.scheduler.tasks.size).toBe(0);
+    expect(existsSync(on.file())).toBe(false);
+    expect(existsSync(on.record())).toBe(false);
+    expect(sharing(on.at.engine.home)).toBeUndefined();
+    expect(await on.scheduler.service?.done).toBe(0);
+    const after = on.win(["off"]);
+    expect(await after.done).toBe(0);
+    expect(after.said.out).toBe("Sharing is already off.\n");
+  });
+
+  it.each<[string, Partial<Registered>]>([
+    ["runs something else", { arguments: '"-e" "1"' }],
+    ["runs another program", { path: "C:\\other.exe" }],
+    ["has a second action", { more: 1 }],
+    ["asks for the highest rights", { level: "1" }],
+    ["is another account's", { user: "S-1-5-21-9-9-9-1002" }],
+    ["keeps a password", { logon: "1" }],
+  ])("leaves a task that %s, and names the commands", async (_, change) => {
+    const on = await keeping();
+    const name = on.name();
+    on.scheduler.tasks.set(name, { ...(on.scheduler.tasks.get(name) as Registered), ...change });
+    on.scheduler.calls.length = 0;
+
+    const off = on.win(["off"]);
+
+    expect(await off.done, off.said.err).toBe(0);
+    expect(off.said.out).toContain(`The task ${name} is left alone`);
+    expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    expect(on.scheduler.calls).toEqual([]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(on.record())).toBe(false);
+    expect(await on.scheduler.service?.done).toBe(0);
+  });
+
+  it("removes a task of its own that was disabled", async () => {
+    const on = await keeping();
+    const name = on.name();
+    on.scheduler.tasks.set(name, {
+      ...(on.scheduler.tasks.get(name) as Registered),
+      enabled: false,
+    });
+
+    const off = on.win(["off"]);
+
+    expect(await off.done, off.said.err).toBe(0);
+    expect(on.scheduler.tasks.size).toBe(0);
+  });
+
+  it("names what it cannot take away where the scheduler does not answer", async () => {
+    const on = await keeping();
+    const name = on.name();
+    on.scheduler.silent = true;
+
+    const off = on.win(["off"]);
+
+    expect(await off.done).toBe(1);
+    expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    expect(off.said.out).toMatch(/sends nothing more/i);
+    expect(existsSync(on.record())).toBe(false);
+    expect(existsSync(on.file())).toBe(false);
+    expect(await on.scheduler.service?.done).toBe(0);
+  });
+
+  it("names the command where the task cannot be removed", async () => {
+    const on = await keeping();
+    const name = on.name();
+    on.scheduler.refuses = (argv) => argv[1] === "/Delete";
+
+    const off = on.win(["off"]);
+
+    expect(await off.done).toBe(1);
+    expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    expect(on.scheduler.tasks.size).toBe(1);
+  });
+
+  it("reads the record of a home that fails the check, and names the task", async () => {
+    const on = await windows();
+    const name = on.left();
+    on.open.add(on.at.engine.home);
+
+    const off = on.win(["off"]);
+
+    expect(await off.done, off.said.err).toBe(0);
+    expect(off.said.out).toContain("Sharing is off.\n");
+    expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    expect(off.said.err).toContain(EVERYONE);
+    expect(on.scheduler.calls).toEqual([]);
+    expect(existsSync(on.record())).toBe(false);
+  });
+});
+
+describe("watch status on Windows", { timeout: 60_000 }, () => {
+  it.each<[string, (on: Awaited<ReturnType<typeof windows>>, name: string) => void, RegExp]>([
+    ["the task is gone", (on) => on.scheduler.tasks.clear(), /There is no task taskville-watch-/],
+    [
+      "the task is disabled",
+      (on, name) => {
+        const task = on.scheduler.tasks.get(name) as Registered;
+        on.scheduler.tasks.set(name, { ...task, enabled: false });
+      },
+      /is disabled in the Task Scheduler/,
+    ],
+    [
+      "the task no longer starts at logon",
+      (on, name) => {
+        const task = on.scheduler.tasks.get(name) as Registered;
+        on.scheduler.tasks.set(name, { ...task, atLogon: false });
+      },
+      /does not start at logon/,
+    ],
+    [
+      "the task was changed",
+      (on, name) => {
+        const task = on.scheduler.tasks.get(name) as Registered;
+        on.scheduler.tasks.set(name, { ...task, arguments: '"-e" "1"' });
+      },
+      /is not what `--keep` writes/,
+    ],
+    ["Node's folder is open", (on) => on.open.add(dirname(on.at.node)), /another account/],
+    ["Taskville is gone", (on) => rmSync(on.at.script), /is not there any more/],
+  ])("says that it will not come back where %s", async (_, change, why) => {
+    const on = await windows();
+    const name = on.left();
+    change(on, name);
+
+    const said = await on.status();
+
+    expect(said).toContain("It will not come back by itself:");
+    expect(said).toMatch(why);
+    expect(on.scheduler.calls).toEqual([]);
+  });
+
+  it("says that it comes back, and by which task", async () => {
+    const on = await windows();
+    const name = on.left();
+
+    expect(await on.status()).toContain(
+      `It comes back by itself when you log in after a restart, by the task ${name} in the Task Scheduler.`,
+    );
+  });
+
+  it("does not guess where the scheduler does not answer", async () => {
+    const on = await windows();
+    on.left();
+    on.scheduler.silent = true;
+
+    const said = await on.status();
+
+    expect(said).toContain("cannot tell whether it comes back");
+    expect(said).not.toContain("It comes back by itself");
+    expect(said).not.toContain("It will not come back");
+  });
+});

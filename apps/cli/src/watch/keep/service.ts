@@ -1,6 +1,7 @@
 // Keeping the sharing across a restart (M12.10): what is written and which commands are run for
 // each system, how all of it is taken away again, and why it would not come back. User level only:
-// a systemd user unit, a launchd agent, a task of this user in the Windows scheduler.
+// a systemd user unit, a launchd agent, a task of this user in the Windows scheduler (M13.12,
+// `windows.ts`), where the task and not the file is what brings it back.
 //
 // `<home>/watch-keep.json` is the yes: `watch run`, which the service starts, shares only while it
 // is there. So taking it away ends the sharing for good, whatever the service manager does. What
@@ -20,6 +21,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import {
+  presentHomeProblem,
+  type RunPowerShell,
+} from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import {
   ownGroup,
@@ -31,7 +36,16 @@ import {
 import { relayAddress } from "../address.ts";
 import { keyOfAnotherRelay } from "../secrets.ts";
 import { readPlain } from "../state.ts";
-import { plistText, shellWord, taskText, unitText } from "./format.ts";
+import { plistText, shellWord, taskText, unitText, windowsArguments } from "./format.ts";
+import {
+  isWritten,
+  programsCheck,
+  readTask,
+  schtasksPath,
+  type Task,
+  type Written,
+  windowsShown,
+} from "./windows.ts";
 
 export const KEEP_FILE = "watch-keep.json";
 /** Held while what keeps the sharing is written or taken away. */
@@ -47,6 +61,8 @@ export interface Services {
   uid: number | undefined;
   /** What the folder rule reads, in tests only: no command reaches it. */
   view?: ParentView | undefined;
+  /** How the task's process starts the publisher without a console; a test's own starter. */
+  detach?: ((argv: string[]) => Promise<void>) | undefined;
   /** Runs a program of the system without a shell. Never throws; `ok` is exit 0. */
   run(argv: string[]): Promise<{ ok: boolean; out: string }>;
 }
@@ -54,10 +70,12 @@ export interface Services {
 export const runSystem: Services["run"] = (argv) =>
   new Promise((resolve) => {
     const [program = "", ...args] = argv;
-    const options = { timeout: COMMAND_MS, killSignal: "SIGKILL" } as const;
-    execFile(program, args, options, (error, stdout, stderr) => {
+    const options = { timeout: COMMAND_MS, killSignal: "SIGKILL", windowsHide: true } as const;
+    const child = execFile(program, args, options, (error, stdout, stderr) => {
       resolve({ ok: error === null, out: `${stderr}${stdout}` || (error?.message ?? "") });
     });
+    // Nothing is answered: `schtasks` would otherwise wait at a question of its own.
+    child.stdin?.end();
   });
 
 export interface Kept {
@@ -67,6 +85,8 @@ export interface Kept {
   file: string;
   node: string;
   script: string;
+  /** On Windows the account's SID, which the task is given to. */
+  user?: string;
   /** The relay refused the key: it is not tried again. */
   ended?: "bad_key";
 }
@@ -74,16 +94,20 @@ export interface Kept {
 /** The record as written, which is also how it is shown. */
 export const keptText = (kept: Kept): string => `${JSON.stringify(kept, null, 2)}\n`;
 
-export function readKept(home: string): Kept | undefined {
-  const file = readPlain(join(home, KEEP_FILE), 64 * 1024);
+/** `unchecked`: without the check of the home, for `off` alone, which takes it away. */
+export function readKept(home: string, unchecked = false): Kept | undefined {
+  const file = readPlain(join(home, KEEP_FILE), 64 * 1024, process.platform, unchecked);
   if (file === undefined) return undefined;
   try {
     const value = JSON.parse(file.text) as Record<string, unknown>;
-    const { relay, ended } = value;
+    const { relay, ended, user } = value;
     const paths = ["home", "file", "node", "script"].map((field) => value[field]);
     if (!paths.every((path) => typeof path === "string" && isAbsolute(path))) return undefined;
     // Never a relay on this computer, which whoever takes its port would be.
     if (typeof relay !== "string" || relayAddress(relay)?.tls !== true) return undefined;
+    if (user !== undefined && !(typeof user === "string" && /^S-1-\d+(-\d+)*$/.test(user))) {
+      return undefined;
+    }
     if (ended !== undefined && ended !== "bad_key") return undefined;
     return value as unknown as Kept;
   } catch {
@@ -122,6 +146,8 @@ export interface Plan {
   quiet: string[][];
   /** How to see why it did not run. */
   why: string;
+  /** On Windows, what the task runs and whose it is. */
+  task?: Written;
 }
 
 export interface PlanInput {
@@ -131,7 +157,20 @@ export interface PlanInput {
   node: string;
   script: string;
   home: string;
+  /** On Windows the account's SID. */
+  user?: string | undefined;
 }
+
+/** What the service starts, after Node itself. `detach`: the task's, which leaves no window. */
+export const publisherWords = (script: string, home: string, detach = false): string[] => [
+  "--max-semi-space-size=8",
+  script,
+  "watch",
+  "run",
+  ...(detach ? ["--detach"] : []),
+  "--home",
+  home,
+];
 
 const nameFor = (home: string): string => {
   const slug = basename(home)
@@ -169,6 +208,10 @@ export function homeProblem(home: string, view?: ParentView): string | undefined
   }
 }
 
+/** The same on Windows, where the home's access list says it, looked at anew. */
+export const windowsHomeProblem = (home: string, run: RunPowerShell | undefined) =>
+  presentHomeProblem(home, { platform: "win32", run, fresh: true })?.replace(/\.$/, "");
+
 /** Why another account could put something else where the system reads what was written. */
 export function foldersProblem(plan: Plan, view?: ParentView): string | undefined {
   for (const path of [plan.file, plan.link]) {
@@ -192,7 +235,7 @@ const EXTENSION = { systemd: ".service", launchd: ".plist", schtasks: ".xml" } a
  */
 export function planKeep(
   input: PlanInput,
-  recorded?: { file: string; home: string },
+  recorded?: { file: string; home: string; user?: string },
 ): Plan | string {
   const { platform, env, uid, node, script, home } = input;
   const kind =
@@ -210,9 +253,12 @@ export function planKeep(
   // Only the file written for the recorded home is taken for ours, whose name carries its hash,
   // and no other is put in place of the one a record names.
   if (recorded !== undefined) {
-    const written =
-      kind === "schtasks" ? "watch-task.xml" : `${nameFor(recorded.home)}${extension}`;
-    if (basename(recorded.file) !== written) {
+    const written = `${nameFor(recorded.home)}${extension}`;
+    const matches =
+      kind === "schtasks"
+        ? recorded.file === join(recorded.home, "watch-task.xml")
+        : basename(recorded.file) === written;
+    if (!matches) {
       return `The record names ${recorded.file}, which is not a file that \`--keep\` writes.`;
     }
   }
@@ -220,9 +266,12 @@ export function planKeep(
   if (kind !== "schtasks" && earlier === undefined && !(user && isAbsolute(user))) {
     return "HOME is not set, so there is nowhere to write what keeps the sharing.";
   }
-  const words = [node, "--max-semi-space-size=8", script, "watch", "run", "--home", home];
+  const words = [node, ...publisherWords(script, home, kind === "schtasks")];
+  // A task's name is the recorded home's, also after that home was moved.
   const name =
-    earlier !== undefined && kind !== "schtasks" ? basename(earlier, extension) : nameFor(home);
+    earlier !== undefined && kind !== "schtasks"
+      ? basename(earlier, extension)
+      : nameFor(recorded?.home ?? home);
 
   if (kind === "systemd") {
     const config = env.XDG_CONFIG_HOME;
@@ -272,11 +321,11 @@ export function planKeep(
       why: `launchctl print ${target}`,
     };
   }
-  const { USERDOMAIN, USERNAME } = env;
-  if (USERNAME === undefined || USERNAME === "") {
-    return "USERNAME is not set, so the task cannot be given to your account.";
+  const schtasks = schtasksPath(env);
+  if (schtasks === undefined) {
+    return "SystemRoot is not set, so the `schtasks.exe` of Windows cannot be found.";
   }
-  const account = USERDOMAIN ? `${USERDOMAIN}\\${USERNAME}` : USERNAME;
+  const account = recorded?.user ?? input.user ?? "";
   const file = earlier ?? join(home, "watch-task.xml");
   return {
     kind,
@@ -285,29 +334,32 @@ export function planKeep(
     mode: 0o600,
     text: taskText(words, account),
     link: undefined,
-    check: ["schtasks", "/Query"],
-    loaded: ["schtasks", "/Query", "/TN", name],
+    // The scheduler is asked through `readTask`, which tells a task from no answer.
+    check: [],
+    loaded: [],
+    // No `/F`: a task of this name that is there by now is not replaced.
     start: [
-      ["schtasks", "/Create", "/TN", name, "/XML", file, "/F"],
-      ["schtasks", "/Run", "/TN", name],
+      [schtasks, "/Create", "/TN", name, "/XML", file],
+      [schtasks, "/Run", "/TN", name],
     ],
     stop: [
-      ["schtasks", "/End", "/TN", name],
-      ["schtasks", "/Delete", "/TN", name, "/F"],
+      [schtasks, "/End", "/TN", name],
+      [schtasks, "/Delete", "/TN", name, "/F"],
     ],
     forget: [],
     quiet: [],
-    why: "the history of the task in Task Scheduler",
+    why: "`taskville watch on` without --keep says what stops a sharing",
+    task: { path: node, arguments: windowsArguments(words.slice(1)), user: account },
   };
 }
 
 /** A command as it can be pasted. */
 export const shownCommand = (plan: Plan, argv: string[]): string =>
-  argv
-    .map((word) =>
-      plan.kind === "schtasks" ? (/[\s&^]/.test(word) ? `"${word}"` : word) : shellWord(word),
-    )
-    .join(" ");
+  argv.map(plan.kind === "schtasks" ? windowsShown : shellWord).join(" ");
+
+/** The command that removes a file by hand. */
+const deletion = (plan: Plan, path: string): string =>
+  plan.kind === "schtasks" ? `del ${windowsShown(path)}` : `rm ${shellWord(path)}`;
 
 /** The file's bytes as written. Task Scheduler reads UTF-16. */
 const content = (plan: Plan): Buffer =>
@@ -394,6 +446,12 @@ const unlinking = (plan: Plan, link: string): string =>
  */
 export function removal(plan: Plan, held = false): string[] {
   const shown = (argv: string[]) => shownCommand(plan, argv);
+  if (plan.task !== undefined) {
+    return [
+      ...(held ? plan.stop.map(shown) : []),
+      ...(thereIs(plan.file) ? [deletion(plan, plan.file)] : []),
+    ];
+  }
   if (thereIs(plan.file)) return [...ending(plan).map(shown), `rm ${shellWord(plan.file)}`];
   return [
     ...(held ? halt(plan).map(shown) : []),
@@ -409,17 +467,33 @@ export async function takeAway(
   home: string,
   plan: Plan,
   services: Services | undefined,
+  /** Reads the task on Windows. */
+  check?: RunPowerShell,
 ): Promise<string[]> {
   const byHand: string[] = [];
   const remove = (path: string) => {
     try {
       rmSync(path, { force: true });
     } catch {
-      byHand.push(`rm ${shellWord(path)}`);
+      byHand.push(deletion(plan, path));
     }
   };
   const run = async (argv: string[]) => (await services?.run(argv))?.ok === true;
   remove(join(home, KEEP_FILE));
+  if (plan.task !== undefined) {
+    const task = readTask(plan.name, check);
+    if (task !== "none") {
+      // Only the task that was written is ended and removed.
+      const ours = task !== undefined && isWritten(task, plan.task);
+      if (ours) for (const argv of plan.stop) await run(argv);
+      if (!ours || readTask(plan.name, check) !== "none") {
+        byHand.push(...plan.stop.map((argv) => shownCommand(plan, argv)));
+      }
+    }
+    if (fileState(plan) === "other") byHand.push(deletion(plan, plan.file));
+    else remove(plan.file);
+    return byHand;
+  }
   // Looked at right before the stop, and again before the removal: a changed one is not ours.
   if (fileState(plan) === "other") return [...byHand, ...removal(plan)];
   // Looked at before the manager is asked, which would remove it.
@@ -456,13 +530,19 @@ export function keptProblems(
     node,
     script,
     view,
-  }: { platform: string; node: string; script: string; view?: ParentView | undefined },
+    check,
+  }: {
+    platform: string;
+    node: string;
+    script: string;
+    view?: ParentView | undefined;
+    check?: RunPowerShell | undefined;
+  },
 ): { why: string[]; auth: boolean } {
-  // The service that would start it is not ready there.
-  if (platform === "win32") return { why: ["`--keep` is not ready on Windows yet."], auth: false };
+  const windows = platform === "win32";
   const why: string[] = [];
   let auth = false;
-  const open = homeProblem(home, view);
+  const open = windows ? windowsHomeProblem(home, check) : homeProblem(home, view);
   if (open !== undefined) why.push(`${open}.`);
   if (kept.home !== home) {
     why.push(`This home was moved or copied from ${kept.home}, which the service still names.`);
@@ -477,8 +557,15 @@ export function keptProblems(
   ].filter(([, path]) => !existsSync(path as string));
   for (const [what, path] of gone)
     why.push(`The ${what} it starts, ${path}, is not there any more.`);
-  const starts = gone.length === 0 ? startsProblem(node, script, view) : undefined;
-  if (starts !== undefined) why.push(`${starts}.`);
+  if (gone.length === 0) {
+    const found = windows ? programsCheck(node, script, check) : undefined;
+    const starts = windows
+      ? found && "problem" in found
+        ? found.problem
+        : undefined
+      : startsProblem(node, script, view);
+    if (starts !== undefined) why.push(`${starts}.`);
+  }
   const relay = relayAddress(kept.relay);
   if (relay !== undefined) {
     let key: string | undefined;
@@ -511,4 +598,14 @@ export function startProblems(expected: Plan, view?: ParentView): string[] {
   const open = foldersProblem(expected, view);
   if (open !== undefined) why.push(`${open}.`);
   return why;
+}
+
+/** Why the task would not bring it back at the next logon. */
+export function taskProblems({ name, task: written }: Plan, task: Task | "none"): string[] {
+  if (task === "none") return [`There is no task ${name} in the Task Scheduler.`];
+  if (written === undefined || !isWritten(task, written)) {
+    return [`The task ${name} is not what \`--keep\` writes: it was changed since.`];
+  }
+  if (!task.enabled) return [`The task ${name} is disabled in the Task Scheduler.`];
+  return task.atLogon ? [] : [`The task ${name} does not start at logon.`];
 }
