@@ -1,7 +1,8 @@
 import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
+import { clickRow } from "../../test/clickRow.ts";
 import { eventLog, isSnapshot } from "../../test/data/fake-city-engine.ts";
 import { dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
@@ -204,7 +205,7 @@ describe("a watch surface", () => {
   it("is what the browser's surface offers, for comparison", async () => {
     const { local } = await opened();
     expect(cardsText()).toContain("Review here");
-    await userEvent.click(asking() as HTMLElement);
+    await clickRow(asking);
     await expect.poll(() => buttonsOf(card()), WAIT).toContain("Open session");
     expect(buttonsOf(card())).toContain("Allow once");
     await openAgent("MKNAME-lead");
@@ -218,7 +219,7 @@ describe("a watch surface", () => {
     expect(cardsText()).not.toMatch(/Review here|Open session|Answer in terminal/u);
     // An observer is never asked to hold anybody's request.
     expect(harness.cityUrls().at(-1)).toContain("observer=");
-    await userEvent.click(asking() as HTMLElement);
+    await clickRow(asking);
     await expect.poll(() => card(), WAIT).not.toBeNull();
     await later();
     expect(card()?.querySelectorAll("pre, textarea, input")).toHaveLength(0);
@@ -305,7 +306,7 @@ describe("a watch surface", () => {
         expect(rowsText()).toContain(words);
       }
       expect(content()).toEqual([]);
-      await userEvent.click(asking() as HTMLElement);
+      await clickRow(asking);
       await expect.poll(() => card(), WAIT).not.toBeNull();
       await later();
       expect(content()).toEqual([]);
@@ -338,7 +339,7 @@ describe("a watch surface", () => {
     await openHistory();
     await expect.poll(recording, WAIT).toBe(true);
     await expect.poll(() => asking(), WAIT).toBeDefined();
-    await userEvent.click(asking() as HTMLElement);
+    await clickRow(asking);
     await expect.poll(() => card()?.textContent, WAIT).toContain("Recorded preview unavailable");
     expect(card()?.querySelectorAll("pre, textarea, input")).toHaveLength(0);
     expect(local()).toEqual([]);
