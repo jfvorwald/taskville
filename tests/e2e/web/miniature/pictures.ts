@@ -312,7 +312,7 @@ async function main(study: string, only: string[]) {
                 context.route(`**/v1/projects/${lantern.id}/snapshot**`, () => {}),
             },
             "Everyday, Lantern Shoal never read",
-            [asked(1), committed, { selector: "body", text: /partial/i }],
+            [asked(1), committed, { selector: "body", text: /So far:/ }],
           ],
         ] as [string, MomentName | null, Look, string, Need[]][]
       ).map(([name, moment, look, said, needs]) => [
