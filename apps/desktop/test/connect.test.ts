@@ -76,6 +76,14 @@ describe("why a folder was not connected", () => {
       /^\/x\/\.claude is a symlink, so nothing was written\. Put a real file or folder there, then try again\.$/,
     ],
     [
+      "a link where a folder should be, said after another sentence",
+      1,
+      said(
+        "Taskville cannot install the hooks here, so nothing was added. C:\\x\\.claude is a symlink; refusing to write through it",
+      ),
+      /^C:\\x\\\.claude is a symlink, so nothing was written\. Put a real file or folder there, then try again\.$/,
+    ],
+    [
       "an engine that is gone",
       3,
       said("cannot reach the engine at http://127.0.0.1:4807; run taskville start"),
