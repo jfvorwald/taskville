@@ -95,13 +95,15 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#781](https://github.com/jfvorwald/taskville/pull/781) merged [M11.54](tasks/M11.54.md) at 7b77f4d3: the page says so when a connected engine no longer answers. A real engine that hung was noticed after 42 s and was back 0.3 s after it went on; before, the page showed the old city as if it were live. A computer that slept was not tried.
 
+[#782](https://github.com/jfvorwald/taskville/pull/782) merged [M13.06](tasks/M13.06.md) at 7e54d848: closing the app's window leaves it in the tray or menu bar with the number of open requests, the system says when somebody needs you while nobody looks, and there are a small window and opening at login. Nothing can be answered from the tray or a notification. Its tests ran on GitHub's Ubuntu under a virtual screen and on its Mac; a real tray, a notification that a person sees and a real login were not tried on any system.
+
 @@MERGED@@Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
 @@ROWS@@| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | The last four points of its review |
-| `m13/tray` ([#716](https://github.com/jfvorwald/taskville/issues/716)) | The small window, the tray, notifications and opening at login | The four points of its review |
-| `m13/builds` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | Unsigned test builds that start without Node or a checkout. On GitHub's Ubuntu and Mac the built app started, paired, showed the city and sent a Deny. Nothing is published | The points of its two reviews; Windows |
+| `m13/builds` ([#783](https://github.com/jfvorwald/taskville/pull/783), part of #718) | Unsigned test builds that start without Node or a checkout. On GitHub's Ubuntu and Mac the built app started, paired, showed the city and sent a Deny. Nothing is published | Its checks. Then Windows, and a full security review before anything is published |
+| `m13/small-window` ([#780](https://github.com/jfvorwald/taskville/issues/780)) | In the app's small window the city fills the room that is kept for requests, while nobody asks | Its review |
 | `m13/app-windows` ([#717](https://github.com/jfvorwald/taskville/issues/717)) | The app on Windows, tested on GitHub's Windows machine | Being built |
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows; [#773](https://github.com/jfvorwald/taskville/issues/773), access lists on a Mac, to be done before any release; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.

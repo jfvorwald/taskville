@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-327. Measure the box before the drawing in it
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #780 · **Recorded by** lead
+- **What happened** The city was a strip in the small window, and the ticket blamed the camera. The camera fitted the city to its box exactly; the page kept 148 of 360 pixels for requests that nobody had made.
+- **Lesson** When something is drawn too small, measure the room it was given first.
+- **Action** While nobody asks, the city takes that room (`data-nobody-asks`).
+
+### L-326. A fix in a module that nothing imports passes its own tests
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #716 · **Recorded by** builder
+- **What happened** A count in the title was repaired in a component that the page no longer used. Its unit tests were green, and the app showed the old count.
+- **Lesson** Follow what is on the screen back to its source before changing anything, and test it where it is shown.
+- **Action** none, awareness only.
+
 ### L-325. Two branches can each be green and break each other without a conflict
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #738 · **Recorded by** lead
 - **What happened** The connect screen's tests made the engine slow by replacing `fetch`. Another branch stopped using `fetch` for the engine. Git merged both without a word, and two tests then waited for something that no longer happened.
