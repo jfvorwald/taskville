@@ -36,7 +36,7 @@ const snapshot = (requests: ReturnType<typeof request>[]) => ({
   projectId: "p1",
   cursor: 7,
   stateHash: "h",
-  reducerVersion: 32,
+  reducerVersion: 33,
   computedAt: "2026-10-31T10:06:00Z",
   state: {
     agents: { a1: { id: "a1", displayName: "Ada", kind: "session", connection: "connected" } },

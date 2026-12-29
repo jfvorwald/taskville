@@ -34,6 +34,7 @@ import type { DataStore } from "../../../data/store.ts";
 import { visibleControls } from "../../action-card/format.ts";
 import { cardTarget } from "../../action-card/target.ts";
 import { useStrictAttribution } from "../../header/attentionSync.ts";
+import { isWriting } from "../../header/keys.ts";
 import { getSettingsStore } from "../../settings/store.ts";
 import { ExpandableCode } from "../code/ExpandableCode.tsx";
 import { buildEditorLink } from "../code/editorLink.ts";
@@ -1450,6 +1451,7 @@ function LiveFeed({
       if (
         event.key.toLowerCase() !== "f" ||
         !getSettingsStore().getSnapshot().singleKeys ||
+        isWriting() ||
         event.defaultPrevented ||
         event.repeat ||
         event.ctrlKey ||

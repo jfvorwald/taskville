@@ -13,16 +13,23 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { UNTIMED } from "../../data/citySource.ts";
-import { describeAgent, GUESSED_NEED, INPUT_UNKNOWN } from "../../data/describe.ts";
-import type { Agent, Session } from "../../data/domain.ts";
+import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
+import {
+  type Agent,
+  compareTimestamps,
+  type ProjectState,
+  type Session,
+} from "../../data/domain.ts";
 import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { headingName, useCardNames } from "../../wiring/agentWords.ts";
 import { ListSource } from "../agent-list/source.ts";
+import { isWriting, NOTE_FIELD, startWriting } from "../header/keys.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
 import { knownUntil } from "../miniature/list.ts";
@@ -163,6 +170,51 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   closed: "This request is no longer open.",
 };
 
+/**
+ * The call that a request asks about: the one of its tool that ran when it was asked and still
+ * waits. Looked up with the first answer, as a recording keeps one finished call for each agent,
+ * the last. Null where several could be it, or none is recorded.
+ */
+function callAsked(state: ProjectState | null | undefined, requestId: string): string | null {
+  const request = recordOf(state?.requests, requestId);
+  if (request === undefined) return null;
+  const waiting = Object.values(state?.toolCalls ?? {}).filter(
+    (call) =>
+      call.phase === "running" &&
+      call.agentId === request.agentId &&
+      call.sessionId === request.sessionId &&
+      call.toolName === request.toolName &&
+      call.startedAt !== undefined &&
+      compareTimestamps(call.startedAt, request.openedAt) <= 0,
+  );
+  return waiting.length === 1 ? (waiting[0]?.id ?? null) : null;
+}
+
+/**
+ * What the recording holds of an answer sent from here. It never says that the answer did it: the
+ * terminal can answer the same request, so only what happened since is told (M11.59).
+ */
+function sinceSent(
+  state: ProjectState | null | undefined,
+  requestId: string,
+  askedCall: string | null | undefined,
+): string {
+  const request = recordOf(state?.requests, requestId);
+  const at = request?.resolvedAt;
+  if (request === undefined || at === undefined) return STATUS_TEXT.sent;
+  const after = (time: string | undefined) => time !== undefined && compareTimestamps(time, at) > 0;
+  const asked = recordOf(state?.toolCalls, askedCall ?? "");
+  const phase = after(asked?.finishedAt) ? asked?.phase : undefined;
+  if (phase === "succeeded" || phase === "failed") {
+    const what = request.toolName === "Bash" ? "command" : "call";
+    return `Sent. The ${what} has ${phase === "failed" ? "failed" : "finished"} since.`;
+  }
+  const session = recordOf(state?.sessions, request.sessionId ?? "");
+  if (after(session?.endedAt)) return "Sent. The session has ended since.";
+  if (after(session?.lastTurnEventAt)) return "Sent. The turn has ended since.";
+  return STATUS_TEXT.sent;
+}
+
 const NOT_HELD_TEXT = "The hold ended. Answer in the terminal, or open the session.";
 
 const UNKNOWN_END_TEXT =
@@ -222,6 +274,31 @@ const nonBlank = (value: string | undefined) =>
   typeof value === "string" && value.trim() !== "" ? value : undefined;
 
 /** The input with each masked span replaced by a reveal button until it is revealed. */
+/** A line break, and a run of spaces long enough to push what follows onto another line. */
+const BREAKS = /(\n|[ \t]{4,})/;
+
+/**
+ * The text with its real line breaks marked and its long runs of spaces shown as spaces, so that
+ * neither can pass for the other (M11.59). The characters are all there, in their order: what is
+ * copied is what was asked.
+ */
+function spaced(text: string): ReactNode[] {
+  // Split on a captured group: the odd parts are the breaks and the runs.
+  return text.split(BREAKS).map((part, index) => {
+    const key = `${index}:${part.length}`;
+    if (index % 2 === 0) return <Fragment key={key}>{part}</Fragment>;
+    return part === "\n" ? (
+      <span key={key} className={styles.eol} data-eol="">
+        {part}
+      </span>
+    ) : (
+      <span key={key} className={styles.gap} data-spaces={part.length}>
+        {part}
+      </span>
+    );
+  });
+}
+
 function inputNodes(
   text: string,
   spans: readonly MaskSpan[],
@@ -231,11 +308,11 @@ function inputNodes(
   const nodes: ReactNode[] = [];
   let cursor = 0;
   spans.forEach((span, index) => {
-    nodes.push(<Fragment key={`t${cursor}`}>{text.slice(cursor, span.start)}</Fragment>);
+    nodes.push(<Fragment key={`t${cursor}`}>{spaced(text.slice(cursor, span.start))}</Fragment>);
     nodes.push(
       revealed.has(index) ? (
         <span key={span.start} className={styles.revealed} data-revealed={index} tabIndex={-1}>
-          {text.slice(span.start, span.end)}
+          {spaced(text.slice(span.start, span.end))}
         </span>
       ) : (
         <button
@@ -251,7 +328,7 @@ function inputNodes(
     );
     cursor = span.end;
   });
-  nodes.push(<Fragment key={`t${cursor}`}>{text.slice(cursor)}</Fragment>);
+  nodes.push(<Fragment key={`t${cursor}`}>{spaced(text.slice(cursor))}</Fragment>);
   return nodes;
 }
 
@@ -473,6 +550,21 @@ function CardBody({
     [readOnly, store, projectId, requestId, resetGeneration],
   );
   useSyncExternalStore(ledger?.subscribe ?? noChanges, ledger?.version ?? noVersion);
+  const noteFor = JSON.stringify([sessionId ?? null, toolName ?? null]);
+  const note = ledger?.noteFor === noteFor ? ledger.note : "";
+  /** The field has had the keyboard: it stays, so that the keyboard has somewhere to be. */
+  const noted = useRef(false);
+  // A card that holds a note goes when the viewer closes it, and not because its agent left.
+  const holding = note !== "";
+  useEffect(() => {
+    const chosen = selectionStore.getSnapshot();
+    if (!holding || chosen === null) return;
+    return selectionStore.subscribe(() => {
+      if (selectionStore.getSnapshot() === null && isWriting()) {
+        selectionStore.restate(chosen, requestId);
+      }
+    });
+  }, [holding, requestId]);
 
   const recorded = recordedState(target.requestState);
   let state: CardState = ledger?.sent ? "sent" : ledger?.closed ? "closed" : recorded;
@@ -706,7 +798,10 @@ function CardBody({
   // The held directory is where the input would run; the session's is only where it has been.
   const heldCwd = nonBlank(shownInput?.cwd);
   const sessionCwd = nonBlank(session?.workingDirectory);
-  const cwd = heldCwd ?? sessionCwd;
+  // Sent, the held input is let go of, and the card still says where it was.
+  const sentCwd = state === "sent" && !privacyMode ? nonBlank(ledger?.sentCwd) : undefined;
+  const shownCwd = heldCwd ?? sentCwd;
+  const cwd = shownCwd ?? sessionCwd;
   const busy = ledger?.busy === true;
   const locked = state !== "open" || busy;
   const canAllow =
@@ -739,6 +834,8 @@ function CardBody({
   const submit = async (
     make: (idempotencyKey: string) => CommandBody,
     done: (command: CommandRecord) => Promise<void> | void,
+    /** The note that goes with it. */
+    sentNote: string | null = null,
   ) => {
     if (ledger === null || ledger.busy || state !== "open" || !stillShown()) return;
     // A retry of the same command after a lost answer reuses its key; anything else gets a new one.
@@ -747,7 +844,18 @@ function CardBody({
     const deciding = body.type === "permission.decide";
     const key = ledger.retry?.signature === signature ? ledger.retry.key : newKey();
     const decisions = ledger.decisions + (deciding ? 1 : 0);
-    ledger.change({ busy: true, deciding, decisions, error: null });
+    const doubt = ledger.noteDoubt;
+    ledger.change({
+      busy: true,
+      deciding,
+      decisions,
+      error: null,
+      ...(deciding && ledger.askedCall === undefined
+        ? { askedCall: callAsked(projectState, requestId) }
+        : {}),
+      // The recording can end the request before the engine's answer is here.
+      ...(sentNote === null ? {} : { noteDoubt: sentNote }),
+    });
     const controller = new AbortController();
     let timedOut = false;
     // It outlives the card: the request stays locked until the command ends.
@@ -764,7 +872,12 @@ function CardBody({
     const unresolved =
       code === "network" || code === "timeout" || code === "command_in_flight" || unreadableSuccess;
     // What the engine answered is kept even when this card has been replaced meanwhile.
-    ledger.change({ busy: false, deciding: false, retry: unresolved ? { signature, key } : null });
+    ledger.change({
+      busy: false,
+      deciding: false,
+      retry: unresolved ? { signature, key } : null,
+      ...(sentNote === null ? {} : { noteDoubt: unresolved ? sentNote : doubt }),
+    });
     if (!result.ok) return fail(code ?? "unknown");
     const answered = result.command.requestId;
     if (answered !== undefined && answered !== requestId) return fail("unknown");
@@ -773,6 +886,7 @@ function CardBody({
 
   const decide = (behavior: "allow" | "deny") => {
     if (shownInput === null || live === null || !ceiling().answerRequests) return;
+    const goes = behavior === "deny" && note.trim() !== "" ? note : null;
     void submit(
       (idempotencyKey) =>
         buildDecideBody({
@@ -781,12 +895,18 @@ function CardBody({
           idempotencyKey,
           mode,
           behavior,
-          note: ledger?.note,
+          note,
         }),
       ({ status }) => {
-        if (status === "delivered") ledger?.change({ sent: true });
-        else ledger?.change({ error: "unknown" });
+        if (status !== "delivered") return void ledger?.change({ error: "unknown" });
+        ledger?.change({
+          sent: true,
+          sentAt: knownUntil(store.getState().knownAt, store.now()),
+          sentCwd: shownInput.cwd,
+          noteSent: goes,
+        });
       },
+      goes,
     );
   };
 
@@ -849,6 +969,47 @@ function CardBody({
     else if (lookup.kind === "refused") blocked = REFUSAL_TEXT[lookup.why];
   }
   const variant = !sessionOnly && target.answerable && blocked === null ? "decision" : "open-only";
+  const sendable = variant === "decision" && state === "open";
+  const noteFate = ((): string | null => {
+    if (note.trim() === "") return null;
+    if (note === ledger?.noteSent) return "Your note was sent with Deny.";
+    if (sendable) return null;
+    if (note === ledger?.noteDoubt) return "Your note may not have been sent.";
+    if (state === "sent") return "Your note was not sent: a note goes only with Deny.";
+    const ended = state !== "open" || ledger?.released === true || ledger?.holdEnded === true;
+    return ended ? "Your note was not sent." : "Your note has not been sent.";
+  })();
+  const noteField = !readOnly && (sendable || note !== "" || noted.current) && (
+    <>
+      <label className={styles.note} htmlFor={noteId}>
+        {sendable ? "Note for the agent (optional, sent with Deny)" : "Your note"}
+      </label>
+      <textarea
+        id={noteId}
+        className={styles.noteBox}
+        {...{ [NOTE_FIELD]: "" }}
+        rows={1}
+        maxLength={NOTE_MAX_CHARS}
+        value={note}
+        // Never disabled: that drops the keyboard, and what is in it could not be copied.
+        readOnly={locked || !sendable}
+        onFocus={() => {
+          noted.current = true;
+          startWriting();
+        }}
+        onChange={(event) => {
+          startWriting();
+          // The card stays on this request while its note is written.
+          const chosen = selectionStore.getSnapshot();
+          if (chosen !== null && selectionStore.getRequest() === undefined) {
+            selectionStore.restate(chosen, requestId);
+          }
+          ledger?.change({ note: event.target.value, noteFor });
+        }}
+      />
+      {noteFate !== null && <p className={styles.reason}>{noteFate}</p>}
+    </>
+  );
   const retryable =
     blocked !== null &&
     lookup.kind === "refused" &&
@@ -859,7 +1020,12 @@ function CardBody({
   const notice = privacyMode ? "" : (review.notice ?? "");
   const ended =
     state === "answered_elsewhere" && target.answerUnknown === true ? UNKNOWN_END_TEXT : undefined;
-  const statusText = state !== "open" ? (ended ?? STATUS_TEXT[state]) : notice;
+  const statusText =
+    state === "open"
+      ? notice
+      : state === "sent"
+        ? sinceSent(projectState, requestId, ledger?.askedCall)
+        : (ended ?? STATUS_TEXT[state]);
   // Which namesake, as their card says it.
   const title = (
     <h2 ref={headingRef} className={styles.title} tabIndex={-1}>
@@ -924,13 +1090,19 @@ function CardBody({
     </div>
   );
   // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
-  const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
+  // An answer sent from here ends the wait.
+  const sentAt = state === "sent" ? (ledger?.sentAt ?? null) : null;
+  const since = formatWaiting((sentAt ?? knownUntil(knownAt, now)) - target.sinceMs);
   const need = possibly ? "Possibly needs you" : "Needs you";
   // A source that was not told since when says no wait, open or ended (M12.02).
   const timed = target.sinceMs !== Date.parse(UNTIMED);
   const waited = (timed || state === "open") && (
     <p className={styles.waited} data-testid="action-card-waited">
-      {state !== "open" ? `Waiting ${since}` : timed ? `${need} for ${since}` : need}
+      {state !== "open"
+        ? `${sentAt === null ? "Waiting" : "Waited"} ${since}`
+        : timed
+          ? `${need} for ${since}`
+          : need}
     </p>
   );
   const status = (
@@ -1009,9 +1181,9 @@ function CardBody({
     if (state !== "open") action = described.input;
     else if (asksPermission && !sessionOnly) {
       action = described.input ?? described.line;
-      // The exact input stands below it by then, though the recorded one could not be read.
-      if (shownInput !== null && action.endsWith(INPUT_UNKNOWN))
-        action = action.slice(0, -INPUT_UNKNOWN.length);
+      // The exact input stands below it by then, though the recorded one named no operation.
+      if (shownInput !== null && described.unread !== undefined)
+        action = action.slice(0, -described.unread.length);
     } else {
       // The bridge records a question and a plan as requests for permission too.
       action = toolName === "ExitPlanMode" ? "Plan review" : "Answer needed";
@@ -1059,7 +1231,7 @@ function CardBody({
           <>
             <p className={styles.hint}>Recorded preview</p>
             <InputBox boxRef={boxRef}>
-              {visibleControls(target.inputPreview ?? "No input recorded.")}
+              {spaced(visibleControls(target.inputPreview ?? "No input recorded."))}
             </InputBox>
           </>
         ) : (
@@ -1075,8 +1247,8 @@ function CardBody({
               {...FOCUSABLE}
               onScroll={measure}
             >
-              {`Working directory: ${heldCwd === undefined ? "unknown" : visibleControls(heldCwd)}`}
-              {heldCwd === undefined && sessionCwd !== undefined && (
+              {`Working directory: ${shownCwd === undefined ? "unknown" : visibleControls(shownCwd)}`}
+              {shownCwd === undefined && sessionCwd !== undefined && (
                 <span className={styles.sessionCwd}>
                   {`Session directory (not from the held request): ${visibleControls(sessionCwd)}`}
                 </span>
@@ -1090,7 +1262,7 @@ function CardBody({
           )}
           {review.box.overflow && text !== null && (
             <p className={styles.hint}>
-              {`Input: ${lineCount} lines. Scroll to the end to enable Allow once.`}
+              {`Input: ${lineCount} ${lineCount === 1 ? "line" : "lines"}. Scroll to the end to enable Allow once.`}
             </p>
           )}
           {review.box.folderCut && text !== null && (
@@ -1103,22 +1275,7 @@ function CardBody({
             <p className={styles.hint}>Reveal every masked value to read it before you allow.</p>
           )}
           {blocked !== null && <p className={styles.reason}>{blocked}</p>}
-          {variant === "decision" && state === "open" && (
-            <>
-              <label className={styles.note} htmlFor={noteId}>
-                Note for the agent (optional, sent with Deny)
-              </label>
-              <textarea
-                id={noteId}
-                className={styles.noteBox}
-                rows={1}
-                maxLength={NOTE_MAX_CHARS}
-                value={ledger?.note ?? ""}
-                disabled={locked}
-                onChange={(event) => ledger?.change({ note: event.target.value })}
-              />
-            </>
-          )}
+          {noteField}
         </>
       )}
 

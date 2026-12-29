@@ -123,11 +123,11 @@ describe("selectAttentionHeader", () => {
     });
   });
 
-  it("counts agents, not requests, like the status counts", () => {
+  it("counts open decisions, one for each card, though one agent has them all", () => {
     const feed = feedOf(project("beta", [needsYou("b1", "r1"), needsYou("b1", "r2")]));
     expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
-      needsYouTotal: 1,
-      otherProjects: [{ projectId: "beta", name: "beta", needsYou: 1 }],
+      needsYouTotal: 2,
+      otherProjects: [{ projectId: "beta", name: "beta", needsYou: 2 }],
     });
   });
 
@@ -597,7 +597,7 @@ describe("strict attribution", () => {
   );
 
   it("leaves guessed requests out of the total and the projects", () => {
-    expect(selectAttentionHeader(feed, null, false).needsYouTotal).toBe(3);
+    expect(selectAttentionHeader(feed, null, false).needsYouTotal).toBe(4);
     expect(selectAttentionHeader(feed, null, true)).toEqual({
       needsYouTotal: 2,
       otherProjects: [
@@ -607,9 +607,9 @@ describe("strict attribution", () => {
     });
   });
 
-  it("counts the agents of the records it keeps", () => {
+  it("counts the requests of the records it keeps", () => {
     const records = [needsYou("a", "r1"), needsYou("a", "r2"), guess, trouble("t")];
-    expect(needingYou(records, false)).toBe(2);
-    expect(needingYou(records, true)).toBe(1);
+    expect(needingYou(records, false)).toBe(3);
+    expect(needingYou(records, true)).toBe(2);
   });
 });

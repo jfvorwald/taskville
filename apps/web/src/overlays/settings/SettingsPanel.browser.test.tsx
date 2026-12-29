@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
+import "../../styles/tokens.css";
 import { SettingsPanel, settingsOverlay } from "./SettingsPanel.tsx";
 import { createSettingsStore } from "./store.ts";
 
@@ -79,6 +80,18 @@ describe("SettingsPanel", () => {
     await openPanel();
     await page.getByText("Day", { exact: true }).click();
     expect(store.getSnapshot().dayNight).toBe("day");
+  });
+
+  it("says that a note being written keeps every single key", async () => {
+    await render(<SettingsPanel {...overlayProps} store={createSettingsStore(memoryStorage())} />);
+    await openPanel();
+    await expect
+      .element(
+        page.getByText(
+          "While you write a note, these keys type and do nothing else, until you click elsewhere or press Tab.",
+        ),
+      )
+      .toBeInTheDocument();
   });
 
   it("changes a choice from the keyboard", async () => {
@@ -255,5 +268,33 @@ describe("SettingsPanel in a short sidebar", () => {
     } finally {
       slot.remove();
     }
+  });
+
+  it("draws one style of checkbox, evenly spaced (M11.59)", async () => {
+    await render(<SettingsPanel {...overlayProps} store={createSettingsStore(memoryStorage())} />);
+    await openPanel();
+    await expect.element(page.getByText("Break time", { exact: true })).toBeVisible();
+    const labels = [...document.querySelectorAll("label")].filter((label) =>
+      label.querySelector('[role="switch"]'),
+    );
+    expect(labels.length).toBeGreaterThanOrEqual(6);
+    // The box a person sees: the input's own, or the mark a switch draws before its words.
+    const boxes = labels.map((label) => {
+      const input = label.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const drawn = input?.parentElement === label; // a switch hides its own
+      const style = drawn ? getComputedStyle(input) : getComputedStyle(label, "::before");
+      return [style.width, style.height, style.borderTopWidth, style.borderTopLeftRadius].join(" ");
+    });
+    expect([...new Set(boxes)]).toEqual(["14px 14px 2px 3px"]);
+    // Rows and headings begin at one edge, and no paragraph adds a gap of its own.
+    const edges = [...labels, ...document.querySelectorAll("legend")].map((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const own = element.tagName === "LABEL" ? element : range;
+      return Math.round(own.getBoundingClientRect().left);
+    });
+    expect([...new Set(edges)]).toHaveLength(1);
+    for (const note of document.querySelectorAll('[data-testid="settings-keys"] p'))
+      expect(getComputedStyle(note).marginTop).toBe("0px");
   });
 });

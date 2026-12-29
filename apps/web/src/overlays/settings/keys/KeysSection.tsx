@@ -42,6 +42,10 @@ export function KeysSection({ store = getSettingsStore() }: KeysSectionProps) {
         />
         Single-key shortcuts
       </label>
+      <p className={styles.note}>
+        While you write a note, these keys type and do nothing else, until you click elsewhere or
+        press Tab.
+      </p>
       <dl className={styles.keys}>
         {keys.map(([key, does]) => (
           <div key={key}>

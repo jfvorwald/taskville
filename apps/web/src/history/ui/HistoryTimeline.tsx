@@ -9,6 +9,7 @@ import {
 import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { recordedName, useCardNames } from "../../wiring/agentWords.ts";
 import { compressedGaps, GAP_PLAYBACK_MS, GIT_GLYPH } from "../archives/archive-timelines.ts";
+import { CLOCK } from "./clock.ts";
 import { CrewBars } from "./crew-bars.tsx";
 import { type RecordedMoment, useHistoryPresentation } from "./HistoryProvider.tsx";
 import styles from "./history.module.css";
@@ -212,7 +213,7 @@ export function HistoryTimeline({ surface }: { surface: Surface }) {
           {strip.map((item) => {
             if ("gap" in item) {
               const { gap } = item;
-              const label = `Gap of ${Math.round((gap.to - gap.from) / 86_400_000) || "less than 1"} days compressed to ${GAP_PLAYBACK_MS / 1000} seconds · ${new Date(gap.from).toLocaleString()} to ${new Date(gap.to).toLocaleString()}`;
+              const label = `Gap of ${Math.round((gap.to - gap.from) / 86_400_000) || "less than 1"} days compressed to ${GAP_PLAYBACK_MS / 1000} seconds · ${new Date(gap.from).toLocaleString(undefined, CLOCK)} to ${new Date(gap.to).toLocaleString(undefined, CLOCK)}`;
               return (
                 <span
                   key={`gap-${gap.sequence}`}
@@ -236,8 +237,8 @@ export function HistoryTimeline({ surface }: { surface: Surface }) {
                     head.marker) as Marker);
             const label =
               bucket.moments.length === 1
-                ? `${head.marker} · ${new Date(head.time).toLocaleString()}${head.agentId ? ` · ${names.get(head.agentId) ?? head.agentId}` : ""}`
-                : `${bucket.moments.length} markers · ${new Date(head.time).toLocaleString()} to ${new Date(tail.time).toLocaleString()}: ${[...bucket.kinds].map(([name, count]) => `${count} ${name}`).join(", ")}`;
+                ? `${head.marker} · ${new Date(head.time).toLocaleString(undefined, CLOCK)}${head.agentId ? ` · ${names.get(head.agentId) ?? head.agentId}` : ""}`
+                : `${bucket.moments.length} markers · ${new Date(head.time).toLocaleString(undefined, CLOCK)} to ${new Date(tail.time).toLocaleString(undefined, CLOCK)}: ${[...bucket.kinds].map(([name, count]) => `${count} ${name}`).join(", ")}`;
             return (
               <button
                 key={head.sequence}

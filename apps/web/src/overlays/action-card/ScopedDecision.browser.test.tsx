@@ -1727,11 +1727,12 @@ describe("the working directory beside the exact input", () => {
 
 describe("a notice that is not held", () => {
   it.each([
-    ["nothing recorded", {}],
-    ["a clipped preview", { inputPreview: '{"command":"ls' }],
-  ])("says its input is unknown with %s", async (_name, request) => {
+    ["no tool", { toolName: undefined }, "Input unknown"],
+    ["a tool with nothing recorded", {}, "Bash"],
+    ["a tool with a clipped preview", { inputPreview: '{"command":"ls' }, "Bash"],
+  ])("says what is known of one with %s", async (_name, request, says) => {
     await mount({ store: makeStore({ answerable: false, ...request }) });
-    await waitFor(() => expect(text()).toContain("Permission needed \u00b7 Input unknown"));
+    await waitFor(() => expect(text()).toContain(`Permission needed \u00b7 ${says}`));
     expect(text()).toMatch(/answer it in the terminal/i);
   });
 

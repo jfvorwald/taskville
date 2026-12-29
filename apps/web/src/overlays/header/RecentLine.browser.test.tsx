@@ -16,6 +16,7 @@ import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { HOLD_MS } from "./pace.ts";
 import { RecentLine } from "./RecentLine.tsx";
+import "../../styles/tokens.css";
 
 // M11.18: the sentence at the foot (design "Recent activity"). An ordinary page reads the latest of
 // its project's recorded events once; an empty record and one that cannot be read say so apart.
@@ -63,12 +64,42 @@ describe("RecentLine", () => {
     );
   });
 
-  it("says that nothing has happened where the record is empty", async () => {
-    const asked = vi.fn();
+  const FIRST = "No agents yet. Run taskville demo, or taskville init in a project.";
+
+  it("says what to do first in a city with nobody in it, until the first agent", async () => {
+    const asked = vi.fn(async () => Response.json({ events }));
     vi.stubGlobal("fetch", asked);
-    await render(paired(<RecentLine surface="browser" store={storeWith(replay("alpha", []))} />));
-    await expect.poll(line, WAIT).toBe("No recent changes");
+    const store = storeWith(replay("alpha", []));
+    await render(paired(<RecentLine surface="browser" store={store} />));
+    await expect.poll(line, WAIT).toBe(FIRST);
     expect(asked).not.toHaveBeenCalled();
+    act(() => store.getState().applySnapshotState(state));
+    await expect.poll(line, WAIT).toContain("Session started");
+    expect(line()).not.toContain("No agents yet");
+  });
+
+  it("says that nothing has happened where somebody is there and no change is recorded", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ events: [] })),
+    );
+    await render(paired(<RecentLine surface="browser" store={storeWith(state)} />));
+    await expect.poll(line, WAIT).toBe("No recent changes");
+  });
+
+  it("names no command to a watch", async () => {
+    const store = storeWith(replay("alpha", []));
+    await render(paired(<RecentLine surface="watch" store={store} />));
+    await expect.poll(line, WAIT).toBe("No recent changes");
+  });
+
+  it("is read whole in a small window", async () => {
+    await page.viewport(480, 360);
+    const store = storeWith(replay("alpha", []));
+    await render(paired(<RecentLine surface="browser" store={store} everySize />));
+    await expect.poll(line, WAIT).toBe(FIRST);
+    const words = document.querySelector<HTMLElement>('[data-testid="recent-what"]') as HTMLElement;
+    expect(words.scrollWidth).toBeLessThanOrEqual(words.clientWidth + 1);
   });
 
   it("says so where the record cannot be read", async () => {

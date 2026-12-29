@@ -179,9 +179,13 @@ describe("crew bars on an archive", () => {
     const bar = page.getByRole("img", { name: /^Scout\b/ });
     await expect.element(bar).toBeVisible();
     const label = bar.element().getAttribute("aria-label") ?? "";
-    expect(label).toContain(new Date("2026-02-10T09:01:00Z").toLocaleString());
+    expect(label).toContain(
+      new Date("2026-02-10T09:01:00Z").toLocaleString(undefined, { hourCycle: "h23" }),
+    );
     expect(label).toContain("ran 180s");
-    expect(label).not.toContain(new Date("2026-11-08T09:00:00Z").toLocaleString());
+    expect(label).not.toContain(
+      new Date("2026-11-08T09:00:00Z").toLocaleString(undefined, { hourCycle: "h23" }),
+    );
     expect(label).not.toContain("ran 0s");
   });
 });

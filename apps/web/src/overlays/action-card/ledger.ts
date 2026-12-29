@@ -12,6 +12,12 @@ export interface Ledger {
   /** How many decisions this window has started for the request. */
   decisions: number;
   sent: boolean;
+  /** When the engine took the answer, by this window's clock: the wait ends there. */
+  sentAt: number | null;
+  /** The working directory of the input that was answered. */
+  sentCwd: string | undefined;
+  /** The call the request asked about, noted with the first answer; null where it is not known. */
+  askedCall: string | null | undefined;
   /** The engine said the request is no longer open. */
   closed: boolean;
   /** The engine said it no longer holds the request, or cannot answer it. */
@@ -20,7 +26,14 @@ export interface Ledger {
   holdEnded: boolean;
   /** The code of the last refusal or failure. */
   error: string | null;
+  /** What has been typed for the agent. A fresh sync leaves it: it is the viewer's own. */
   note: string;
+  /** The session and tool the note was typed for, should a fresh sync give the ID to another. */
+  noteFor: string;
+  /** The note that went with a Deny the engine took. */
+  noteSent: string | null;
+  /** The note that went with a Deny of which no answer came back, or none yet. */
+  noteDoubt: string | null;
   retry: { signature: string; key: string } | null;
   readonly subscribe: (listener: () => void) => () => void;
   readonly version: () => number;
@@ -29,11 +42,13 @@ export interface Ledger {
 
 const fresh = () => ({
   sent: false,
+  sentAt: null,
+  sentCwd: undefined,
+  askedCall: undefined,
   closed: false,
   released: false,
   holdEnded: false,
   error: null,
-  note: "",
   retry: null,
 });
 
@@ -45,6 +60,10 @@ function createLedger(): Ledger {
     deciding: false,
     decisions: 0,
     ...fresh(),
+    note: "",
+    noteFor: "",
+    noteSent: null,
+    noteDoubt: null,
     subscribe(listener) {
       listeners.add(listener);
       return () => {

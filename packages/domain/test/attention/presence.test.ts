@@ -350,3 +350,65 @@ describe("attention leaves closed agents out", () => {
     expect(attention(run([...events, emit("session.ended", {}, main)]), later)).toEqual([]);
   });
 });
+
+describe("a turn a prompt began, before its first call (M11.59)", () => {
+  const prompted = (emit: Emit, fields = {}) => [
+    registerMain(emit),
+    emit("session.started", {}, main),
+    emit("session.prompt_submitted", {}, { ...main, ...fields }),
+  ];
+
+  it("is at work", () => {
+    const emit = eventStream();
+    expect(of(prompted(emit))).toBe("working");
+  });
+
+  it("stays at work between calls until the turn ends", () => {
+    const emit = eventStream();
+    const events = [
+      ...prompted(emit),
+      call(emit, "t1"),
+      emit("tool_call.finished", { toolCallId: "t1", phase: "succeeded" }, main),
+    ];
+    expect(of(events)).toBe("working");
+  });
+
+  it("is idle where the runtime says its activity ended", () => {
+    const emit = eventStream();
+    expect(of([...prompted(emit), emit("activity.ended", {}, main)])).toBe("idle");
+  });
+
+  it("raises no silence warning, which still takes a call or an activity (M11.07)", () => {
+    const emit = eventStream();
+    const later = Date.parse("2026-10-30T23:00:00Z");
+    expect(attention(run(prompted(emit)), later)).toEqual([]);
+  });
+
+  it.each([
+    ["session.turn_ended", "waiting"],
+    ["session.turn_failed", "failed"],
+    ["session.idle_prompt", "waiting"],
+    ["session.ended", "closed"],
+  ] as const)("is over after %s", (type, after) => {
+    const emit = eventStream();
+    expect(of([...prompted(emit), emit(type, {}, main)])).toBe(after);
+  });
+
+  it("does not come back when the session starts again", () => {
+    const emit = eventStream();
+    expect(
+      of([...prompted(emit), emit("session.ended", {}, main), emit("session.started", {}, main)]),
+    ).toBe("unknown");
+  });
+
+  it("is not claimed from a prompt that was reported late", () => {
+    const emit = eventStream();
+    expect(of(prompted(emit, { late: true }))).toBe("unknown");
+  });
+
+  it("is not claimed from an imported conversation", () => {
+    const emit = eventStream();
+    const events = prompted(emit, { sourceId: "claude-code:transcript" });
+    expect(of(events)).toBe("unknown");
+  });
+});

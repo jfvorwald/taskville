@@ -1,4 +1,5 @@
 import type { Rect } from "./layout.ts";
+import { requestRef } from "./model.ts";
 import type { Person } from "./reserved.ts";
 
 // M11.39: the card's number on the robot that asks, so that a card belongs to it at a glance.
@@ -7,19 +8,54 @@ import type { Person } from "./reserved.ts";
 export interface Asker {
   readonly agentId: string;
   readonly number: number;
+  /** How many they ask, where more than one (M11.59). */
+  readonly many?: number;
+}
+
+/**
+ * The cards the chosen person lights: their own, but of several requests only the one the panel is
+ * of. It is the one asked for, or, where only the person was chosen, their longest wait: `cards`
+ * hold the requests in that order, and their numbers do not follow it (M11.59).
+ */
+export function chosenCards(
+  cards: readonly {
+    readonly key: string;
+    readonly agentId: string;
+    readonly projectId?: string;
+    readonly request?: { readonly number: number; readonly id: string; readonly refs: string };
+  }[],
+  agentId: string | null,
+  asked: string | undefined,
+): ReadonlySet<string> {
+  const theirs = cards.filter((card) => card.agentId === agentId);
+  const requests = theirs.filter((card) => card.request !== undefined);
+  if (requests.length === 0) return new Set(theirs.map((card) => card.key));
+  const one =
+    asked === undefined
+      ? requests[0]
+      : requests.find(
+          ({ projectId = "", request }) =>
+            request?.id === asked ||
+            request?.refs.split(" ").includes(requestRef(projectId, asked)),
+        );
+  return new Set(one === undefined ? [] : [one.key]);
 }
 
 /** Everyone who asks, once each, by the lowest number of theirs. */
 export function askers(
   cards: readonly { readonly agentId: string; readonly request?: { readonly number: number } }[],
 ): Asker[] {
-  const lowest = new Map<string, number>();
+  const found = new Map<string, number[]>();
   for (const { agentId, request } of cards) {
     if (request === undefined) continue;
-    lowest.set(agentId, Math.min(lowest.get(agentId) ?? request.number, request.number));
+    found.set(agentId, [...(found.get(agentId) ?? []), request.number]);
   }
-  return [...lowest]
-    .map(([agentId, number]) => ({ agentId, number }))
+  return [...found]
+    .map(([agentId, numbers]) => ({
+      agentId,
+      number: Math.min(...numbers),
+      ...(numbers.length > 1 ? { many: numbers.length } : {}),
+    }))
     .sort((a, b) => a.number - b.number);
 }
 
@@ -99,7 +135,8 @@ const face = ({ body }: Person): Rect => ({
 export function markPlaces(
   people: ReadonlyMap<string, Person>,
   asking: readonly Asker[],
-  size: Size,
+  /** One size for all of them, or each one's own: a number that says how many is wider. */
+  size: Size | ReadonlyMap<string, Size>,
   view: Size,
 ): Map<string, Rect> {
   const found = new Map<string, Rect>();
@@ -111,7 +148,9 @@ export function markPlaces(
       if (id !== agentId) taken.push(body);
       if (palm !== undefined) taken.push(palm);
     }
-    const open = inView(person, size, view);
+    const own = "get" in size ? size.get(agentId) : size;
+    if (own === undefined) continue;
+    const open = inView(person, own, view);
     const clear = open.find((place) => !taken.some((other) => overlap(place, other)));
     found.set(agentId, clear ?? (open[0] as Rect));
   }

@@ -82,6 +82,13 @@
   color: var(--tv-text-muted);
 }
 
+/* The strip under the days says what it is, without a line of its own (M11.59). */
+.days::after {
+  content: "Events recorded";
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
 .density {
   display: block;
   width: 100%;
