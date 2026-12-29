@@ -27,18 +27,25 @@ Linux needs the libraries Chromium needs, among them `libnss3` and `libasound2t6
 
 ## Which engine
 
-First, the home itself. On Linux and macOS, where another account could have written the home or
-its `engine.json` (the home not a folder of this account, writable by others or a link; the file
-not a plain file of this account, writable by others or a link), the app loads nothing, takes no
-link, starts nothing and says which it is; `taskville start` says the same and exits 1. A record
-that others can merely read is believed. On Windows the owner is not checked here (M13.02).
+First, the home itself. On Linux and macOS the app loads nothing, takes no link, starts nothing
+and says why, where the home is not a folder of this account or is a link, and where it has an
+`engine.json` that another account could have written (the home writable by others; the file not a
+plain file of this account, writable by others or a link). `taskville start` says the same and
+exits 1. A home of this account that others can write and that holds no `engine.json` is used: the
+engine's start tightens it to 0700. A record that others can merely read is believed. On Windows
+the owner is not checked here (M13.02).
 
 Then, in this order:
 
 1. The engine recorded in the home (`engine.json`), if it is live: the rule of `taskville start`,
    the same code. Its process runs (on Linux, has not ended and been left unreaped) and the engine
    at its address [proves](#the-proof) it is the one. If it is from before proofs (its record has
-   no `proof`) and answers as Taskville, the app loads nothing and says to restart it.
+   no `proof`) and answers as Taskville, the app loads nothing and says to restart it. If its
+   process runs and `/health` gives no answer within 2 s, asked twice, the app says that the engine
+   recorded in that file does not answer, to try again, or to end that process (by its number) if
+   it stays so; it loads nothing, takes no link and starts nothing, offers to try again, and
+   `taskville start` and `serve` say the same and exit 1. An answer that is not the engine's
+   (somebody else on the port, or a number used again) makes it not live, and a start goes on.
 2. The engine of the link saved for this home (see [the two stores](#two-stores)), if it answers
    as Taskville.
 3. If something answers as Taskville on the port and neither of the above vouches for it, the app
@@ -99,9 +106,12 @@ engine of its own there. A record that came and went while the app was closed wa
 link had brought from that address stays. Links are saved for each home.
 
 If the record goes, or comes, between the choice of an engine and its first load, nothing is sent
-and the app looks for an engine again. A link to an address that the home records without a live
-engine that proves itself is refused, with the reason: the engine has to be started again, or, if
-another one runs there, `engine.json` deleted and the link used again.
+and the app looks for an engine again. If it is written again by a start that does not prove
+itself, nothing is sent and the app says that the engine changed while it was opened, to try
+again. A link to an address that the home records is refused, with the reason, unless the engine
+there proves itself. Where the recorded process is gone, the engine has to be started again, or,
+if another one runs there, `engine.json` deleted and the link used again. Where the process runs
+and the address does not prove it, the engine of the home has to be started again.
 
 If the app cannot remove what an earlier page kept, it loads nothing, says so and offers to try
 again.
@@ -115,6 +125,8 @@ again.
   is given to another process of the same account before the app's next request is not noticed.
 - The record is read when a request is let go. One already on its way when the engine stops is not
   recalled, and neither is one that was let go and still waits for a free connection.
+- A record that a crash left reads as a silent engine where its number is now a running process's
+  and something at its port takes connections and answers nothing, until one of the two is gone.
 
 ## Pairing
 
@@ -161,7 +173,9 @@ would be seen to name it.
 | Node in the page | no; sandboxed, context isolated | the same |
 
 The city window refuses, in either store: any other address (navigation, redirect, frame,
-request), new windows, every permission but the two below, downloads, webviews.
+request), new windows, every permission but the two below, downloads, webviews. FedCM is turned
+off (`--disable-features=FedCm`): it fetches from the address a page names, unseen by the rules
+for requests.
 
 **Not refused: WebRTC and WebTransport.** A page can open connections to other addresses that
 way, unseen by the app's rules for requests. This Chromium honours neither the policy that would

@@ -27,7 +27,10 @@ export interface EngineRecord {
   proof: string | undefined;
 }
 
-/** A home or record that another account could have written, and why: nothing is taken from it. */
+/**
+ * Why nothing is taken from a home and nothing started for it: another account could have written
+ * it, or its engine does not answer.
+ */
 export interface Refused {
   refused: string;
 }
@@ -66,22 +69,35 @@ async function shortBody(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/**
- * An engine refuses `/health` to a caller with no credential, in a shape of its own. No redirect
- * is followed: an answer from elsewhere says nothing about this address.
- */
-export async function answersAsTaskville(origin: string): Promise<boolean> {
-  try {
-    const response = await fetch(`${origin}/health`, {
-      redirect: "manual",
-      signal: AbortSignal.timeout(2000),
-    });
-    const body = JSON.parse(await shortBody(response)) as { error?: { code?: unknown } } | null;
-    return response.status === 401 && body?.error?.code === "unauthorized";
-  } catch {
-    return false;
+/** What came of asking an address who it is. "no answer": nothing came in time. */
+export type Answer = "proved" | "wrong" | "no answer";
+
+/** Asked once more where nothing came, so that one slow moment is not taken for silence. */
+async function askTwice(ask: () => Promise<boolean>): Promise<Answer> {
+  for (let asked = 1; ; asked++) {
+    try {
+      return (await ask()) ? "proved" : "wrong";
+    } catch (error) {
+      // Refused, cut off or unreadable is an answer, and not the engine's.
+      if ((error as Error).name !== "TimeoutError") return "wrong";
+      if (asked === 2) return "no answer";
+    }
   }
 }
+
+/** `/health`, no redirect followed: an answer from elsewhere says nothing about this address. */
+const health = (origin: string, headers: Record<string, string> = {}) =>
+  fetch(`${origin}/health`, { headers, redirect: "manual", signal: AbortSignal.timeout(2000) });
+
+/** An engine refuses `/health` to a caller with no credential, in a shape of its own. */
+async function refusesAsEngine(origin: string): Promise<boolean> {
+  const response = await health(origin);
+  const body = JSON.parse(await shortBody(response)) as { error?: { code?: unknown } } | null;
+  return response.status === 401 && body?.error?.code === "unauthorized";
+}
+
+export const answersAsTaskville = (origin: string): Promise<boolean> =>
+  refusesAsEngine(origin).catch(() => false);
 
 /** A record is one short line. */
 const RECORD_LIMIT = 65_536;
@@ -95,8 +111,14 @@ function recordText(home: string, platform: NodeJS.Platform): string | Refused {
   // Windows has no owner or mode to read here: its own check belongs in this branch (M13.02).
   if (platform === "win32") return readFileSync(path, "utf8");
   const uid = process.getuid?.();
-  const problem = privateDirProblem(home, lstatSync(home), uid);
-  if (problem !== undefined) return { refused: problem };
+  const dir = lstatSync(home);
+  const problem = privateDirProblem(home, dir, uid);
+  if (problem !== undefined) {
+    // The engine's own start tightens a loose mode: a home of this account with nothing recorded
+    // is left to it. The look for a record throws where there is none.
+    if (dir.isDirectory() && (uid === undefined || dir.uid === uid)) lstatSync(path);
+    return { refused: problem };
+  }
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -156,27 +178,21 @@ export function readRecord(
 /**
  * Whether what listens at the record's address holds the record's key: asked with a new challenge
  * each time and nothing else, so a process that has merely got the port and the number is told
- * apart. No redirect is followed and no body is read. False for a record with no key.
+ * apart. No body is read. "wrong" for a record with no key.
  */
 export async function proves({
   origin,
   proof,
-}: Pick<EngineRecord, "origin" | "proof">): Promise<boolean> {
-  if (proof === undefined) return false;
-  const challenge = randomBytes(32).toString("base64url");
-  try {
-    const response = await fetch(`${origin}/health`, {
-      headers: { "Taskville-Challenge": challenge },
-      redirect: "manual",
-      signal: AbortSignal.timeout(2000),
-    });
+}: Pick<EngineRecord, "origin" | "proof">): Promise<Answer> {
+  if (proof === undefined) return "wrong";
+  return askTwice(async () => {
+    const challenge = randomBytes(32).toString("base64url");
+    const response = await health(origin, { "Taskville-Challenge": challenge });
     await response.body?.cancel();
     const given = Buffer.from(response.headers.get("taskville-proof") ?? "");
     const wanted = Buffer.from(engineProof(proof, origin, challenge));
     return given.length === wanted.length && timingSafeEqual(given, wanted);
-  } catch {
-    return false;
-  }
+  });
 }
 
 /**
@@ -206,7 +222,8 @@ function unreaped(pid: number): boolean {
 /**
  * The live engine of `<home>/engine.json`: its process is alive and what listens there proves it is
  * the one. An engine from before keys (`proven: false`) is only asked whether it answers as one;
- * whoever finds it sends it nothing.
+ * whoever finds it sends it nothing. Where the process runs and no answer comes, that is said: the
+ * engine may only be stopped or stuck.
  */
 export async function liveEngine(
   home: string,
@@ -217,8 +234,14 @@ export async function liveEngine(
   const record = readRecord(home, platform);
   if (record === undefined || "refused" in record) return record;
   if (!processRuns(record.pid, platform)) return undefined;
-  const { origin, keyListener, proof } = record;
+  const { origin, pid, keyListener, proof } = record;
   const proven = proof !== undefined;
-  if (!(await (proven ? proves(record) : answersAsTaskville(origin)))) return undefined;
-  return { origin, keyListener, proven };
+  const answer = await (proven ? proves(record) : askTwice(() => refusesAsEngine(origin)));
+  if (answer === "no answer") {
+    const file = join(home, RUNTIME_FILE);
+    return {
+      refused: `The engine recorded in ${file} does not answer. Try again; if it stays so, end that process (number ${pid}).`,
+    };
+  }
+  return answer === "proved" ? { origin, keyListener, proven } : undefined;
 }

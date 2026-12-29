@@ -218,6 +218,26 @@ describe.skipIf(process.platform === "win32")("a record another account can have
     rmSync(file(home));
     expect(readRecord(home)).toBeUndefined();
   });
+
+  // As `mkdir` under umask 002 leaves it: the engine's own start tightens such a home.
+  it.each([
+    ["the group", 0o775],
+    ["others", 0o707],
+  ])("is none where %s can write the home and it holds no record", (_what, mode) => {
+    const home = record(origin);
+    rmSync(file(home));
+    chmodSync(home, mode);
+    expect(readRecord(home)).toBeUndefined();
+  });
+
+  // A link to nothing is a record all the same: somebody put it there.
+  it("is refused where such a home holds a link to nothing in the record's place", () => {
+    const home = record(origin);
+    rmSync(file(home));
+    symlinkSync(join(home, "nothing"), file(home));
+    chmodSync(home, 0o775);
+    expect(readRecord(home)).toEqual({ refused: expect.stringMatching(/writable/) });
+  });
 });
 
 describe("what an engine proves", () => {
@@ -245,7 +265,7 @@ describe("what an engine proves", () => {
 
   it("is that it holds the record's key, asked anew each time and sent nothing else", async () => {
     const { origin, heard, home } = await engine(held);
-    expect(await proves({ origin, proof: KEY })).toBe(true);
+    expect(await proves({ origin, proof: KEY })).toBe("proved");
     expect(await liveEngine(home)).toEqual({ origin, keyListener: undefined, proven: true });
     const [first, second] = heard.map((headers) => headers["taskville-challenge"]);
     expect([first, second]).toEqual([expect.stringMatching(/^[\w-]{43}$/), expect.anything()]);
@@ -266,23 +286,72 @@ describe("what an engine proves", () => {
     ["says something short", () => "proof"],
   ])("is not believed of one that %s", async (_what, say) => {
     const { origin, home } = await engine(say);
-    expect(await proves({ origin, proof: KEY })).toBe(false);
+    expect(await proves({ origin, proof: KEY })).toBe("wrong");
     expect(await liveEngine(home)).toBeUndefined();
   });
 
   it("is asked of nobody where the record has no key", async () => {
     const { origin, heard } = await engine(held);
-    expect(await proves({ origin, proof: undefined })).toBe(false);
+    expect(await proves({ origin, proof: undefined })).toBe("wrong");
     expect(heard).toEqual([]);
     expect(readRecord(record(origin, process.pid, "x", { proof: "short" }))).toMatchObject({
       proof: undefined,
     });
   });
 
-  it("is waited for two seconds, and no longer", async () => {
-    const port = await listen(() => {});
+  it("is waited for two seconds, twice, and no longer", async () => {
+    let asked = 0;
+    const port = await listen(() => {
+      asked++;
+    });
     const before = Date.now();
-    expect(await proves({ origin: `http://127.0.0.1:${port}`, proof: KEY })).toBe(false);
-    expect(Date.now() - before).toBeLessThan(4000);
+    expect(await proves({ origin: `http://127.0.0.1:${port}`, proof: KEY })).toBe("no answer");
+    expect(Date.now() - before).toBeGreaterThan(3500);
+    expect(Date.now() - before).toBeLessThan(6000);
+    expect(asked).toBe(2);
+  });
+
+  it("is taken from the second asking where the first had no answer", async () => {
+    let asked = 0;
+    const port = await listen((request, response) => {
+      if (++asked === 1) return;
+      const challenge = request.headers["taskville-challenge"] as string;
+      response.setHeader("taskville-proof", held(`http://127.0.0.1:${port}`, challenge));
+      refuses(request, response);
+    });
+    expect(await proves({ origin: `http://127.0.0.1:${port}`, proof: KEY })).toBe("proved");
+  });
+
+  // A number used again, where nothing listens: that is not a silent engine, and blocks nothing.
+  it("is wrong, not unanswered, where nothing listens", async () => {
+    const port = await listen(() => {});
+    servers.pop()?.close();
+    expect(await proves({ origin: `http://127.0.0.1:${port}`, proof: KEY })).toBe("wrong");
+  });
+});
+
+// A stopped or stuck engine is not a gone one: to take it for gone is to start a second one on its
+// home, or to tell the person to delete its record.
+describe("a recorded engine whose process runs and that gives no answer", () => {
+  it.each([
+    ["with a key", { proof: "A".repeat(43) }],
+    ["from before keys", {}],
+  ])("is said, with its record and its process: %s", async (_what, more) => {
+    const port = await listen(() => {});
+    const home = record(`http://127.0.0.1:${port}`, process.pid, "x", more);
+    const file = join(home, "engine.json");
+    expect(await liveEngine(home)).toEqual({
+      refused: `The engine recorded in ${file} does not answer. Try again; if it stays so, end that process (number ${process.pid}).`,
+    });
+  });
+
+  it("is asked of nobody where the process is gone", async () => {
+    let asked = 0;
+    const port = await listen(() => {
+      asked++;
+    });
+    signalling("ESRCH");
+    expect(await liveEngine(record(`http://127.0.0.1:${port}`))).toBeUndefined();
+    expect(asked).toBe(0);
   });
 });

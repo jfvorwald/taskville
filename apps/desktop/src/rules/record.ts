@@ -44,6 +44,14 @@ export const homeStore = (home: string): string =>
 export const RECORD_NOT_LIVE =
   "This Taskville home records an engine at that address, and it is not running, so nothing was sent there. Start it again. If another engine runs there, delete engine.json in the Taskville home and use the link again.";
 
+/** What the person is told where the record's process runs, and the address does not prove it. */
+export const RECORD_UNPROVEN =
+  "This Taskville home records an engine at that address, and what answers there could not prove that it is that one, so nothing was sent there. Start the engine of this home again.";
+
+/** What the person is told where the record was written again before the page was loaded. */
+export const ENGINE_CHANGED =
+  "The engine of this Taskville home changed while it was opened, so nothing was sent to it. Try again.";
+
 /** What the person is told of an engine of this home that is from before keys. */
 export const OLD_ENGINE =
   "Restart the engine of this Taskville home: it was started before this app could check that it is the one, so nothing was loaded from it.";

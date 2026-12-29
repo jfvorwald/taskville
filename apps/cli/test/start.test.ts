@@ -414,6 +414,38 @@ describe("an engine already running", () => {
     await expect(fetch(`http://127.0.0.1:${spare}/health`)).rejects.toThrow();
   });
 
+  it.each([["start"], ["serve", "--headless"]])(
+    "%s starts no second engine where the recorded one gives no answer",
+    async (...command) => {
+      const s = setup();
+      const info = await fakeEngine(s.home, process.pid);
+      health?.removeAllListeners("request");
+      health?.on("request", () => {});
+      const spare = await freePort();
+      const r = launch([...command, "--home", s.home, "--port", String(spare)], s.home, {
+        env: s.env,
+      });
+      expect(await r.exited).toBe(1);
+      expect(r.err()).toContain(`${engineJson(s.home)} does not answer`);
+      expect(r.err()).toContain(`number ${process.pid}`);
+      expect(readEngine(s.home)).toEqual(info);
+      await expect(fetch(`http://127.0.0.1:${spare}/health`)).rejects.toThrow();
+      health?.closeAllConnections();
+    },
+  );
+
+  // A home made by `mkdir` under umask 002, new or used before: tightened, as ever.
+  it.skipIf(process.platform === "win32")(
+    "a home the group can write, with no engine.json, is tightened and used",
+    async () => {
+      const s = setup();
+      chmodSync(s.home, 0o775);
+      const { r } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+      expect(mode(s.home)).toBe(0o700);
+      expect(await r.stop()).toBe(0);
+    },
+  );
+
   it("an engine that cannot prove it is the recorded one does not block a new start", async () => {
     const s = setup();
     const old = await fakeEngine(s.home, process.pid);

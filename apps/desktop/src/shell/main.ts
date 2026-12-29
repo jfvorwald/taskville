@@ -18,10 +18,12 @@ import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
 import {
   createRecordRule,
+  ENGINE_CHANGED,
   homeStore,
   LINK_STORE,
   OLD_ENGINE,
   RECORD_NOT_LIVE,
+  RECORD_UNPROVEN,
 } from "../rules/record.ts";
 import {
   linkFor,
@@ -76,16 +78,10 @@ function recorded(): EngineRecord | undefined {
   return found !== undefined && !("refused" in found) ? found : undefined;
 }
 
-/** Why the home is not read, where another account could have written it. */
-function refusal(): string | undefined {
-  const found = readRecord(home);
-  return found !== undefined && "refused" in found ? found.refused : undefined;
-}
-
 const record = createRecordRule({
   read: () => readRecord(home),
   runs: (pid) => processRuns(pid),
-  proves,
+  proves: async (found) => (await proves(found)) === "proved",
 });
 
 /** Whatever changes what the window shows runs one after another. */
@@ -273,6 +269,10 @@ async function choose(again: number): Promise<void> {
   // The record went, or came, before the page was loaded: look for the engine again.
   const moved = choice.recorded ? !record.live(choice.origin) : record.names(choice.origin);
   if (again < 2 && moved) return decide(again + 1);
+  // Nothing was sent: the record no longer names a start that proves itself.
+  if (choice.recorded && !(await record.allows(choice.origin))) {
+    return showPage({ state: "problem", message: ENGINE_CHANGED });
+  }
   // Only a page that says it holds no session wants a link.
   if (state === "unpaired") {
     return showPage({ state: "ask", keys: record.keyListener(choice.origin) });
@@ -286,20 +286,25 @@ async function useLink(given: string): Promise<string | undefined> {
   if (link === undefined) {
     return "That is not a pairing link. It looks like http://127.0.0.1:4807/#pair=...";
   }
-  const why = refusal();
-  if (why !== undefined) return why;
-  // An address the home records is the home's: its store, and only for an engine that proves itself.
+  // Looked at before anything is asked: a record that goes while an engine answers is still minded.
   const ofHome = record.names(link.origin);
+  // A home that is refused, or whose engine gives no answer, takes no link at all.
+  const found = await liveEngine(home);
+  if (found !== undefined && "refused" in found) return found.refused;
+  /** What is said where nothing was sent to the home's address. */
+  const unsent = (running: string) => (record.live(link.origin) ? running : RECORD_NOT_LIVE);
+  // An address the home records is the home's: its store, and only for an engine that proves itself.
   if (ofHome) {
     if (record.old(link.origin)) return OLD_ENGINE;
-    if (!(await record.allows(link.origin))) return RECORD_NOT_LIVE;
+    if (!(await record.allows(link.origin))) return unsent(RECORD_UNPROVEN);
     await dropLink(link.origin);
   } else if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
   const state = await pairWith(link, ofHome ? HOME_STORE : LINK_STORE);
   if (state !== "paired") {
-    return ofHome && !record.live(link.origin) ? RECORD_NOT_LIVE : whyNotPaired(state);
+    if (ofHome && !(await record.allows(link.origin))) return unsent(ENGINE_CHANGED);
+    return whyNotPaired(state);
   }
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
   if (ofHome) return undefined;
@@ -370,6 +375,10 @@ function start(): void {
 }
 
 app.setName("Taskville");
+// FedCM fetches from its provider by a way of its own, which the rules for requests do not see.
+// Added to what is switched off already: a later switch of a name takes the place of an earlier.
+const off = app.commandLine.getSwitchValue("disable-features");
+app.commandLine.appendSwitch("disable-features", [off, "FedCm"].filter(Boolean).join(","));
 // No name is looked up: the app needs none, and a page's prefetch would tell a resolver of it.
 app.commandLine.appendSwitch(
   "host-resolver-rules",

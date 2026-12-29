@@ -7,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -52,6 +53,34 @@ async function expectCodeNowhere(app: App, code: string, dirs: string[]): Promis
 }
 
 const codeIn = (urls: string[]) => urls.map((url) => /#pair=([\w-]+)/.exec(url)?.[1]).find(Boolean);
+
+/**
+ * Holds the next clearing of the link store, which the app does before it pairs by a record or
+ * with an engine of its own: something can then be changed between what it asked and what it loads.
+ */
+async function holdLinkClear(app: App) {
+  await app.app.evaluate(({ session }, name) => {
+    const of = session.fromPartition(name) as unknown as {
+      clearStorageData: (options?: object) => Promise<void>;
+    };
+    const clear = of.clearStorageData.bind(of);
+    of.clearStorageData = (options) =>
+      new Promise((done) => {
+        Object.assign(globalThis, {
+          release: () => {
+            of.clearStorageData = clear;
+            done(clear(options));
+          },
+        });
+      });
+  }, LINK_STORE);
+  return {
+    reached: () =>
+      until("the clearing to be held", () => app.app.evaluate(() => "release" in globalThis)),
+    release: () =>
+      app.app.evaluate(() => (globalThis as unknown as { release: () => void }).release()),
+  };
+}
 
 describe("with no engine running", () => {
   it.runIf(!ENGINE_RUNS)("says that no engine runs on Windows itself", async () => {
@@ -185,28 +214,14 @@ describe("with no engine running", () => {
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
     const app = await startApp({ home, port, profile: folder("profile") });
-    // Holds the clearing that comes before the app's own engine pairs.
-    await app.app.evaluate(({ session }, name) => {
-      const of = session.fromPartition(name) as unknown as {
-        clearStorageData: (options?: object) => Promise<void>;
-      };
-      const clear = of.clearStorageData.bind(of);
-      of.clearStorageData = (options) =>
-        new Promise((done) => {
-          Object.assign(globalThis, {
-            release: () => {
-              of.clearStorageData = clear;
-              done(clear(options));
-            },
-          });
-        });
-    }, LINK_STORE);
-    await until("the clearing to be held", () => app.app.evaluate(() => "release" in globalThis));
+    // The clearing that comes before the app's own engine pairs.
+    const clear = await holdLinkClear(app);
+    await clear.reached();
     process.kill(record(home)?.pid as number, "SIGKILL");
     await until("the engine to die", async () => !(await answering(origin)));
     // The app hears of the death a moment after it.
     await new Promise((done) => setTimeout(done, 500));
-    await app.app.evaluate(() => (globalThis as unknown as { release: () => void }).release());
+    await clear.release();
     const failed = await app.ownPage("failed");
     expect(await failed.locator("#body").textContent()).toMatch(/did not pair/);
     await new Promise((done) => setTimeout(done, 1000));
@@ -736,20 +751,33 @@ describe.skipIf(!ENGINE_RUNS)("a home that another account could have written", 
     await refused();
     await engine.stop();
     const other = await stranger(port);
+    // As a crash leaves it: a clean stop takes the record, and a loose home without one is mended.
+    writeRecord(home, engine.origin);
     await refused();
     expect(other.asked).toEqual([]);
     await other.close();
   });
 
-  it.each(REFUSED)("%s: no engine is started for it", async (_what, why, spoil) => {
+  it("that is a link: no engine is started for it, record or none", async () => {
     const home = folder("home");
     const port = await freePort();
-    spoil(home);
+    REFUSED[0][2](home);
     const app = await startApp({ home, port, profile: folder("profile") });
     const problem = await app.ownPage("problem");
-    expect(await problem.locator("#body").textContent()).toMatch(why);
+    expect(await problem.locator("#body").textContent()).toMatch(REFUSED[0][1]);
     expect(existsSync(join(home, "engine.json"))).toBe(false);
     expect(await answering(`http://127.0.0.1:${port}`)).toBe(false);
+    await app.close();
+  });
+
+  // As `mkdir` under umask 002 leaves it.
+  it("that the group can write, with no record, is mended by the app's own engine", async () => {
+    const home = folder("home");
+    const port = await freePort();
+    chmodSync(home, 0o775);
+    const app = await startApp({ home, port, profile: folder("profile") });
+    await app.city(`http://127.0.0.1:${port}`);
+    expect(statSync(home).mode & 0o777).toBe(0o700);
     await app.close();
   });
 
@@ -759,6 +787,7 @@ describe.skipIf(!ENGINE_RUNS)("a home that another account could have written", 
     const app = await startApp({ home, port: other.port, profile: folder("profile") });
     const ask = await app.ownPage("ask");
     other.asked.length = 0;
+    writeRecord(home, "http://127.0.0.1:1");
     chmodSync(home, 0o775);
     await pasteLink(app, `${other.origin}/#pair=abc`);
     await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/writable/);
@@ -776,6 +805,7 @@ describe.skipIf(!ENGINE_RUNS)("a home that another account could have written", 
     const app = await startApp({ home, port: other.port, profile: folder("profile") });
     await pasteLink(app, `${other.origin}/#pair=abc`);
     const page = await app.city(other.origin);
+    writeRecord(home, "http://127.0.0.1:1");
     chmodSync(home, 0o775);
     await page.evaluate(() => {
       void fetch("/more").catch(() => {});
@@ -812,6 +842,142 @@ describe.skipIf(!ENGINE_RUNS)("a home that another account could have written", 
   });
 });
 
+// A stopped engine is not a gone one.
+describe.skipIf(!ENGINE_RUNS)("a recorded engine that gives no answer", () => {
+  /** Runs `step` while the engine of `home` is stopped, as `kill -STOP` leaves it. */
+  async function stopped(home: string, step: (pid: number) => Promise<void>) {
+    const { pid } = record(home) as { pid: number };
+    process.kill(pid, "SIGSTOP");
+    try {
+      await step(pid);
+    } finally {
+      process.kill(pid, "SIGCONT");
+    }
+  }
+
+  it("is said to, with nothing started or loaded, and is found again once it answers", async () => {
+    const home = folder("home");
+    const port = await freePort();
+    const engine = await serve(home, port);
+    const launch = { home, port: await freePort(), profile: folder("profile") };
+    let app: App | undefined;
+    await stopped(home, async (pid) => {
+      app = await startApp(launch);
+      const problem = await app.ownPage("problem");
+      const said = await problem.locator("#body").textContent();
+      expect(said).toContain(`${join(home, "engine.json")} does not answer`);
+      expect(said).toContain(`number ${pid}`);
+      expect(said).not.toMatch(/delete/);
+      expect(await problem.getByLabel("Pairing link").isVisible()).toBe(false);
+      expect((await app.seen()).urls.filter((url) => url.startsWith("http:"))).toEqual([]);
+      expect(record(home)?.pid).toBe(pid);
+      expect(await answering(`http://127.0.0.1:${launch.port}`)).toBe(false);
+    });
+    const problem = await app?.ownPage("problem");
+    await problem?.getByRole("button", { name: "Try again" }).click();
+    await app?.ownPage("ask");
+    await app?.close();
+    await engine.stop();
+  });
+
+  it("takes no link while it is so, not even its own", async () => {
+    const home = folder("home");
+    const port = await freePort();
+    const engine = await serve(home, port);
+    const app = await startApp({ home, port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    await stopped(home, async () => {
+      const before = (await app.seen()).urls.length;
+      await pasteLink(app, engine.link);
+      await expect
+        .poll(() => ask.getByRole("alert").textContent(), { timeout: 20_000 })
+        .toMatch(/does not answer/);
+      expect((await app.seen()).urls.slice(before)).toEqual([]);
+    });
+    await pasteLink(app, engine.link);
+    await app.city(engine.origin);
+    await app.close();
+    await engine.stop();
+  });
+});
+
+// A record written again between what the app asked and what it loads, by a start that does not
+// hold the key it names.
+describe("an engine that changed while it was opened", () => {
+  const changed = /changed while it was opened/;
+  const another = { startedAt: "another", proof: "A".repeat(43) };
+
+  it("is said to have, where the app chose it by its record", async () => {
+    const home = folder("home");
+    const other = await impostor(undefined, 0, true);
+    writeRecord(home, other.origin);
+    // At the first question of who it is.
+    other.server.prependListener("request", () => writeRecord(home, other.origin, another));
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(changed);
+    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+    await app.close();
+    await other.close();
+  });
+
+  it("is said to have, where the app has its link", async () => {
+    const home = folder("home");
+    const other = await impostor(undefined, 0, true);
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    other.asked.length = 0;
+    writeRecord(home, other.origin);
+    // After it has proved itself, before its page is loaded.
+    const clear = await holdLinkClear(app);
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await clear.reached();
+    writeRecord(home, other.origin, another);
+    await clear.release();
+    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(changed);
+    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+    await app.close();
+    await other.close();
+  });
+
+  // The process runs: the record is not one to delete.
+  it("is told from one that has stopped, where a link names it", async () => {
+    const home = folder("home");
+    const other = await impostor();
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    other.asked.length = 0;
+    writeRecord(home, other.origin);
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/could not prove/);
+    expect(await ask.getByRole("alert").textContent()).not.toMatch(/delete|not running/);
+    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+    await app.close();
+    await other.close();
+  });
+});
+
+describe("what Chromium has that the app's rules do not see", () => {
+  it("has FedCM off, with whatever else was switched off", async () => {
+    const other = await impostor(undefined, 0, true);
+    const home = folder("home");
+    writeRecord(home, other.origin);
+    const app = await startApp({
+      home,
+      port: other.port,
+      profile: folder("profile"),
+      switches: ["--disable-features=Translate"],
+    });
+    expect(
+      await app.app.evaluate(({ app: electron }) =>
+        electron.commandLine.getSwitchValue("disable-features"),
+      ),
+    ).toBe("Translate,FedCm");
+    await app.close();
+    await other.close();
+  });
+});
+
 describe("an engine from before keys", () => {
   it("is not loaded: the person is told to restart it, and no link is asked for", async () => {
     const home = folder("home");
@@ -835,7 +1001,7 @@ describe("an engine from before keys", () => {
     writeRecord(home, other.origin, { proof: undefined });
     await pasteLink(app, `${other.origin}/#pair=abc`);
     await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/Restart the engine/);
-    expect(other.asked).toEqual([]);
+    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
     await app.close();
     await other.close();
   });
@@ -1297,6 +1463,9 @@ describe.each(STORES)("the city's window, in the %s store, refuses", (store) => 
       new Image().src = `${to}/image`;
       new WebSocket(to.replace("http:", "ws:"));
       document.body.append(Object.assign(document.createElement("iframe"), { src: `${to}/frame` }));
+      // FedCM asks its provider by a way of its own, which the app's rules do not see.
+      const identity = { providers: [{ configURL: `${to}/fedcm.json`, clientId: "a" }] };
+      void navigator.credentials?.get({ identity } as CredentialRequestOptions).catch(() => {});
       location.href = "/away";
     }, away);
     await new Promise((done) => setTimeout(done, 1000));
