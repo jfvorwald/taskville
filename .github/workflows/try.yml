@@ -13,11 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: small, run: 'pnpm test:desktop app.test.ts -t "starts one, pairs once"' }
-          - { part: whole, run: "pnpm test:desktop" }
+          - { part: diag, run: "pnpm test:desktop zz-diag --reporter=verbose --disableConsoleIntercept" }
     name: ${{ matrix.part }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       # Windows would turn line ends into its own, and fixtures are compared byte for byte.
       - run: git config --global core.autocrlf false
