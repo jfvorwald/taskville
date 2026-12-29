@@ -218,10 +218,13 @@ function raiseMany(requests: readonly NewRequest[], known: Known): Notification 
   const [rig] = rigs;
   const all = requests.length;
   const guessed = requests.filter((r) => r.heuristic).length;
+  // One agent can ask several times: then what is counted is the requests.
+  const asking = new Set(requests.map((r) => JSON.stringify([r.projectId, r.agentId])));
+  const who = asking.size === all ? "agents" : "requests";
   const title =
     guessed === all
-      ? `${all} agents possibly need you`
-      : `${all} agents need you${guessed > 0 ? `, ${guessed} of them possibly` : ""}`;
+      ? `${all} ${who} possibly need you`
+      : `${all} ${who} need you${guessed > 0 ? `, ${guessed} of them possibly` : ""}`;
   const shown = new Notification(title, {
     body: rigs.size === 1 && rig !== undefined ? `On ${plainText(rig)}` : `On ${rigs.size} rigs`,
     tag: "taskville:many",

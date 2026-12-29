@@ -255,6 +255,23 @@ it.each([
   expect(cardText()).toContain(`${last}-first`);
 });
 
+// M11.59: one agent with several requests is several decisions, everywhere the need is counted.
+it("counts every open request, on the robot too, and marks only the opened card", async () => {
+  const { last } = await app();
+  await vi.waitFor(() => expect(document.title).toContain("(3)"), WAIT);
+  expect(button(/^3 need you$/u)).toBeDefined();
+  const marks = () => all('[data-testid="need-mark"]').map((mark) => mark.textContent);
+  await vi.waitFor(() => expect(marks().sort()).toEqual(["1", "2×2"]), WAIT);
+  const lit = () =>
+    all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request);
+  press("3");
+  await shows(`${last}-second`);
+  await vi.waitFor(() => expect(lit()).toEqual([`${last}-second`]), QUICK);
+  press("2");
+  await shows(`${last}-first`);
+  await vi.waitFor(() => expect(lit()).toEqual([`${last}-first`]), QUICK);
+});
+
 // #704: with many more than the view can hold, placing the cards stopped the page for seconds.
 it("answers a key with fifty agents who ask, and no look at the places goes on long", async () => {
   await appOn(askers(50).engine, "p", DESKTOP);
@@ -454,7 +471,8 @@ it("closes Settings and shows the oldest request when the header's count is clic
   await vi.waitFor(() => expect(requestRow("asker-1-later")).not.toBeNull(), WAIT);
   await settle();
   expect(settingsOpen()).toBe(true);
-  button(/^2 need you$/u)?.click();
+  // Three were open and one more has come: each is a decision (M11.59).
+  button(/^4 need you$/u)?.click();
   await shows("asker-1-first");
   await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
 });

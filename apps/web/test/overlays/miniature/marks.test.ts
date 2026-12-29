@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Rect } from "../../../src/overlays/miniature/layout.ts";
-import { askers, markPlaces } from "../../../src/overlays/miniature/marks.ts";
+import { askers, chosenCards, markPlaces } from "../../../src/overlays/miniature/marks.ts";
+import { requestRef } from "../../../src/overlays/miniature/model.ts";
 import type { Person } from "../../../src/overlays/miniature/reserved.ts";
 
 // M11.39: the card's number on the robot that asks. Rectangles in, places out, no DOM.
@@ -41,10 +42,10 @@ describe("who asks, and by which number", () => {
     ...(number === undefined ? {} : { request: { number } }),
   });
 
-  it("is each person once, with their lowest number", () => {
+  it("is each person once, with their lowest number and how many they ask", () => {
     const found = askers([card("a", 3), card("b", 2), card("a", 1), card("c")]);
     expect(found).toEqual([
-      { agentId: "a", number: 1 },
+      { agentId: "a", number: 1, many: 2 },
       { agentId: "b", number: 2 },
     ]);
   });
@@ -126,4 +127,34 @@ it("is over the head, not down by whoever walks past in front", () => {
   const people = { a: session(465, 436), helper, passing: session(480, 520) };
   const found = box(placed(people, ["a"]).get("a") as { left: number; top: number });
   expect(found.bottom).toBeLessThanOrEqual(people.a.body.top);
+});
+
+describe("which cards the chosen person lights (M11.59)", () => {
+  const own = { key: "agent:a", agentId: "a" };
+  const asks = (number: number) => ({
+    key: `r${number}`,
+    agentId: "a",
+    projectId: "p",
+    request: { number, id: `id-${number}`, refs: `${requestRef("p", `id-${number}`)}` },
+  });
+  const all = [asks(2), asks(1), asks(3), { key: "agent:b", agentId: "b" }];
+
+  it("is the request that was opened, and no other of theirs", () => {
+    expect([...chosenCards(all, "a", "id-3")]).toEqual(["r3"]);
+  });
+
+  it("is their first request where only the person was chosen", () => {
+    expect([...chosenCards(all, "a", undefined)]).toEqual(["r1"]);
+  });
+
+  it("is nothing once the opened request has no card", () => {
+    expect([...chosenCards(all, "a", "id-9")]).toEqual([]);
+  });
+
+  it("is the person's own card where they ask nothing", () => {
+    expect([...chosenCards([own, { key: "agent:b", agentId: "b" }], "a", undefined)]).toEqual([
+      "agent:a",
+    ]);
+    expect([...chosenCards(all, null, undefined)]).toEqual([]);
+  });
 });

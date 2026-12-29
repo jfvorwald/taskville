@@ -526,7 +526,8 @@ describe("the all-project city", () => {
     expect(card()?.textContent).not.toContain("echo second");
 
     act(() => selectionStore.select(null));
-    await page.getByRole("button", { name: "Live: 1 needs you" }).click(WAIT);
+    // Its two requests are two decisions (M11.59).
+    await page.getByRole("button", { name: "Live: 2 need you" }).click(WAIT);
     await expect.poll(() => card()?.textContent, WAIT).toContain("echo beta");
     await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).not.toBe("true");
     expect(selectionStore.getSnapshot()).toBe(scoped);

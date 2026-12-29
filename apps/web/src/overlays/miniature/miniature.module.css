@@ -406,14 +406,21 @@
   white-space: nowrap;
 }
 
+/* How many one robot asks, after the number of its first card (M11.59). */
+.askMany {
+  margin-inline-start: 3px;
+  font-weight: 400;
+}
+
 /* The card's number on the robot that asks: small, in the request's colour, with a dark edge. */
 .askMark {
   position: absolute;
   top: 0;
   left: 0;
   box-sizing: border-box;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-width: calc(20 * var(--tv-u, 1px));
   height: calc(20 * var(--tv-u, 1px));
   padding-inline: 4px;

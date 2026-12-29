@@ -54,10 +54,7 @@ export function CountsHeader({
   // Over every project at once, each with someone waiting is marked, the chosen one too.
   const shownAlone = everyProject ? null : currentProjectId;
   const { needsYouTotal, otherProjects } = selectAttentionHeader(feed, shownAlone, strict);
-  const stored = useData(
-    (s) => (strict ? needingYou(s.attention, true) : s.counts.needsYou),
-    liveStore,
-  );
+  const stored = useData((s) => needingYou(s.attention, strict), liveStore);
   // Live needs-you totals span every project once the feed is ready. History keeps its
   // recorded count as text; the way to a request stays a matter of what is live.
   const needsYou = mode === "live" && ready ? needsYouTotal : value.needsYou;

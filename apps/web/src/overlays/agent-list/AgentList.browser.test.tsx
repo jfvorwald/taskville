@@ -183,7 +183,9 @@ describe("AgentList rows with long words (M11.59)", () => {
     const rows = [...document.querySelectorAll<HTMLElement>("[data-agent-id]")];
     expect(rows).toHaveLength(texts.length);
     for (const row of rows) {
-      const [name, status] = [...row.querySelectorAll<HTMLElement>(":scope [role=gridcell] > span")];
+      const [name, status] = [
+        ...row.querySelectorAll<HTMLElement>(":scope [role=gridcell] > span"),
+      ];
       if (name === undefined || status === undefined) throw new Error("a row has two parts");
       const [r, a, b] = [row, name, status].map((e) => e.getBoundingClientRect());
       if (r === undefined || a === undefined || b === undefined) throw new Error("no box");

@@ -255,8 +255,8 @@ it("lists every request first on a phone, and opens its card from the row", asyn
   await awayFromTheRows();
   expectUncutLight(list);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
-  // The header keeps the count of people who need you and the ways in, as marks with names.
-  expect(button(/^2 need you$/u)).toBeDefined();
+  // The header keeps the count of open decisions and the ways in, as marks with names.
+  expect(button(/^3 need you$/u)).toBeDefined();
   expect(button(/^Agents \d+$/u)).toBeDefined();
   expect(button(/History/u)).toBeDefined();
   expect(small()).toEqual([]);
@@ -730,7 +730,7 @@ it.each([
   await vi.waitFor(() => expect(picker()?.options).toHaveLength(3), WAIT);
   const inHeader = () => [
     picker(),
-    button(/^2 need you$/u),
+    button(/^3 need you$/u),
     button(/^Agents \d+$/u),
     button(/^History$/u),
     button(/^Settings$/u),
@@ -800,8 +800,9 @@ it.each([
 ])("gives every control of the review card a finger's room, $width x $height", async (size) => {
   const { engine } = askers(1);
   await appOn(engine, "p", size);
-  await vi.waitFor(() => expect(button(/^1 needs you$/u) ?? button(/need/u)).toBeDefined(), WAIT);
-  (button(/^1 needs you$/u) ?? button(/need/u))?.click();
+  // Its one agent asks twice.
+  await vi.waitFor(() => expect(button(/^2 need you$/u)).toBeDefined(), WAIT);
+  button(/^2 need you$/u)?.click();
   await vi.waitFor(() => expect(cardText()).toContain("Allow once"), WAIT);
   const card = one("action-card") as HTMLElement;
   const low = all("button", card)
