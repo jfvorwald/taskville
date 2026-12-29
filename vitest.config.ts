@@ -12,6 +12,9 @@ const windows = process.platform === "win32";
 // Windows may hand out the temporary folder by its short name (RUNNER~1), and Taskville answers
 // with the long one. The tests work under the long one.
 if (windows) process.env.TEMP = process.env.TMP = realpathSync.native(tmpdir());
+// A Mac's temporary folder lies behind a link (/var), which the tests of the Windows rules would
+// meet in the sandboxes they make. The same there.
+if (process.platform === "darwin") process.env.TMPDIR = realpathSync.native(tmpdir());
 
 /** Test files with nothing to run on Windows, by project. */
 const notOnWindows: Record<string, string[]> = {
