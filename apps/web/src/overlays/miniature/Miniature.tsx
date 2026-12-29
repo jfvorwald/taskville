@@ -19,7 +19,7 @@ import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
-import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
+import { samePlaces, useFrames, useResized, viewKey, writeLines } from "./frame.ts";
 import {
   type Before,
   isAway,
@@ -149,22 +149,6 @@ export interface MiniatureProps extends OverlayProps {
   lineCounts?: LineCountStore | undefined;
 }
 
-/** Tells when a card's size changes on its own, as when a font arrives. */
-function useResized(changed: () => void) {
-  const observer = useRef<ResizeObserver | null>(null);
-  const watch = useCallback(
-    (element: HTMLElement | null) => {
-      if (element === null) return;
-      observer.current ??= new ResizeObserver(changed);
-      observer.current.observe(element);
-      return () => observer.current?.unobserve(element);
-    },
-    [changed],
-  );
-  useEffect(() => () => observer.current?.disconnect(), []);
-  return watch;
-}
-
 /** While people walk, the cards are placed at most this often; their lines follow in between. */
 const PLACE_MS = 125;
 /** A move of the whole city between two frames that no drag or easing makes. */
@@ -246,6 +230,7 @@ export function Miniature({
   const measured = useFrames(anchors, layer, draw);
   const resized = useCallback(() => {
     measured.current.sizes = undefined;
+    measured.current.mark = undefined;
     bump();
   }, [measured]);
   const watch = useResized(resized);
@@ -289,7 +274,7 @@ export function Miniature({
     const page = held.chrome;
     if (JSON.stringify(page) !== JSON.stringify(under)) setUnder(page);
     // The numbers follow their robots at every step, and the cards keep off them.
-    const marks = writeMarks(root, asking, people, viewport);
+    const marks = writeMarks(root, asking, people, viewport, held);
     const taken = () => [...solid(people), ...marks.values()];
     const view = viewKey(anchors);
     if (land.current.key !== view) {
@@ -407,6 +392,9 @@ export function Miniature({
       viewport,
       reserved,
       people: [...people.values()].map(({ body }) => body),
+      hands: new Map(
+        [...people.values()].flatMap(({ body, palm }) => (palm ? [[body, palm]] : [])),
+      ),
       walking,
       ways: ways(anchors),
       doors: land.current.doors,
@@ -579,7 +567,7 @@ export function Miniature({
           )}
         </g>
       </svg>
-      <Marks asking={asking} />
+      <Marks asking={asking} watch={watch} />
       {cards.map((card) => {
         const at = unplaced.has(card.key) ? undefined : placed.get(card.key);
         return (

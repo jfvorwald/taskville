@@ -4,7 +4,7 @@
 import { createServer, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { relayClient } from "../../src/watch/relay.ts";
-import { rigKey, testRelay } from "./helpers.ts";
+import { machinePass, rigKey, testRelay } from "./helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -36,7 +36,7 @@ async function raw(speak: (socket: Socket) => void): Promise<number> {
 
 const key = rigKey();
 const client = (port: number, host: "127.0.0.1" | "::1" = "127.0.0.1") =>
-  relayClient({ host, port }, key);
+  relayClient({ host, port, tls: false }, { key });
 
 describe("a request to the relay", () => {
   it("puts the state's bytes with the rig's key", async () => {
@@ -53,6 +53,17 @@ describe("a request to the relay", () => {
       "content-length": String(Buffer.byteLength(body)),
       connection: expect.any(String),
     });
+  });
+
+  it("never sends a pass in the clear, whatever it is given", async () => {
+    const running = await relay();
+    const address = { host: "127.0.0.1", port: running.port, tls: false } as const;
+    const withPass = relayClient(address, { key, pass: machinePass() });
+    await withPass.put("{}");
+    await withPass.goodbye();
+    for (const { headers } of running.received) {
+      expect(Object.keys(headers).filter((name) => name.startsWith("cf-"))).toEqual([]);
+    }
   });
 
   it("says goodbye with no body", async () => {
@@ -94,11 +105,19 @@ describe("a request to the relay", () => {
     expect(await client(running.port).put("{}")).toBeUndefined();
   });
 
+  it("has no answer where it was given up before it left", async () => {
+    const running = await relay();
+    expect(await client(running.port).put("{}", AbortSignal.abort())).toBeUndefined();
+    expect(running.received).toEqual([]);
+  });
+
+  // What went out may have arrived: that is not the same as nothing sent.
+
   it("gives up on a relay that says nothing", async () => {
     const running = await relay();
     running.reply(() => undefined);
     const from = performance.now();
-    expect(await client(running.port).put("{}", AbortSignal.timeout(200))).toBeUndefined();
+    expect(await client(running.port).put("{}", AbortSignal.timeout(200))).toEqual({ status: 0 });
     expect(performance.now() - from).toBeLessThan(4_000);
   });
 
@@ -110,16 +129,16 @@ describe("a request to the relay", () => {
       client(running.port).put("{}"),
       client(running.port).put("{}", new AbortController().signal),
     ];
-    expect(await Promise.all(sends)).toEqual([undefined, undefined]);
+    expect(await Promise.all(sends)).toEqual([{ status: 0 }, { status: 0 }]);
   }, 30_000);
 
   it("has no answer from a relay that switches protocols or closes", async () => {
     const upgrade = await raw((socket) =>
       socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n"),
     );
-    expect(await client(upgrade).put("{}", AbortSignal.timeout(10_000))).toBeUndefined();
+    expect(await client(upgrade).put("{}", AbortSignal.timeout(10_000))).toEqual({ status: 0 });
     const closes = await raw((socket) => socket.end());
-    expect(await client(closes).put("{}", AbortSignal.timeout(10_000))).toBeUndefined();
+    expect(await client(closes).put("{}", AbortSignal.timeout(10_000))).toEqual({ status: 0 });
   });
 
   it.each(["100 Continue", "102 Processing", "103 Early Hints"])(
@@ -130,7 +149,7 @@ describe("a request to the relay", () => {
         socket.write(`HTTP/1.1 ${interim}\r\n\r\n`);
         setTimeout(() => socket.write("HTTP/1.1 204 No Content\r\n\r\n"), 300);
       });
-      expect(await client(port).put("{}", AbortSignal.timeout(10_000))).toBeUndefined();
+      expect(await client(port).put("{}", AbortSignal.timeout(10_000))).toEqual({ status: 0 });
     },
   );
 

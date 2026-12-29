@@ -26,7 +26,8 @@ afterAll(() => {
 const SETTINGS = '{\n  "model": "opus"\n}\n';
 
 function sandbox() {
-  const dir = tempDir("taskville-connect-");
+  // Under 20 characters: a longer random name in a Windows path may read as a key.
+  const dir = tempDir("tv-connect-");
   dirs.push(dir);
   const repo = join(dir.path, "my-app");
   const home = join(dir.path, "home");
@@ -243,7 +244,8 @@ describe("connecting a project", () => {
       expect(await isAdded(sb.top)).toBe(true);
     });
 
-    it.each(["a\u001b]52;c;eA==\u0007b", "tab at the end\t"])(
+    // Windows allows no control character in a folder name.
+    it.skipIf(process.platform === "win32").each(["a\u001b]52;c;eA==\u0007b", "tab at the end\t"])(
       "prints and adds nothing of a folder with a control character: %j",
       async (name) => {
         const sb = sandbox();

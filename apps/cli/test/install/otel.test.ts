@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { guardRealSettings, json, read, type Sandbox, sandbox, tv } from "./helpers.ts";
+import { guardRealSettings, json, read, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
 
 // M5.12 (#104): `taskville install claude-code --otel` also writes the environment settings that
 // make Claude Code export OpenTelemetry to the engine's OTLP receiver
@@ -25,6 +25,7 @@ import { guardRealSettings, json, read, type Sandbox, sandbox, tv } from "./help
 // Taskville home that reads <home>/token itself, like the shim does. No
 // `OTEL_EXPORTER_OTLP_HEADERS` is written.
 
+// `--otel` is refused on Windows (windows.test.ts): its headers helper is a shell script.
 guardRealSettings();
 
 let sb: Sandbox;
@@ -55,7 +56,7 @@ function withToken(box: Sandbox) {
 }
 const env = (path: string) => json(path).env as Record<string, string>;
 
-describe("install claude-code --otel", () => {
+describe.skipIf(WINDOWS)("install claude-code --otel", () => {
   it("shows the env settings in the diff and writes nothing without a confirmation", async () => {
     sb = sandbox();
     const r = await tv(sb, ["install", "claude-code", ...PROJECT, "--otel"]);
@@ -189,7 +190,7 @@ describe("install claude-code --otel", () => {
 });
 
 // Round 2 (security review H1, H2 and roborev 6864 c).
-describe("install claude-code --otel: pinned endpoints", () => {
+describe.skipIf(WINDOWS)("install claude-code --otel: pinned endpoints", () => {
   it("overwrites a conflicting endpoint a shared settings file already set, and shows it in the diff", async () => {
     sb = sandbox();
     write(
@@ -224,7 +225,7 @@ describe("install claude-code --otel: pinned endpoints", () => {
   });
 });
 
-describe("install claude-code --otel: scope", () => {
+describe.skipIf(WINDOWS)("install claude-code --otel: scope", () => {
   it.each([
     ["--scope", "user"],
     ["--scope", "other"],
@@ -249,7 +250,7 @@ describe("install claude-code --otel: scope", () => {
   });
 });
 
-describe("uninstall claude-code after install --otel", () => {
+describe.skipIf(WINDOWS)("uninstall claude-code after install --otel", () => {
   const uninstall = () => tv(sb, ["uninstall", "claude-code", ...PROJECT, "--yes"]);
 
   it("restores the file exactly when nothing else changed", async () => {

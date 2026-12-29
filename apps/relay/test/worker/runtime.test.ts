@@ -304,11 +304,16 @@ describe("the hosted relay in the Workers runtime", () => {
     expect(await bye(desk.key)).toBe(204);
   });
 
-  it("takes a state only where it says its length, as the publisher does", async () => {
-    const chunked = await send(desk.key, { "transfer-encoding": "chunked" });
-    expect(await chunked.text()).toBe('{"error":"length_required"}');
-    expect(chunked.status).toBe(411);
-  });
+  // The hosted relay runs at Cloudflare. Its local runtime on Windows drops the connection before
+  // the answer to a body it never read arrives.
+  it.skipIf(process.platform === "win32")(
+    "takes a state only where it says its length, as the publisher does",
+    async () => {
+      const chunked = await send(desk.key, { "transfer-encoding": "chunked" });
+      expect(await chunked.text()).toBe('{"error":"length_required"}');
+      expect(chunked.status).toBe(411);
+    },
+  );
 
   it("gives up a body that stalls, and the goodbye gets through", async () => {
     const both = [await upload(laptop.key), await upload(laptop.key)];
@@ -407,29 +412,34 @@ describe("the hosted relay in the Workers runtime", () => {
     expect((await send(desk.key, flood)).status).toBe(204);
   });
 
-  it("frees the place of a viewer whose connection is gone", async () => {
-    const all = [];
-    for (let i = 0; i < LIMITS.viewers; i++) {
-      const view = await watch();
-      await view.next();
-      all.push(view);
-    }
-    const more = async () => {
-      const response = await call("/v1/view", { headers: await signed() });
-      await response.body?.cancel();
-      return response.status;
-    };
-    expect(await more()).toBe(429);
-    for (const view of all) await view.cancel();
-    // As a page that is loaded again, or a phone that was put away: it has to get back in. The
-    // runtime notices at the next write, so a rig keeps changing what it says.
-    let change = 0;
-    const afterAChange = async () => {
-      await send(desk.key, {}, JSON.stringify(state(`Change ${++change}`)));
-      return more();
-    };
-    await expect.poll(afterAChange, { timeout: 10_000, interval: 300 }).toBe(200);
-  }, 30_000);
+  // The local runtime on Windows does not notice that a viewer left; Cloudflare's is not Windows.
+  it.skipIf(process.platform === "win32")(
+    "frees the place of a viewer whose connection is gone",
+    async () => {
+      const all = [];
+      for (let i = 0; i < LIMITS.viewers; i++) {
+        const view = await watch();
+        await view.next();
+        all.push(view);
+      }
+      const more = async () => {
+        const response = await call("/v1/view", { headers: await signed() });
+        await response.body?.cancel();
+        return response.status;
+      };
+      expect(await more()).toBe(429);
+      for (const view of all) await view.cancel();
+      // As a page that is loaded again, or a phone that was put away: it has to get back in. The
+      // runtime notices at the next write, so a rig keeps changing what it says.
+      let change = 0;
+      const afterAChange = async () => {
+        await send(desk.key, {}, JSON.stringify(state(`Change ${++change}`)));
+        return more();
+      };
+      await expect.poll(afterAChange, { timeout: 10_000, interval: 300 }).toBe(200);
+    },
+    30_000,
+  );
 
   it("ends a view when its sign-in's time is over", async () => {
     const view = await watch({ exp: Math.floor(Date.now() / 1000) + 3 });

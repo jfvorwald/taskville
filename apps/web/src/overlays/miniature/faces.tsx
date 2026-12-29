@@ -32,6 +32,39 @@ export function Sentence({ card }: { card: Card }) {
   );
 }
 
+/** Read from right to left, by its first letter, as `dir="auto"` has it. */
+const LEFTWARD =
+  /^[^\p{L}]*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}]/u;
+
+/**
+ * A name in parts, so that a long one gives way in turn (`.card .name`). What tells it apart is its
+ * sign, or else its last word, and goes last. Of a path that is the parent: a folder comes with one
+ * only where somebody else has the same folder. The parts stand from left to right, so what is read
+ * the other way stays whole, and is cut on the side where its less telling end is.
+ */
+function Name({ name, sign }: { name: string; sign: string | undefined }) {
+  const whole = LEFTWARD.test(name);
+  const last =
+    sign === undefined ? Math.max(name.lastIndexOf(" "), 0) : name.length - sign.length - 1;
+  const cut = whole ? 0 : last;
+  const leftward = whole || LEFTWARD.test(name.slice(cut));
+  const slash = sign === undefined ? -1 : name.indexOf("/", cut);
+  const end = slash === -1 || leftward ? name.length : slash + 1;
+  const cutRight = leftward && (whole || slash === -1);
+  return (
+    <>
+      {cut > 0 && <span data-start="">{name.slice(0, cut)}</span>}
+      <span data-sign={cutRight ? "cut-right" : ""}>
+        <span dir="auto">{name.slice(cut, end)}</span>
+      </span>
+      {end < name.length && <span data-rest="">{name.slice(end)}</span>}
+    </>
+  );
+}
+
+/** From here on a name may be longer than the room its row can always give. */
+const LONG_NAME = 12;
+
 export interface CardFaceProps {
   readonly card: Card;
   /** Where it goes; absent for one with no place, which stays drawn and hidden to be measured. */
@@ -56,6 +89,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
     settings.getSnapshot,
   );
   const key = singleKeys && request !== undefined && request.number <= 9 ? request.number : null;
+  const long = card.sign !== undefined || card.name.length > LONG_NAME ? "" : undefined;
   const note = breakTime ? breakNote(card.action, card.onBreak) : null;
   return (
     <button
@@ -77,6 +111,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
       data-refs={request?.refs}
       aria-keyshortcuts={key === null ? undefined : String(key)}
       data-lit={lit ? "true" : undefined}
+      data-long={long}
       onClick={() => onPick(card)}
       onPointerEnter={() => onPoint(card.key)}
       onPointerLeave={() => onPoint(null)}
@@ -89,7 +124,9 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
         ) : (
           <span className={styles.number}>{request.number}</span>
         )}
-        <bdi className={styles.name}>{card.name}</bdi>
+        <bdi className={styles.name} data-long={long}>
+          <Name name={card.name} sign={card.sign} />
+        </bdi>
         {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
         {card.mark !== undefined && <span className={styles.time}>{card.mark}</span>}
         <span className={styles.where}>

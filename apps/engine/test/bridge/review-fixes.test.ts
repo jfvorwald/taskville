@@ -198,7 +198,11 @@ describe("after the bridge is closed (engine shutdown)", () => {
   });
 });
 
-describe("eviction never drops a held request (roborev N3)", () => {
+// 1000 requests, each written to the database before the next: 6 s on Linux; on GitHub's Windows
+// machine 19 to 29 s alone and 35 to 50 s beside the rest of the suite.
+const LIMIT = process.platform === "win32" ? 120_000 : 30_000;
+
+describe("eviction never drops a held request (roborev N3)", { timeout: LIMIT }, () => {
   /** Enough unheld requests that the bridge forgets its oldest tracked request. */
   async function overflowTracking(h: BridgeHarness, disconnect: () => void): Promise<void> {
     disconnect();
@@ -223,7 +227,7 @@ describe("eviction never drops a held request (roborev N3)", () => {
     expect(h.bridge.lookup(requestId)).toBeDefined();
     expect(h.bridge.decide(requestId, { behavior: "allow" })).toBe(true);
     expect((await pending)?.status).toBe(200);
-  }, 30_000);
+  });
 
   it("still records a terminal deny when the connection of that held request closes", async () => {
     const h = bootBridge(dbPath());
@@ -247,7 +251,7 @@ describe("eviction never drops a held request (roborev N3)", () => {
       resolution: "answered_elsewhere",
       decision: "deny",
     });
-  }, 30_000);
+  });
 });
 
 describe("lossy sessions are bounded (roborev N2)", () => {

@@ -45,6 +45,8 @@ const PROBLEMS: Record<RigsError["code"], string> = {
 
 export interface Io {
   env: Record<string, string | undefined>;
+  /** The system it runs on, where a test names another. */
+  platform?: string;
   out(line: string): void;
   err(line: string): void;
   /** Resolves when the server is told to stop. */
@@ -93,6 +95,11 @@ function serveArguments(args: string[]): Serve | undefined {
 }
 
 export async function runCli(args: readonly string[], io: Io): Promise<number> {
+  // Its rigs and keys files are guarded by file modes, which Windows does not have.
+  if ((io.platform ?? process.platform) === "win32") {
+    io.err("The self-hosted relay is not offered on Windows yet; run it on Linux or macOS.");
+    return 1;
+  }
   const [command, ...rest] = args;
   const path = join(io.env.RELAY_HOME || join(homedir(), ".taskville-relay"), "rigs.json");
   const rigs = rigsFile(path);

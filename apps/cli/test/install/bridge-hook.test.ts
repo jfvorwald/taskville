@@ -121,7 +121,11 @@ describe("install: the PermissionRequest http hook", () => {
     writeFileSync(join(sb.tv, "bridge-token"), `${token}\n`, { mode: 0o600 });
     const r = await install();
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout).toContain(`env ${BRIDGE_ENV}=`);
+    // PowerShell sets the variable for its session and takes it away when Claude Code ends.
+    if (process.platform === "win32") {
+      expect(r.stdout).toContain(`$env:${BRIDGE_ENV} = `);
+      expect(r.stdout).toContain(`Remove-Item Env:${BRIDGE_ENV}`);
+    } else expect(r.stdout).toContain(`env ${BRIDGE_ENV}=`);
     expect(r.stdout).not.toContain(`export ${BRIDGE_ENV}`);
     expect(r.stdout).toContain(join(sb.tv, "bridge-token"));
     expect(r.stdout).not.toContain(token);

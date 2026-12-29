@@ -2,7 +2,7 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadOrCreateToken } from "../auth/token-file.ts";
-import { privateFilesProblem } from "./private-files.ts";
+import { enterHome, openPrivateHome, type RunPowerShell } from "./private-files.ts";
 
 /** Raised when the Taskville home cannot be used safely. */
 export class HomeError extends Error {
@@ -31,10 +31,30 @@ export interface ResolveHomeOptions {
   env?: Record<string, string | undefined>;
   homedir?: string;
   cwd?: string;
+  /** Whose rules apply; absent is `process.platform`. */
+  platform?: string | undefined;
 }
 
-/** `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`; always an absolute path. */
+/**
+ * `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`, as an absolute path. On Windows it has
+ * come through the door (`private-files.ts`): the real folder behind any link above it, or a
+ * `HomeError`.
+ */
 export function resolveHome(options: ResolveHomeOptions = {}): string {
+  return entered(givenHome(options), { platform: options.platform });
+}
+
+function entered(
+  home: string,
+  options: { platform?: string | undefined; run?: RunPowerShell | undefined },
+) {
+  const answer = enterHome(home, options);
+  if ("problem" in answer) throw new HomeError(answer.problem);
+  return answer.home;
+}
+
+/** The home as it was given, with any link still in its path. */
+export function givenHome(options: ResolveHomeOptions = {}): string {
   const homedir = options.homedir ?? osHomedir();
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
@@ -64,12 +84,18 @@ export interface PreparedHome {
  * Creates the home and spool directories (mode 0700, tightened if they
  * already exist with other modes) and both token files (mode 0600, via the
  * auth module), and returns the paths and tokens. Safe to call on every start.
- * On a system where private files cannot be checked it makes nothing and throws.
+ * On Windows, which has no modes, the home's access list is set when it is created and checked
+ * here (`private-files.ts`); no token is made or read unless it passes.
  */
-export function ensureHome(home: string, platform: string = process.platform): PreparedHome {
-  const problem = privateFilesProblem(platform);
+export function ensureHome(
+  home: string,
+  platform: string = process.platform,
+  run?: RunPowerShell,
+): PreparedHome {
+  const paths = homePaths(entered(home, { platform, run }));
+  // Looked at again, whatever was found before: the tokens are written next.
+  const problem = openPrivateHome(paths.home, { platform, run, fresh: true });
   if (problem !== undefined) throw new HomeError(problem);
-  const paths = homePaths(home);
   ensurePrivateDir(paths.home);
   ensurePrivateDir(paths.spoolDir);
   const cliToken = loadOrCreateToken(paths.token);

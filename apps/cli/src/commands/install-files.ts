@@ -88,26 +88,49 @@ export function projectSettingsTarget(
 export interface FileState {
   /** File contents, or undefined when the file does not exist. */
   text: string | undefined;
+  /** The same as they are on disk. */
+  bytes: Buffer | undefined;
   mode: number | undefined;
 }
 
-/** Reads a regular file without blocking on a FIFO; undefined text when it does not exist. */
-export function readState(path: string): FileState {
+/** Reads a regular file without blocking on a FIFO; undefined bytes when it does not exist. */
+export function readBytes(path: string): Omit<FileState, "text"> {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { text: undefined, mode: undefined };
+    if (code === "ENOENT") return { bytes: undefined, mode: undefined };
     if (code === "ELOOP") return fail(`${path} is a symlink; refusing to read through it`);
     return fail(`cannot read ${path} (${(error as Error).message})`);
   }
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) fail(`${path} is not a regular file`);
-    return { text: readFileSync(fd, "utf8"), mode: stat.mode & 0o7777 };
+    return { bytes: readFileSync(fd), mode: stat.mode & 0o7777 };
   } finally {
     closeSync(fd);
+  }
+}
+
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * A file that is rewritten or copied, read as UTF-8 and no other way: what another encoding holds
+ * would be lost in the new file.
+ */
+export function readState(path: string, windows = false): FileState {
+  const state = readBytes(path);
+  if (state.bytes === undefined) return { ...state, text: undefined };
+  try {
+    return { ...state, text: UTF8.decode(state.bytes) };
+  } catch {
+    const how = windows
+      ? " without a byte order mark (Windows PowerShell 5.1 writes other encodings by default)"
+      : "";
+    return fail(
+      `${path} is not UTF-8 text, so it was left as it is; save it as UTF-8${how} and run the command again`,
+    );
   }
 }
 
@@ -173,7 +196,8 @@ export function writeBackupOnce(settingsPath: string, original: FileState): void
     throw error;
   }
   try {
-    writeSync(fd, original.text ?? "");
+    // The bytes that were read, never text decoded from them.
+    writeSync(fd, original.bytes ?? Buffer.alloc(0));
     fsyncSync(fd);
     fchmodSync(fd, original.mode ?? 0o600);
   } finally {
@@ -193,11 +217,11 @@ export function backupPreview(settingsPath: string, original: FileState): string
 }
 
 /** The backup's contents, or undefined when there is none (or it is not a regular file). */
-export function readBackup(settingsPath: string): string | undefined {
+export function readBackup(settingsPath: string, windows = false): string | undefined {
   const path = backupPath(settingsPath);
   const stat = lstatOrUndefined(path);
   if (stat === undefined || !stat.isFile()) return undefined;
-  return readState(path).text;
+  return readState(path, windows).text;
 }
 
 /** The part of `fs.Stats` the private-directory rule reads (injectable in tests). */
@@ -378,8 +402,8 @@ export function checkShim(
   const stat = lstatOrUndefined(path);
   if (stat?.isSymbolicLink()) fail(`${path} is a symlink; refusing to replace it`);
   if (stat !== undefined && !stat.isFile()) fail(`${path} is not a regular file`);
-  const current = stat === undefined ? undefined : readState(path);
-  const changes = current?.text !== source || current.mode !== 0o755;
+  const current = stat === undefined ? undefined : readBytes(path);
+  const changes = !current?.bytes?.equals(Buffer.from(source)) || current.mode !== 0o755;
   return { path, changes };
 }
 

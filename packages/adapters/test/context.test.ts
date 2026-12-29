@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { localLine } from "../src/redact/context.ts";
 import { maskMarker, redactJson, redactText } from "../src/redact/index.ts";
 
+/** Windows counts CPU time in steps of this many microseconds: less reads as none at all. */
+const TICK = 15_625;
+
+/** The least of five runs, in CPU time: other work on the machine makes this process wait. */
+function cpuTime(work: () => unknown): number {
+  const runs = Array.from({ length: 5 }, () => {
+    const before = process.cpuUsage();
+    work();
+    const { user, system } = process.cpuUsage(before);
+    return user + system;
+  });
+  return Math.max(TICK, Math.min(...runs));
+}
+
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
 const physicalBreaks = ["\n", "\r", "\r\n", "\u000b", "\u000c", "\u0085", "\u2028", "\u2029"];
 
@@ -490,11 +504,11 @@ describe("localLine", () => {
     ["a dotted word", "a."],
     ["assignments", "a="],
   ])("stays fast on a long run of %s", (_name, piece) => {
-    // CPU time, because other work on the machine makes this process wait.
-    const before = process.cpuUsage();
-    localLine(`Progress${piece.repeat(240_000 / piece.length)}done`);
-    const { user, system } = process.cpuUsage(before);
-    expect((user + system) / 1000).toBeLessThan(500);
+    // By how it grows, whatever the machine: four times the text takes about four times as long,
+    // and 16 times where each character looks at all the others.
+    const long = cpuTime(() => localLine(`Progress${piece.repeat(240_000 / piece.length)}done`));
+    const short = cpuTime(() => localLine(`Progress${piece.repeat(60_000 / piece.length)}done`));
+    expect(long / short).toBeLessThan(10);
   });
 
   it("omits a flag spelled in joined strings", () => {

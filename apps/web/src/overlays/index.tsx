@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -39,6 +38,7 @@ import {
 import { useOptionalSession } from "../pairing/session.tsx";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import type { LiveCity } from "../wiring/liveCity.ts";
+import { useSidebarPlace } from "../wiring/sidebarPlace.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
 import { holding } from "./action-card/target.ts";
 import { DrawerHost, drawer } from "./agent-list/drawer.ts";
@@ -184,38 +184,6 @@ function CityFileScreen({ store }: { store: DataStore }) {
   return null;
 }
 
-/** History is drawn into the header by its owner; the header leaves it the room it takes. */
-const historyBar = (root: HTMLElement): HTMLElement | null =>
-  root.parentElement?.querySelector('button[aria-label="History"]')?.parentElement ?? null;
-
-/** Reserve space for the complete header and, when shown, the floating Settings row. */
-function placeSidebar(root: HTMLDivElement) {
-  const header = root.querySelector<HTMLElement>('[data-slot="header"]');
-  if (!header) return;
-  const history = historyBar(root);
-  // A History bar that wraps keeps only its button in the header's row; the rest stands under it.
-  const wrapped = history !== null && getComputedStyle(history).flexWrap === "wrap";
-  if (history) {
-    const inRow = wrapped ? history.querySelector<HTMLElement>(":scope > button") : history;
-    root.style.setProperty("--tv-history-width", `${inRow?.offsetWidth ?? 0}px`);
-  }
-  // Under the desktop size a recording's row stands under what the header holds under its first
-  // row.
-  const held = header.querySelector<HTMLElement>("[data-header-under]");
-  root.style.setProperty("--tv-under", `${held?.offsetHeight ?? 0}px`);
-  const floating = root.querySelector<HTMLElement>("[data-settings-floating]");
-  const { bottom } = header.getBoundingClientRect();
-  const toggleTop = bottom - root.getBoundingClientRect().top + 8;
-  // At desktop size the floating button stands in the header's own row and takes no room below.
-  const below = floating !== null && floating.getBoundingClientRect().top >= bottom;
-  const under = wrapped
-    ? history.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8
-    : 0;
-  const sidebarTop = Math.max(64, under, toggleTop + (below ? floating.offsetHeight + 8 : 0));
-  root.style.setProperty("--tv-floating-settings-top", `${toggleTop}px`);
-  root.style.setProperty("--tv-sidebar-top", `${sidebarTop}px`);
-}
-
 /**
  * The DOM layer over the canvas: the overlay host plus the paired badge. `pointer-events: none`
  * on the layer lets the canvas keep the pointer; an overlay that needs it uses InteractiveRegion.
@@ -324,27 +292,8 @@ export function OverlayRoot({
   );
   const layer = useRef<HTMLDivElement>(null);
   // History is drawn into the header, after the header is there.
-  const historySlot = useHeaderSlot("history");
-  useLayoutEffect(() => {
-    if (layer.current) placeSidebar(layer.current);
-  });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the History bar moves with its place.
-  useLayoutEffect(() => {
-    const root = layer.current;
-    const header = root?.querySelector<HTMLElement>('[data-slot="header"]');
-    if (!root || !header) return;
-    const floating =
-      sidebar === SETTINGS_OVERLAY_ID
-        ? null
-        : root.querySelector<HTMLElement>("[data-settings-floating]");
-    const observer = new ResizeObserver(() => placeSidebar(root));
-    observer.observe(header);
-    observer.observe(root);
-    const history = historyBar(root);
-    if (history) observer.observe(history);
-    if (floating) observer.observe(floating);
-    return () => observer.disconnect();
-  }, [sidebar, historySlot]);
+  useHeaderSlot("history");
+  useSidebarPlace(layer, sidebar);
 
   // In the city an agent is picked among every project's. The card and panel are given that
   // project's own store and IDs, so what they ask and send goes to the project that owns it.

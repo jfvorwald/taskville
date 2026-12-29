@@ -58,6 +58,8 @@ export interface LayoutRequest {
   readonly cards: readonly LayoutCard[];
   /** Every person's body: a card nearer to another of them than to its own reads as theirs. */
   readonly people?: readonly Rect[];
+  /** A raised hand by the body it belongs to: a line over it runs over them as much. */
+  readonly hands?: ReadonlyMap<Rect, Rect>;
   /** Of those, the ones on their way: a card chosen anew keeps a few steps clear of them. */
   readonly walking?: readonly Rect[];
   /** The path ahead of everybody who walks, as it is drawn on the ground. */
@@ -428,10 +430,14 @@ function crowding({ request, rings }: Board, card: LayoutCard, box: Rect): boole
   return decision !== true && nearer(request, body, box);
 }
 
-function runsOver({ rings }: Board, card: LayoutCard, line: Segment | undefined): boolean {
+function runsOver({ request, rings }: Board, card: LayoutCard, line: Segment | undefined): boolean {
   const { body, pinned } = card;
   if (line === undefined || pinned === true) return false;
-  return rings.some(({ body: other }) => other !== body && crosses(line, other));
+  return rings.some(({ body: other }) => {
+    if (other === body) return false;
+    const hand = request.hands?.get(other);
+    return crosses(line, other) || (hand !== undefined && crosses(line, hand));
+  });
 }
 
 /**
@@ -596,7 +602,12 @@ function placeOn(board: Board, card: LayoutCard): Candidate | undefined {
   const by = near && card.decision === true ? nearby(board, card, body, true, CLOSE_BY) : undefined;
   if (by !== undefined) return by;
   const edge = cheapest(board, card, margins(board.request, card));
-  if (short(board, edge) && edge.poor === 0) return edge;
+  if (short(board, edge) && edge.poor === 0) {
+    // One that has arrived is moving anyway, so it takes a place by its robot that costs less.
+    if (card.settle !== true || !near) return edge;
+    const close = nearby(board, card, body, true);
+    return close !== undefined && close.cost < edge.cost ? close : edge;
+  }
   if (near) {
     const clear = nearby(board, card, body, true);
     if (short(board, clear)) return clear;

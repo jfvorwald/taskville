@@ -3,15 +3,21 @@
 // foreground as `start` does, and the local page shows "Shared" while it runs.
 
 import { randomUUID } from "node:crypto";
-import { lstatSync, rmSync } from "node:fs";
+import { lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
+import {
+  openPrivateHome,
+  presentHomeProblem,
+  untrustedWay,
+  wayProblem,
+} from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
-import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
+import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
@@ -20,8 +26,15 @@ import {
   problemSentence,
   start,
 } from "../watch/publisher.ts";
-import { RIG_KEY_FILE, storeRigKey } from "../watch/secrets.ts";
 import {
+  keyOfAnotherRelay,
+  passInTheClear,
+  RIG_KEY_FILE,
+  rigLine,
+  storeRigKey,
+} from "../watch/secrets.ts";
+import {
+  asFound,
   isFresh,
   lockHolder,
   ownProcessAlive,
@@ -79,6 +92,9 @@ export async function watch(io: WatchIo, args: string[]): Promise<number> {
 const fail = (message: string, code: number = EXIT.failure): never => {
   throw new CliError(code as typeof EXIT.failure, message);
 };
+
+/** A home the door turns away, as a `watch` command says it. */
+const turnedAway = (why: string) => new CliError(EXIT.auth, why);
 
 /** An engine's own text on the terminal, with nothing in it that acts on the terminal. */
 const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");
@@ -152,10 +168,9 @@ const alreadyOn = (record: WatchRecord): never =>
 
 /** The address of the engine found in the home. */
 function engineUrl(io: Io, home: string): string {
-  return (
-    discoverUrl(io, home) ??
-    fail("No engine is running; `taskville start` runs one", EXIT.unreachable)
-  );
+  const found = discover(io, home);
+  if (typeof found === "object") return fail(found.refused);
+  return found ?? fail("No engine is running; `taskville start` runs one", EXIT.unreachable);
 }
 
 async function on(io: WatchIo, args: string[]): Promise<number> {
@@ -164,35 +179,49 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
     args,
     { relay: { type: "string" }, yes: { type: "boolean" } },
     ON,
+    { refused: turnedAway },
   );
-  // Before the advice below to start an engine, which refuses there as this does.
-  const refusal = privateFilesProblem(io.platform);
-  if (refusal !== undefined) fail(refusal);
-  const { home } = context;
-  const relay = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
-  const running = sharing(home);
+  const typed = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
+  // As it is shown, kept and sent to. What is refused is refused by the publisher, unrepeated.
+  const relay = relayAddress(typed)?.url ?? typed;
+  // Before a preview made without the names that could not be read.
+  const refusal = failedHome(io, context.home);
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
+  const running = sharing(context.home);
   if (running !== undefined) alreadyOn(running);
   // Before anything is read or made in the home: there may be no such home.
-  engineUrl(io, home);
+  engineUrl(io, context.home);
+  // Held from here on, whatever the path as given leads to later.
+  const home = realpathSync.native(context.home);
+  // Before the yes or no question, which reads the input too.
+  if (needsKey(home, relay)) refuseToAskDebugged(io);
 
+  const at = movement(io, home, context.given);
+  const strayed = () => {
+    io.stderr(`${context.given} no longer leads to ${home}.\n`);
+    return notShared(io);
+  };
   let release: (() => void) | undefined;
   try {
     // Everything that asks, and everything before it. Nothing is shared yet.
     try {
       await consent(io, home, relay, values.yes === true);
+      // The question can stand for long: nothing is written where the folder has moved meanwhile.
+      if (at.moved()) return strayed();
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
       await lastOneEnded(io, home);
-      await keepKey(io, home);
+      if (!(await keepKey(io, home, relay, at.moved))) return strayed();
       // Told to stop, or turned off, while it asked: whatever was answered counts no more.
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
     } catch (error) {
       if (io.signal?.aborted || isAbort(error)) return notShared(io);
       throw error;
     }
-    return await share(io, home, relay);
+    return await share(io, home, context.given, relay, at);
   } finally {
-    release?.();
+    // Releasing reads the lock, which is not done in a folder that may not be looked into.
+    if (!at.lost()) release?.();
   }
 }
 
@@ -227,7 +256,11 @@ function show(
   known: ProjectsResponse["projects"],
 ): void {
   const engineName = new Map(known.map((p) => [p.id, p.name]));
-  io.stdout(`Sharing would send what this computer's agents do to ${relay}.\n\n`);
+  io.stdout(`Sharing would send what this computer's agents do to ${relay}.\n`);
+  if (relayAddress(relay)?.tls === true) {
+    io.stdout(`This leaves your computer: each state goes over TLS to ${relay}.\n`);
+  }
+  io.stdout("\n");
   io.stdout("What the others will call each project:\n");
   for (const { projectId, name: sent } of shown.projects) {
     const real = visible(`${engineName.get(projectId) ?? "?"} (${projectId})`);
@@ -248,22 +281,74 @@ function show(
   io.stdout(`The exact bytes, as they are now:\n${shown.body}\n\n`);
 }
 
-/** Asks for the rig's key where the home has none, and stores it. */
-async function keepKey(io: WatchIo, home: string): Promise<void> {
+/** Whether the home has a key file, of whatever kind. */
+function hasKeyFile(home: string): boolean {
   try {
     lstatSync(join(home, RIG_KEY_FILE));
-    return;
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return false;
   }
-  const key = await io.readSecret?.("Rig key, as the relay's `add` showed it: ", io.signal);
+}
+
+/**
+ * Node's debug output writes out what goes through a stream, a pasted key too. So none is asked
+ * for while it is on, and nothing of the input is read.
+ */
+function refuseToAskDebugged(io: Io): void {
+  if (!io.env.NODE_DEBUG) return;
+  fail(
+    "NODE_DEBUG is set, which would write the rig key into Node's debug output, so it is not asked for: unset it and run this again",
+    EXIT.auth,
+  );
+}
+
+/** Whether `keepKey` will have to ask. */
+function needsKey(home: string, relay: string): boolean {
+  const address = relayAddress(relay);
+  // An address that is none is refused by the preview, and nothing is asked.
+  if (address === undefined) return false;
+  return !hasKeyFile(home) || keyOfAnotherRelay(home, address) !== undefined;
+}
+
+/**
+ * Asks for the rig's key where the home has none for this relay, and stores it. One that was given
+ * for another relay stays as it is until a new one has come. False, with nothing read or written,
+ * where the folder moved while it asked.
+ */
+async function keepKey(
+  io: WatchIo,
+  home: string,
+  relay: string,
+  moved: () => boolean,
+): Promise<boolean> {
+  // The preview has refused every address that is none.
+  const address = relayAddress(relay) as RelayAddress;
+  const replace = hasKeyFile(home);
+  if (replace) {
+    const why = keyOfAnotherRelay(home, address);
+    if (why === undefined) return true;
+    io.stderr(`The stored rig key ${why}: give the line for this relay, which takes its place.\n`);
+  }
+  refuseToAskDebugged(io);
+  const key = await io.readSecret?.(
+    `Rig key for ${relay}, as the relay's \`add\` showed it: `,
+    io.signal,
+  );
+  if (moved()) return false;
   if (key === undefined || key === "") {
     fail("no rig key came, so nothing was sent", EXIT.auth);
   }
   io.signal?.throwIfAborted();
   // Turned off while it asked: the next one asks for its own.
   if (lockHolder(home) !== process.pid) throw new DOMException("Turned off", "AbortError");
-  storeRigKey(home, (key as string).trim());
+  const line = (key as string).trim();
+  if (rigLine(line)?.pass !== undefined && !address.tls) {
+    throw passInTheClear("give the rig key alone");
+  }
+  storeRigKey(home, line, address, { replace });
+  return true;
 }
 
 /** The publisher's lock. One whose state is no longer renewed is not alive, whatever its number. */
@@ -308,13 +393,57 @@ async function lastOneEnded(io: Io, home: string): Promise<void> {
   }
 }
 
-/** Publishes until Ctrl-C, `watch off` or a refused key. */
-async function share(io: WatchIo, home: string, relay: string): Promise<number> {
+/** Which folder a path leads to just now; empty where it leads to none. */
+function folderAt(path: string): string {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * On Windows, whether `path` may not be looked into just now, by the door's rules: its way leads off
+ * this computer or cannot be told, or it is itself a link.
+ */
+function away(io: Io, path: string): boolean {
+  if ((io.platform ?? process.platform) !== "win32") return false;
+  if (wayProblem(path, io.checkWindows) !== undefined) return true;
+  try {
+    return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  } catch {
+    return true;
+  }
+}
+
+/** Watches whether the folder held is still the one the path as given names. */
+function movement(io: Io, home: string, given: string) {
+  const held = folderAt(home);
+  // Once the held folder has left, no path in it is looked at again.
+  let left = false;
+  const lost = () => (left ||= away(io, home));
+  // The way first: past what may not be looked into, nothing is looked up.
+  const moved = () => lost() || away(io, given) || folderAt(given) !== held;
+  return { lost, moved };
+}
+
+/**
+ * Publishes until Ctrl-C, `watch off`, a refused key, or the path as given leading elsewhere:
+ * `watch off` follows that path, and would not find the lock.
+ */
+async function share(
+  io: WatchIo,
+  home: string,
+  given: string,
+  relay: string,
+  { lost, moved }: ReturnType<typeof movement>,
+): Promise<number> {
   let publisher: Publisher | undefined;
   const run = randomUUID();
   /** Never the state of a `watch on` that came after this one. */
   const removeOwn = () => {
-    if (readRecord(home)?.run === run) removeRecord(home);
+    if (!lost() && readRecord(home)?.run === run) removeRecord(home);
   };
   /** Once said to be on. Before that, the refusal below says it. */
   let started = false;
@@ -325,12 +454,12 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
       // Read before each send, so that a new name takes effect by itself.
       names: () => readNames(home),
       // Under the very test by which the local page shows "Shared".
-      allowed: () => sharing(home)?.pid === process.pid,
+      allowed: () => !lost() && sharing(home)?.pid === process.pid,
       shows: (stop) => shownByEngine(io, home, run, stop),
       // One that was suspended, turned off and followed by another would take away the other's
       // state from their relay, whether or not that one is well just now.
       leaves: () => {
-        const last = readRecord(home);
+        const last = lost() ? undefined : readRecord(home);
         return last === undefined || last.run === run || last.relay !== relay;
       },
       log: (code) => {
@@ -341,7 +470,7 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     });
     const { since } = publisher.status();
     const record = (): WatchRecord => {
-      const { engine, sent, answer, problems } = (publisher as Publisher).status();
+      const { engine, sent, answer, refusedSince, problems } = (publisher as Publisher).status();
       return {
         pid: process.pid,
         run,
@@ -350,13 +479,15 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
         engine,
         ...(sent === undefined ? {} : { sent }),
         ...(answer === undefined ? {} : { answer }),
+        ...(refusedSince === undefined ? {} : { refusedSince }),
         problems,
       };
     };
     writeRecord(home, record());
 
-    // Ctrl-C, or the lock gone or another's: `watch off`.
-    const over = () => io.signal?.aborted === true || lockHolder(home) !== process.pid;
+    // Ctrl-C, or the lock gone or another's (`watch off`), or the folder no longer at its path.
+    const gone = () => moved() || lockHolder(home) !== process.pid;
+    const over = () => io.signal?.aborted === true || gone();
     const pause = (ms: number) => sleep(ms, undefined, { signal: io.signal }).catch(() => {});
     let shown: boolean | undefined;
     void publisher.look().then((yes) => {
@@ -382,17 +513,18 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     }
     while (!over() && publisher.status().state === "running") {
       await pause(BEAT_MS);
-      if (lockHolder(home) !== process.pid) break;
+      if (gone()) break;
       void publisher.look();
       writeRecord(home, record());
     }
     await publisher.stop();
     if (publisher.status().state === "bad_key") {
       // Kept, so that `status` can say why it ended.
-      if (readRecord(home)?.run === run) writeRecord(home, record());
+      if (!lost() && readRecord(home)?.run === run) writeRecord(home, record());
       return EXIT.auth;
     }
     removeOwn();
+    if (moved()) io.stderr(`${given} no longer leads to ${home}, so sharing ended.\n`);
     io.stdout("Sharing is off.\n");
     return EXIT.ok;
   } finally {
@@ -402,23 +534,59 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
 
 // --- off ---
 
+/**
+ * On Windows, why a home that is there fails its check, or undefined. Its files then read as
+ * absent, which would say "off" of a publisher that passed the check and is still sending.
+ */
+function failedHome(io: Io, home: string): string | undefined {
+  return presentHomeProblem(home, { platform: io.platform, run: io.checkWindows });
+}
+
+/** For a path that cannot be trusted: the lock that was looked for may not be the publisher's. */
+const UNCONFIRMED =
+  "Taskville cannot confirm that sharing stopped: end `taskville watch on` with Ctrl-C where it runs.";
+
 async function off(io: Io, args: string[]): Promise<number> {
-  const { context } = parseCommand(io, args, {}, OFF);
+  // Turned away, nothing in the home is read or removed, and nothing is said to be off.
+  const { context } = parseCommand(io, args, {}, OFF, {
+    refused: (why) => turnedAway(`${UNCONFIRMED}\n${why}`),
+  });
   const { home } = context;
-  const running = sharing(home);
-  // What the one that is stopped left, read before anything can take its place.
-  const record = readRecord(home);
+  // Ending comes first: the check of the home can take half a minute on Windows. What the one
+  // that is stopped left is read before anything can take its place.
+  const { holder, record } = asFound(home);
+  const running =
+    record !== undefined && isFresh(record.at) && holder === record.pid && ownProcessAlive(holder)
+      ? record
+      : undefined;
   // Without its lock the publisher sends nothing more, and the page shows no mark.
   const lock = join(home, WATCH_LOCK_FILE);
   try {
     rmSync(lock, { force: true });
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
+    // What was read says who is sharing only in a home that passes.
+    const unchecked = failedHome(io, home);
+    if (unchecked !== undefined) {
+      fail(`${lock} cannot be removed (${code}). ${unchecked}`, EXIT.auth);
+    }
     fail(
       `${running === undefined ? "" : "Sharing is still on: "}${lock} cannot be removed (${code}). Make the folder writable and run this again${
         running === undefined ? "" : `, or end process ${running.pid}`
       }.`,
+      (io.platform ?? process.platform) === "win32" ? EXIT.auth : EXIT.failure,
     );
+  }
+  // Where another account could have put another folder at the path, that lock proves nothing.
+  const untrusted = untrustedWay(home, { platform: io.platform, run: io.checkWindows });
+  if (untrusted !== undefined) fail(`${UNCONFIRMED}\n${untrusted}`, EXIT.auth);
+  // Without its lock nothing is shared, whatever else the home holds.
+  const refusal = failedHome(io, home);
+  if (refusal !== undefined) {
+    // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
+    io.stdout("Sharing is off.\n");
+    io.stderr(`${refusal}\n`);
+    return EXIT.ok;
   }
 
   const there = () =>
@@ -445,13 +613,17 @@ async function off(io: Io, args: string[]): Promise<number> {
 /** What the relay's last answer says about whether it takes what is sent. */
 function taking({ answer, problems }: WatchRecord): string {
   if (answer === 204) return "The relay takes it.";
+  if (problems.includes("front_refused")) return "The relay's front refused this computer.";
   if (problems.includes("relay_unreachable")) return "The relay does not answer.";
+  if (problems.includes("relay_unconfirmed")) return "The relay did not confirm the last send.";
   return answer === undefined ? "The relay has not answered yet." : `The relay answered ${answer}.`;
 }
 
 async function status(io: Io, args: string[]): Promise<number> {
-  const { context } = parseCommand(io, args, {}, STATUS);
+  const { context } = parseCommand(io, args, {}, STATUS, { refused: turnedAway });
   const { home } = context;
+  const refusal = failedHome(io, home);
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
   const running = sharing(home);
   const last = running === undefined ? readRecord(home) : undefined;
   const record = running ?? last;
@@ -470,6 +642,7 @@ async function status(io: Io, args: string[]): Promise<number> {
       sharing: running !== undefined,
       ...(record === undefined ? {} : { since: record.since, relay: record.relay }),
       ...(record?.answer === undefined ? {} : { answer: record.answer }),
+      ...(record?.refusedSince === undefined ? {} : { refusedSince: record.refusedSince }),
       ...(sent === undefined ? {} : { sent }),
       problems,
     });
@@ -477,6 +650,9 @@ async function status(io: Io, args: string[]): Promise<number> {
   }
   if (running !== undefined) {
     io.stdout(`Sharing is on since ${running.since}, to ${running.relay}.\n`);
+    if (relayAddress(running.relay)?.tls === true) {
+      io.stdout(`This leaves your computer: it is sent to ${running.relay}.\n`);
+    }
     io.stdout(`${taking(running)}\n`);
   } else {
     io.stdout("Sharing is off.\n");
@@ -484,10 +660,13 @@ async function status(io: Io, args: string[]): Promise<number> {
     const until = new Date(last.at).toISOString();
     io.stdout(`It last ran from ${last.since} to about ${until}, to ${last.relay}.\n`);
   }
+  if (record?.refusedSince !== undefined) {
+    io.stdout(`The relay's front has refused this computer since ${record.refusedSince}.\n`);
+  }
   io.stdout(
     sent === undefined
-      ? "The relay has taken nothing from it.\n"
-      : `Last sent at ${sent.at}:\n${sent.body}\n`,
+      ? "The relay has confirmed nothing from it.\n"
+      : `Last sent and confirmed at ${sent.at}:\n${sent.body}\n`,
   );
   for (const { message } of problems) io.stdout(`${message}\n`);
   return EXIT.ok;
@@ -495,12 +674,20 @@ async function status(io: Io, args: string[]): Promise<number> {
 
 // --- name ---
 
+/** The home, before a lock goes into it: on Windows whoever makes it gives it its access list. */
+function openHome(io: Io, home: string): void {
+  const refusal = openPrivateHome(home, { platform: io.platform, run: io.checkWindows });
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
+}
+
 /** Sets one name under a lock, or two at once would each save without the other's. */
 async function saveName(
+  io: Io,
   home: string,
   of: Parameters<typeof setName>[1],
   chosen: string,
 ): Promise<void> {
+  openHome(io, home);
   let release: () => void;
   try {
     release = await acquireLock(home, { file: NAMES_LOCK_FILE, waitMs: NAMES_WAIT_MS });
@@ -523,8 +710,12 @@ async function name(io: Io, args: string[]): Promise<number> {
     args,
     { project: { type: "string" }, sessions: { type: "boolean" }, name: { type: "string" } },
     NAME,
+    { refused: turnedAway },
   );
   const { home } = context;
+  // Before the token is used or a name is read.
+  const refusal = failedHome(io, home);
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
   const id = values.project as string | undefined;
   const sessions = values.sessions === true;
   const chosen = values.name as string | undefined;
@@ -551,13 +742,13 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
 
   let what = "The main sessions are";
-  if (id === undefined) await saveName(home, "sessions", chosen);
+  if (id === undefined) await saveName(io, home, "sessions", chosen);
   else {
     const project = (await projects(io, home)).find((p) => p.id === id);
     if (project === undefined) {
       fail(`Unknown project ${JSON.stringify(id)}; see taskville project list`, EXIT.notFound);
     }
-    await saveName(home, { project: id }, chosen);
+    await saveName(io, home, { project: id }, chosen);
     what = `${visible((project as { name: string }).name)} is`;
   }
   io.stdout(`${what} now shown to others as ${JSON.stringify(chosen)}.\n`);

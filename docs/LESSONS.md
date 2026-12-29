@@ -20,6 +20,60 @@ Entry format:
 
 ## Entries
 
+### L-315. On Windows a process number says nothing about whose process it is
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #713 · **Recorded by** lead
+- **What happened** The hook took a process that it may signal for the owner's engine. On Linux and macOS another account's process always answers EPERM. On Windows the process's own access list decides, and its owner can open it to everyone. Another account could have received the hook's tokens and answered "allow". A review that asked what the rule rests on found it before the merge.
+- **Lesson** When a safety rule moves to another system, look up what it rests on there. A rule that proves who somebody is needs a secret, not a number.
+- **Action** The Windows hook asks the engine for its proof (#714) before it sends anything.
+
+### L-314. A folder's group may be nobody but its owner
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #735 · **Recorded by** lead
+- **What happened** What starts by itself after a restart must not be replaceable by another account, so `--keep` refused every folder its group may write to. Ubuntu gives each account a group of its own and makes new folders writable for it. The rule refused a normal checkout, and nobody else could have written there.
+- **Lesson** Try a safety rule on an ordinary home, not only on one made for the test. A refusal that everybody meets teaches people to switch it off.
+- **Action** #735 accepts a group that has no other member, as OpenSSH does on Ubuntu.
+
+### L-313. A layout rule needs to be told what matters in a text
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #745 · **Recorded by** lead
+- **What happened** A card shortened a long name but tried to spare the part that tells two agents apart. It guessed that part from the last space in the name. Nine reviews in a row found names for which the row cut the wrong part.
+- **Lesson** Where a rule has to spare one part of a text, pass that part along with the text. Then write down the order in which everything in the row gives way, before writing the styles.
+- **Action** #756: the card gets the folder as its own value.
+
+### L-312. A side effect that a report names has to be thought through
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** A report said that commands fall back to the default port where the engine's record is refused. The lead read it and went on. The review then showed what that means: the token goes to whoever listens on that port.
+- **Lesson** For each "falls back to" in a report, ask what is sent there and who may be listening.
+- **Action** #755 stops such a command; #738 covers every other one.
+
+### L-311. A test that fails only on GitHub may need its neighbours, not a slower machine
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #752 · **Recorded by** lead
+- **What happened** One browser test failed in 11 of 30 runs on GitHub and in none of 27 here, even on busy cores. The browser test files of one run share the browser's storage, and another file had remembered a filter there. The page caught the error and showed a general sentence, so the cause stayed out of sight.
+- **Lesson** Run the whole group of files, not the one that fails. Print a swallowed error before guessing at it.
+- **Action** #753: each file has its own storage. 30 of 30 runs then passed.
+
+### L-310. A branch "merges cleanly" only after somebody has merged it
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** A report said that `main` merges cleanly into the Windows branches. Another ticket had been merged since. The merge had conflicts in the command, the key file and three tests, where both sides had added a rule of safety.
+- **Lesson** Try the merge just before the review, not when the report is written. Who wrote the rules settles the conflict, so that neither rule is lost.
+- **Action** None, awareness only.
+
+### L-309. To know who listens, ask for a proof, not for more signs
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The desktop app decided from the recorded port, the process and its start time whether the engine it had found was its own. Each review found another moment in which a stranger on that port would have been given the app's session.
+- **Lesson** After the second gap of the same kind, change the question. The engine now answers a random challenge with a key from a file that only its owner can read, and nothing is sent before that.
+- **Action** #714; every command follows in #738.
+
+### L-308. A control that edits source text goes stale without a sound
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #733 · **Recorded by** lead
+- **What happened** The rehearsal's leak control breaks a line of the publisher on purpose, to show that a leak would be found. M12.08 rewrote that line. The control stopped working, and no check on GitHub ran it.
+- **Lesson** A check that proves another check belongs in CI with it.
+- **Action** Repaired in #749; a `watch` job runs the rehearsal in #740.
+
+### L-307. A flaky app test may be too short for the first drawing
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #742 · **Recorded by** lead
+- **What happened** A lighting test failed on GitHub on a branch that touched no light. On two busy cores `main` failed the same way in 2 of 10 runs: the city's first drawing took longer than Playwright's 5 seconds.
+- **Lesson** Run `main` under the same load before looking for the fault in the branch. Runs side by side in one checkout share the pairing codes and fail for that reason alone.
+- **Action** 20 seconds for each wait of the app tests, #748; 16 of 16 passed.
+
 ### L-306. A limit that ends hung tests must not time slow ones
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
 - **What happened** Three GitHub runs failed on three different unit tests, each at 5 seconds, Vitest's default. None hung: they walk every way through the town, and GitHub's machine takes two to three times as long as ours.

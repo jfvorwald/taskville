@@ -33,9 +33,13 @@ This closes the case where the engine has exited and some other process took its
 
 The check proves that the engine we started is alive, not that the process listening on the port is that engine. These remain possible:
 
-- If the engine dies without removing `engine.json` (a crash or kill) and a process of the same user reuses the recorded pid, the record looks live (other users' pids fail `kill -0` with EPERM). If that machine also has a process on the engine's port, it receives the token.
+- If the engine dies without removing `engine.json` (a crash or kill) and a process of the same user reuses the recorded pid, the record looks live to the shell shims (on Linux and macOS another user's pid fails `kill -0` with EPERM; Windows is another matter, and its program asks for a proof, below). If that machine also has a process on the engine's port, it receives the token.
 - The engine can exit in the few milliseconds between the liveness check and the POST. This window is accepted.
 - A process of the same OS user can write its own `engine.json` (naming a live pid such as its own) and listen on the target port. The shim and helper run as that user and trust the same files they read the token from, so they cannot tell it from the engine.
+
+## Remaining limit: another account and the engine's port
+
+Claude Code's permission hook is an `http` hook: it posts to the engine's address without checking who listens there. Another account that takes the port while the engine is down can read that request and answer it. This is accepted for a computer with one user (#284).
 
 ## OTel helper output is cached
 
@@ -55,3 +59,27 @@ A fake listener has the same standing as for the shim: a process of the same use
 What the forwarder does now limit is the shape of the answer. It prints only the exact bodies the engine writes: the allow literal, or a deny whose only content is a message of bounded size (compact JSON, `hookEventName` `PermissionRequest`, no other key). Anything else (`updatedInput`, an `interrupt` flag, extra keys, another event name, an oversized message, text that is not JSON) prints nothing, so Codex shows its own prompt. A listener that is not the engine therefore cannot rewrite a tool call or end a turn through the answer, only allow or deny it.
 
 Its temporary directory is `$TASKVILLE_HOME/.codex-permission.XXXXXX` (0700, removed on exit). The engine removes ones older than a minute that a killed hook left, when it replays the spool at start.
+
+## Windows (M13.03)
+
+On Windows one program, `hooks/taskville-hook.mjs`, does the work of the shell shims. The Node that ran the installer runs it, by its full path, with no shell, `curl` or Git Bash. Everything it needs is an argument. Claude Code starts it with `command` and `args`, which uses no shell (2.1.139 or later). Codex has no such form, so its hooks are command strings for PowerShell, with every argument single-quoted.
+
+The rules above hold for it, and `test/shim/both-ways.test.ts` runs one table against both. It posts only to the recorded, living engine at its own address that proves itself, follows no redirect and no proxy of the environment, filters prompts and titles first with no way back to the original bytes, spools under the same event ID, and prints nothing but the two exact permission answers.
+
+What differs:
+
+- A token leaves only after a proof. On Windows the number in `engine.json` does not say whose process it is: the owner of a process decides who may open it, so another account can open its own to everybody, have the recorded number and take the port of an engine that crashed. So the program sends a new 32-byte challenge to `/health`, with no token, and sends the token only where the answer is the HMAC of it under the record's `proof` ([http-api.md](../../../specs/001-headless-foundation/contracts/http-api.md)), over the same connection. The engine's proof ends with its port: from the moment it closes, it answers no new request on an old connection (#765), so whoever takes the port cannot have a question answered there and pass it on. No proof in the record, a wrong one or none in time: nothing is sent, an event waits in the spool and a permission request stays in the terminal. The proof and the send share the one second that an event had, and the eight of a permission request. A process that is gone is not asked. One that may not be signalled is asked like any other, so an engine run as administrator gets its events; the holder of the spool lock counts as alive the same way. The shell shims of Linux and macOS ask for no proof, and Claude Code's own permission hook asks for none either (above). The commands of `taskville` themselves (`apps/cli/src/context.ts`) do not ask for the proof yet and trust the record, on Windows too, until M13.10 (#738).
+- A token file may end its line with CR and LF.
+- Windows has no modes. Before it reads or writes, the program asks `icacls` for the access list of the home, the spool and the filter, and refuses a list that allows anybody but this account, the system and administrators. It does not read the owner; the installer, `doctor` and every start of the engine do. It runs the `icacls.exe` of an absolute `SystemRoot` only.
+- It never makes the home: a folder Node makes takes its parent's access list. Where the home was moved away, the hooks do nothing until the engine or the installer has made it again.
+- The installer checks the Node program before it names it in a hook: no other account may change the file, add to its folder, add folders beside its folder, or replace any folder above it. A hook does not repeat this check. Somebody who can replace that Node already runs what they like as you.
+- The installer makes the Taskville folder with its access list before anything goes into it, and refuses a home whose parent lets another account add folders: it could make the home anew after it was moved away, and the installed hooks would run what lies there. Uninstall the hooks before moving a home away.
+- A new file takes its folder's access list. So a settings file is rewritten, and a backup copy of
+  it made, only where a new file in its folder gets the same list: the same entries in the same
+  order. Otherwise nothing is written, and the message names the `icacls` command that gives the
+  file its folder's list again.
+- A project can come from an archive with a `.git` file that points at a network share. `init` asks
+  Git for the project's folder, and Git itself then looks that share up.
+- `NODE_OPTIONS` in the agent's environment applies to the hook program, as to any Node program the agent starts.
+- `--otel` is refused: its helper is a shell script.
+

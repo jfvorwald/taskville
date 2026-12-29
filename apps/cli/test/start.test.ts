@@ -1,11 +1,22 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { mode } from "../../engine/test/access.ts";
 import { type Io, run } from "../src/main.ts";
 import { freePort, tempDir } from "./helpers.ts";
+import { reapAll, unreaped } from "./zombie.ts";
 
 // M7.08 (#380): `taskville start`, a quiet terminal, and <home>/engine.json. Red-phase tests.
 //
@@ -36,7 +47,8 @@ import { freePort, tempDir } from "./helpers.ts";
 // stderr. serve without a TTY keeps writing JSON lines to stderr as before.
 // Runtime file (start and serve): <home>/engine.json = {"url","pid","startedAt","keyListener"} (ISO string),
 // mode 0600, written on listen, removed on clean shutdown. A live engine is one whose pid is
-// alive and whose GET /health answers (any HTTP answer; the file holds no token).
+// alive and whose GET /health is refused as an engine refuses it (401 unauthorized; the file holds
+// no token). See runtime-info.test.ts.
 
 interface Run {
   home: string;
@@ -106,7 +118,6 @@ function launch(
 
 const engineJson = (home: string) => join(home, "engine.json");
 const readEngine = (home: string) => JSON.parse(readFileSync(engineJson(home), "utf8"));
-const mode = (path: string) => statSync(path).mode & 0o777;
 
 /** A temp home with a built-client stand-in, so tests not about the client are not warned. */
 function setup() {
@@ -258,7 +269,10 @@ describe("<home>/engine.json", () => {
         }
       }, "complete engine.json");
       const info = readEngine(s.home);
-      expect(Object.keys(info).sort()).toEqual(["keyListener", "pid", "startedAt", "url"]);
+      // The proof last: the shell shims read url and pid from this one line.
+      expect(Object.keys(info)).toEqual(["url", "pid", "startedAt", "keyListener", "proof"]);
+      expect(info.proof).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(readFileSync(engineJson(s.home), "utf8").trimEnd()).not.toContain("\n");
       expect(info.url).toBe(`http://127.0.0.1:${port}`);
       expect(info.pid).toBe(process.pid);
       expect(Number.isNaN(Date.parse(info.startedAt))).toBe(false);
@@ -267,6 +281,40 @@ describe("<home>/engine.json", () => {
       expect(existsSync(engineJson(s.home))).toBe(false);
     });
   }
+});
+
+describe("the key in engine.json", () => {
+  it("is another one at each start, and is printed and logged by nobody", async () => {
+    const s = setup();
+    const keys: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const { r, port } = await startOn(["start"], s, { stdoutIsTTY: true }, [
+        "--no-open",
+        "--verbose",
+      ]);
+      await until(() => r.out().includes("#pair="), "the banner");
+      const info = readEngine(s.home);
+      keys.push(info.proof);
+      // A second start, and the doctor, with the record there.
+      const second = launch(["start", "--home", s.home], s.home, { env: s.env });
+      expect(await second.exited).toBe(0);
+      const doctor = launch(
+        ["doctor", "--home", s.home, "--url", `http://127.0.0.1:${port}`],
+        s.home,
+        {
+          env: s.env,
+        },
+      );
+      await doctor.exited;
+      expect(await r.stop()).toBe(0);
+      const said = [r, second, doctor].map((run) => run.out() + run.err()).join("");
+      const logged = readFileSync(join(s.home, "logs", "engine.log"), "utf8");
+      expect(info.proof).toBeDefined();
+      expect(said).not.toContain(info.proof);
+      expect(logged).not.toContain(info.proof);
+    }
+    expect(keys[0]).not.toBe(keys[1]);
+  });
 });
 
 describe("an engine already running", () => {
@@ -278,8 +326,9 @@ describe("an engine already running", () => {
 
   async function fakeEngine(home: string, pid: number) {
     health = createHttpServer((_req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end('{"status":"ok"}');
+      // Answers as an engine does a caller with no credential.
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end('{"error":{"code":"unauthorized"}}');
     });
     const server = health;
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -309,6 +358,108 @@ describe("an engine already running", () => {
     expect(r.opened).toEqual([]);
     expect(readEngine(s.home)).toEqual(info);
     await expect(fetch(`http://127.0.0.1:${spare}/health`)).rejects.toThrow();
+  });
+
+  it("an engine.json whose startedAt cannot be a string is no record: a new engine starts", async () => {
+    const s = setup();
+    const old = await fakeEngine(s.home, process.pid);
+    writeFileSync(engineJson(s.home), JSON.stringify({ ...old, startedAt: { toString: null } }));
+    const { r, port } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+    await until(() => readEngine(s.home).url === `http://127.0.0.1:${port}`, "new engine.json");
+    expect(await r.stop()).toBe(0);
+  });
+
+  async function replaces(pid: number, spoil: (path: string) => void = () => {}) {
+    const s = setup();
+    await fakeEngine(s.home, pid);
+    spoil(engineJson(s.home));
+    const { r, port } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+    await until(() => readEngine(s.home).url === `http://127.0.0.1:${port}`, "new engine.json");
+    expect(await r.stop()).toBe(0);
+  }
+
+  it.skipIf(process.platform !== "linux")(
+    "an engine that died and was not reaped does not block a new start",
+    async () => {
+      await replaces(await unreaped());
+      reapAll();
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([
+    [
+      "an engine.json another account can write",
+      (home: string) => chmodSync(engineJson(home), 0o620),
+    ],
+    ["a home another account can write", (home: string) => chmodSync(home, 0o775)],
+    [
+      "a home that is a link",
+      (home: string) => {
+        renameSync(home, `${home}-moved`);
+        symlinkSync(`${home}-moved`, home);
+        cleanups.push(() => rmSync(`${home}-moved`, { recursive: true, force: true }));
+      },
+    ],
+  ])("%s is refused, said, and no second engine starts", async (_what, spoil) => {
+    const s = setup();
+    const info = await fakeEngine(s.home, process.pid);
+    spoil(s.home);
+    const spare = await freePort();
+    const r = launch(["start", "--home", s.home, "--port", String(spare)], s.home, { env: s.env });
+    expect(await r.exited).toBe(1);
+    expect(r.err()).toMatch(/writable|symlink/);
+    expect(r.out()).not.toContain(info.url);
+    expect(readEngine(s.home)).toEqual(info);
+    await expect(fetch(`http://127.0.0.1:${spare}/health`)).rejects.toThrow();
+  });
+
+  it.each([["start"], ["serve", "--headless"]])(
+    "%s starts no second engine where the recorded one gives no answer",
+    async (...command) => {
+      const s = setup();
+      const info = await fakeEngine(s.home, process.pid);
+      health?.removeAllListeners("request");
+      health?.on("request", () => {});
+      const spare = await freePort();
+      const r = launch([...command, "--home", s.home, "--port", String(spare)], s.home, {
+        env: s.env,
+      });
+      expect(await r.exited).toBe(1);
+      expect(r.err()).toContain(`${engineJson(s.home)} does not answer`);
+      expect(r.err()).toContain(`process ${process.pid} is Taskville's engine`);
+      expect(readEngine(s.home)).toEqual(info);
+      await expect(fetch(`http://127.0.0.1:${spare}/health`)).rejects.toThrow();
+      health?.closeAllConnections();
+    },
+  );
+
+  it("starts in a home that is not there yet", async () => {
+    const s = setup();
+    s.home = join(s.home, "new");
+    const { r } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+    expect(await r.stop()).toBe(0);
+  });
+
+  // A home made by `mkdir` under umask 002, new or used before: tightened, as ever.
+  it.skipIf(process.platform === "win32")(
+    "a home the group can write, with no engine.json, is tightened and used",
+    async () => {
+      const s = setup();
+      chmodSync(s.home, 0o775);
+      const { r } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+      expect(mode(s.home)).toBe(0o700);
+      expect(await r.stop()).toBe(0);
+    },
+  );
+
+  it("an engine that cannot prove it is the recorded one does not block a new start", async () => {
+    const s = setup();
+    const old = await fakeEngine(s.home, process.pid);
+    const withKey = { ...old, proof: "A".repeat(43) };
+    writeFileSync(engineJson(s.home), JSON.stringify(withKey), { mode: 0o600 });
+    const { r, port } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+    await until(() => readEngine(s.home).url === `http://127.0.0.1:${port}`, "new engine.json");
+    expect(await r.stop()).toBe(0);
   });
 
   it("a stale engine.json (dead pid) does not block a new start, which replaces it", async () => {

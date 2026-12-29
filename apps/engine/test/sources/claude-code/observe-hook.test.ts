@@ -28,13 +28,15 @@ import { hookId, makeSource, T0, useProjects } from "./helpers.ts";
 // one `accepted` event and no `ignored` flag. A hook the route rejects (bad body, wrong credential)
 // or the mapper ignores is never passed. A throwing observer cannot fail the route.
 
-const db = useProjects([{ id: "repo", roots: ["/work/repo"] }]);
+// A folder with no drive is not looked up on Windows, where a hook's folder has one.
+const DRIVE = process.platform === "win32" ? "C:" : "";
+const db = useProjects([{ id: "repo", roots: [`${DRIVE}/work/repo`] }]);
 const URL = `http://127.0.0.1:4807${CLAUDE_CODE_HOOKS_PATH}`;
 
 function postToolUse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     session_id: "sess-1",
-    cwd: "/work/repo/src",
+    cwd: `${DRIVE}/work/repo/src`,
     prompt_id: "03dc4896-8835-47f5-a515-94a1ad4c675c",
     hook_event_name: "PostToolUse",
     tool_name: "Bash",
@@ -215,7 +217,7 @@ describe("Claude permission notice receipt during project lookup", () => {
       expect(allowed).toBeDefined();
     };
 
-    const cwd = "/work/repo-link/src";
+    const cwd = `${DRIVE}/work/repo-link/src`;
     const lookupStarted = Promise.withResolvers<void>();
     const resolvedCwd = Promise.withResolvers<string>();
     const source = new ClaudeCodeSource({
@@ -224,7 +226,8 @@ describe("Claude permission notice receipt during project lookup", () => {
       mapper: mapClaudeCodeHook,
       now,
       realpath: async (path) => {
-        if (path === "/work/repo") return path;
+        // A configured root comes as it is compared, which on Windows is in small letters.
+        if (path.toLowerCase() === `${DRIVE}/work/repo`.toLowerCase()) return path;
         if (path !== cwd) throw new Error(`Unexpected realpath: ${path}`);
         lookupStarted.resolve();
         return resolvedCwd.promise;
@@ -255,7 +258,7 @@ describe("Claude permission notice receipt during project lookup", () => {
       if (arrivalMs < allowMs) recordAllow();
       clockMs = routedMs;
     } finally {
-      resolvedCwd.resolve("/work/repo/src");
+      resolvedCwd.resolve(`${DRIVE}/work/repo/src`);
     }
     expect(await pending).toMatchObject({ projectId, results: [{ status: "accepted" }] });
 

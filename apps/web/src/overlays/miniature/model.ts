@@ -52,6 +52,8 @@ export interface Card {
   readonly agentId: string;
   readonly projectId?: string;
   readonly name: string;
+  /** The folder at the end of `name` that tells it apart: a card cuts it last (M11.50). */
+  readonly sign?: string;
   /** The time that tells namesakes apart, set off from the name. */
   readonly time?: string;
   /** A fed page's other such sign, which stands apart from a name that was sent (M12.06). */
@@ -197,6 +199,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   let identified: readonly unknown[] = [];
   let builtFrom: readonly unknown[] = [];
   let built: Card[] = [];
+  /** Each card as last given, and as words, so that one that says the same is the same card. */
+  let given = new Map<string, readonly [string, Card]>();
   let under = new Map<string, Under>();
   /** When a line held under a sentence may change. */
   let dueAt = Number.POSITIVE_INFINITY;
@@ -320,6 +324,13 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     };
   }
 
+  /** The folder that `name` ends with, if that is how the city tells this person apart. */
+  function signOf(person: Person | undefined, name: string): Pick<Card, "sign"> {
+    const identity = person && identities?.get(person.agent.key);
+    const told = identity?.from === "folder" && name.startsWith(`${identity.name} `);
+    return told ? { sign: name.slice(identity.name.length + 1) } : {};
+  }
+
   function build(input: ModelInput): Card[] {
     const known = people(input);
     dueAt = Number.POSITIVE_INFINITY;
@@ -382,6 +393,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
         rig === undefined || input.privacy
           ? {
               name: split?.[1] ?? row.name,
+              ...signOf(person, split?.[1] ?? row.name),
               ...(split?.[2] === undefined ? {} : { time: split[2] }),
             }
           : sent(person as Person, row.name, input.timeZone);
@@ -463,6 +475,23 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   }
 
   /**
+   * `next`, with every card that says what it said before as the very card it was, so that what
+   * draws it need not draw it again.
+   */
+  function kindred(next: Card[]): Card[] {
+    const held = new Map<string, readonly [string, Card]>();
+    const cards = next.map((card) => {
+      const words = JSON.stringify(card);
+      const before = given.get(card.key);
+      const one = before?.[0] === words ? before[1] : card;
+      held.set(card.key, [words, one]);
+      return one;
+    });
+    given = held;
+    return cards;
+  }
+
+  /**
    * Every card there should be, best first. The cards are asked for often, so the same list is
    * given back until the news or a choice has changed, or a held line is due.
    */
@@ -481,7 +510,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       ...input.projects.map((project) => input.connectionOf(project.projectId)),
     ];
     if (!same(from, builtFrom) || input.now >= dueAt) {
-      built = build(input);
+      built = kindred(build(input));
       // Only now: a build that threw is tried again, not answered with the cards of before.
       builtFrom = from;
     }

@@ -12,13 +12,15 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   lutimesSync,
   openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { relayAddress } from "./address.ts";
 import type { PublisherProblem } from "./publisher.ts";
@@ -42,6 +44,8 @@ export interface WatchRecord {
   sent?: { at: string; body: string };
   /** The status of the relay's latest answer. */
   answer?: number;
+  /** Since when the front of the relay has refused this computer. */
+  refusedSince?: string;
   problems: PublisherProblem[];
 }
 
@@ -50,9 +54,11 @@ const PROBLEMS = {
   engine_version: true,
   projection_failed: true,
   relay_unreachable: true,
+  relay_unconfirmed: true,
   relay_refused: true,
   relay_too_fast: true,
   bad_key: true,
+  front_refused: true,
   not_shown: true,
 } satisfies Record<PublisherProblem, true>;
 
@@ -67,9 +73,17 @@ const isInstant = (value: unknown): value is string =>
  * A plain file's text and age, under the checks the key file is read with: this user's, closed to
  * others and no link. Undefined otherwise.
  */
-export function readPlain(path: string, max: number): { text: string; at: number } | undefined {
+export function readPlain(
+  path: string,
+  max: number,
+  platform: string = process.platform,
+  /** Without the check of the home, for `asFound` alone. */
+  unchecked = false,
+): { text: string; at: number } | undefined {
   let fd: number;
   try {
+    // Windows has no O_NOFOLLOW, and a file link there may name a path on the network.
+    if (!lstatSync(path).isFile()) return undefined;
     const noFollow = constants.O_NOFOLLOW ?? 0;
     fd = openSync(path, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
   } catch {
@@ -79,7 +93,12 @@ export function readPlain(path: string, max: number): { text: string; at: number
     const stats = fstatSync(fd);
     const uid = process.getuid?.();
     if (!stats.isFile() || stats.size > max) return undefined;
-    if ((uid !== undefined && stats.uid !== uid) || (stats.mode & 0o077) !== 0) return undefined;
+    if (uid !== undefined && stats.uid !== uid) return undefined;
+    // Windows reports every file as open to all; there the home's access list is checked.
+    if (platform !== "win32" && (stats.mode & 0o077) !== 0) return undefined;
+    if (!unchecked && privateHomeProblem(dirname(path), { platform }) !== undefined) {
+      return undefined;
+    }
     return { text: readFileSync(fd, "utf8"), at: stats.mtimeMs };
   } catch {
     return undefined;
@@ -97,7 +116,7 @@ function parseRecord(text: string): WatchRecord | undefined {
     return undefined;
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const { pid, run, since, relay, engine, sent, answer, problems } = value as Record<
+  const { pid, run, since, relay, engine, sent, answer, refusedSince, problems } = value as Record<
     string,
     unknown
   >;
@@ -114,6 +133,7 @@ function parseRecord(text: string): WatchRecord | undefined {
   if (last !== undefined && !(isInstant(last?.at) && typeof last?.body === "string")) {
     return undefined;
   }
+  if (refusedSince !== undefined && !isInstant(refusedSince)) return undefined;
   return {
     pid,
     run,
@@ -122,6 +142,7 @@ function parseRecord(text: string): WatchRecord | undefined {
     engine,
     ...(last === undefined ? {} : { sent: { at: last.at as string, body: last.body as string } }),
     ...(typeof answer === "number" ? { answer } : {}),
+    ...(refusedSince === undefined ? {} : { refusedSince }),
     problems: problems as PublisherProblem[],
   };
 }
@@ -161,19 +182,40 @@ export function lockHolder(home: string): number | undefined {
   return text !== undefined && /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
 }
 
-/** Whether the process is alive and this user's: the publisher is never another user's. */
-export function ownProcessAlive(pid: number): boolean {
+/**
+ * Whether the process is alive and this user's: the publisher is never another user's. On Windows
+ * even this account's own process may not be signalled, when it runs as administrator, so there
+ * that answer means alive.
+ */
+export function ownProcessAlive(pid: number, platform: string = process.platform): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
 /** Whether a state was touched of late. One dated ahead of the clock was not. */
 export const isFresh = (at: number, now: number = Date.now()): boolean =>
   Math.abs(now - at) < STALE_MS;
+
+/**
+ * The lock's holder and the state as they lie, without the check of the home: `watch off` ends the
+ * sharing before it waits for that, and names nothing it read here unless the check passes.
+ */
+export function asFound(home: string): {
+  holder: number | undefined;
+  record: (WatchRecord & { at: number }) | undefined;
+} {
+  const lock = readPlain(join(home, WATCH_LOCK_FILE), 32, process.platform, true);
+  const state = readPlain(join(home, WATCH_STATE_FILE), MAX_STATE_BYTES, process.platform, true);
+  const record = state === undefined ? undefined : parseRecord(state.text);
+  return {
+    holder: lock === undefined ? undefined : Number(lock.text.trim()),
+    record: record === undefined ? undefined : { ...record, at: (state as { at: number }).at },
+  };
+}
 
 /** The publisher that is sharing now, or undefined. */
 export function sharing(home: string, now: number = Date.now()): WatchRecord | undefined {

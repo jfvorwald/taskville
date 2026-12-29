@@ -54,8 +54,10 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | open | lead | none | e01ee70d | The tool is repaired. The written part comes last in M11 |
 | M11.47 | [A big crowd does not stop the page](https://github.com/jfvorwald/taskville/issues/704) | done | builder | M11.44 | 52d10b31 (what main became with #682) | `pnpm check` 11,212 workspace and 2,289 browser tests. Merged #730 at f16e52da |
 | M11.48 | [A building's name never covers a helper](https://github.com/jfvorwald/taskville/issues/705) | done | builder | none | 5f259c0a | `pnpm check` 11,050 workspace tests, names lay over helpers 98 times before, never now. Merged #721 at 2be95131 |
-| M11.49 | [The new city costs no more work than it has to](https://github.com/jfvorwald/taskville/issues/742) | open | builder | none | f16e52da | On `m11/speed`. Target: at most 1.1 times today's work standing still and 1.3 times moving |
-| M11.50 | [Cards sit near their robot, and a long name keeps one row](https://github.com/jfvorwald/taskville/issues/745) | planned | lead | M11.49 | - | Three small faults of the final pictures |
+| M11.49 | [The new city costs no more work than it has to](https://github.com/jfvorwald/taskville/issues/742) | done | builder | none | f16e52da | `pnpm check` 11,307 workspace tests and all GitHub checks. 2.07 times the old work moving, 1.6 times still: the target is not reached, decision #750. Merged #748 at f98d33e8 |
+| M11.50 | [Cards sit near their robot, and a long name keeps one row](https://github.com/jfvorwald/taskville/issues/745) | done | builder, lead | none | 46dd7318 | All eight GitHub checks and 230 browser tests of cards and lists. Merged #756 at 97f0c8b0 |
+| M11.51 | [Each browser test file has its own storage](https://github.com/jfvorwald/taskville/issues/752) | done | lead | none | 86d670dd | 30 of 30 runs of the group that had failed 11 of 30, and all GitHub checks. Merged #753 at 46dd7318 |
+| M11.52 | [A line reads against any wall and ground](https://github.com/jfvorwald/taskville/issues/757) | done | lead | M11.50 | 97f0c8b0 | All eight GitHub checks; the worst case is 3.07 to 1. Merged #758 at 4c26b7ed |
 
 ## Watch-only live view, local half (M12)
 
@@ -70,9 +72,9 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M12.05 | [Turn sharing on and off, and show that it is on](https://github.com/jfvorwald/taskville/issues/687) | done | builder | none | ce4c8c7a | `pnpm check` 10,998 workspace and 2,223 browser tests. Merged #702 at bbba721a |
 | M12.06 | [The watch page](https://github.com/jfvorwald/taskville/issues/688) | done | builder | none | a28f8e80 | `pnpm check` 11,050 workspace and 2,266 browser tests. Merged #706 at bdbcebee |
 | M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | done | builder, lead | none | 5f259c0a | `pnpm check` 11,050 workspace tests; `pnpm rehearse:watch` 59 checks and 9 browser tests. Merged #708 at eb9708b6. The paper is on #567 |
-| M12.08 | [The publisher reaches a relay over TLS](https://github.com/jfvorwald/taskville/issues/733) | open | builder | none | ffe8d83c | On `m12/tls`. Points of two reviews are left |
+| M12.08 | [The publisher reaches a relay over TLS](https://github.com/jfvorwald/taskville/issues/733) | done | builder | none | ffe8d83c | `pnpm check` 11,383 workspace tests and all GitHub checks. Merged #749 at 8f75cdc8 |
 | M12.09 | [The relay as a Worker, with the page behind the sign-in](https://github.com/jfvorwald/taskville/issues/734) | done | builder, lead | none | 4ffa066f | All ten GitHub checks, 234 relay tests and 9 browser tests. Merged #744 at dcc03d2c |
-| M12.10 | [Sharing comes back after a restart](https://github.com/jfvorwald/taskville/issues/735) | open | lead | M12.08 | - | See the [plan](docs/superpowers/plans/2026-12-28-watch-hosted.md) |
+| M12.10 | [Sharing comes back after a restart](https://github.com/jfvorwald/taskville/issues/735) | open | builder | none | 8f75cdc8 | On `m12/keep`. Points of its second review are left |
 | M12.11 | [The test version, and the proof that strangers are refused](https://github.com/jfvorwald/taskville/issues/736) | open | lead | M12.08 | - | See the [plan](docs/superpowers/plans/2026-12-28-watch-hosted.md) |
 | M12.12 | [The retrospective of M12](https://github.com/jfvorwald/taskville/issues/737) | open | lead | M12.11 | - | See the [plan](docs/superpowers/plans/2026-12-28-watch-hosted.md) |
 
@@ -83,12 +85,14 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | ID | Title | State | Owner | After | Start | Done when |
 | --- | --- | --- | --- | --- | --- | --- |
 | M13.01 | [Measure Tauri 2 and Electron 46](https://github.com/jfvorwald/taskville/issues/711) | done | builder | none | f9e03981 | Electron 46, by the lead: the plan's rule ends in a tie. Merged #724 at 1571f871 |
-| M13.02 | [The engine and the command line on Windows](https://github.com/jfvorwald/taskville/issues/712) | open | builder | none | f9e03981 | Folder rules merged #726 at 2e069d25. The check of private files is on `m13/windows-private-files`; points of its third review are left |
-| M13.03 | [Hooks on Windows](https://github.com/jfvorwald/taskville/issues/713) | open | builder | M13.02 | e50e94f6 (on M13.02) | On `m13/windows-hooks`. Points of its third review and the unit tests on Windows are left |
-| M13.04 | [The app: find or start the engine, pair, show the city](https://github.com/jfvorwald/taskville/issues/714) | open | builder | M13.01 | 71edb449 | On `m13/app`. A new session store is in review |
+| M13.02 | [The engine and the command line on Windows](https://github.com/jfvorwald/taskville/issues/712) | open | builder | M13.04 | 46dd7318 | Folder rules merged #726 at 2e069d25. The check of private files is on `m13/windows-private-files`; four points of the last reviews are left |
+| M13.03 | [Hooks on Windows](https://github.com/jfvorwald/taskville/issues/713) | open | builder | M13.02, M13.04 | 46dd7318 (on M13.02) | On `m13/windows-hooks`. The hook will ask the engine for its proof before it sends a token; three smaller points are left |
+| M13.04 | [The app: find or start the engine, pair, show the city](https://github.com/jfvorwald/taskville/issues/714) | open | builder | M13.01 | 46dd7318 | On `m13/app`, #755. The seventh security review found no High; four small points are left |
 | M13.05 | [Connect a project in the app](https://github.com/jfvorwald/taskville/issues/715) | open | lead | M13.04 | 6ec17bf8 | Command line merged #727 at daa44152, `pnpm check` 11,191 workspace tests. The screen follows M13.04 |
 | M13.06 | [Small window, tray, notifications and opening at login](https://github.com/jfvorwald/taskville/issues/716) | planned | - | M13.04 | - | See the ticket |
 | M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | open | lead | M13.02, M13.03 | ffe8d83c | Reliable Linux checks merged #741 and #746. #740 adds macOS, which passes, and Windows |
 | M13.08 | [Test builds, the proof per system and the paper for G11](https://github.com/jfvorwald/taskville/issues/718) | planned | - | M13.03, 05, 06 | - | See the ticket |
 | M13.09 | [Ctrl-C ends the engine while a page is open](https://github.com/jfvorwald/taskville/issues/720) | done | lead | none | 71edb449 | `pnpm check` 11,076 workspace tests; exit 0 in 0.55 s. Merged #723 at c4959f72 |
 | M13.10 | [Every command sends its token only to the recorded engine](https://github.com/jfvorwald/taskville/issues/738) | open | lead | M13.04 | - | Decision #612, accepted on 28 December |
+| M13.11 | [Long folder names on Windows are taken for secrets](https://github.com/jfvorwald/taskville/issues/754) | open | - | M13.03 | - | See the ticket |
+| M13.12 | [Sharing comes back by itself on Windows](https://github.com/jfvorwald/taskville/issues/759) | open | - | M12.10, M13.02, M13.03 | - | See the ticket |
