@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
-import { type FileHandle, open, readdir } from "node:fs/promises";
+import { type FileHandle, lstat, open, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { ToolEvidence } from "@taskville/adapters/claude-code";
@@ -72,6 +72,8 @@ const OVERLONG = Symbol("overlong");
 async function openRegular(file: string): Promise<FileHandle | undefined> {
   let handle: FileHandle;
   try {
+    // Windows has no O_NOFOLLOW, so the link is looked for first.
+    if ((await lstat(file)).isSymbolicLink()) return undefined;
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
     return undefined;
