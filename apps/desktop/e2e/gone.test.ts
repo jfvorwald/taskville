@@ -1,12 +1,31 @@
 // The process that draws a window dies (M13.16): Chromium ends it, or the system does for want of
 // memory. The real app, with that process killed at each moment that matters.
 import { existsSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { cleanUp, folder, freePort, pairings, record, startApp, until } from "./harness.ts";
+import { homeStore } from "../src/rules/record.ts";
+import {
+  alive,
+  cleanUp,
+  folder,
+  freePort,
+  html,
+  impostor,
+  pairings,
+  record,
+  startApp,
+  suspend,
+  until,
+  writeRecord,
+} from "./harness.ts";
 
-afterAll(cleanUp);
+/** Servers that a test left open because it failed. */
+const servers: Server[] = [];
+afterAll(async () => {
+  for (const server of servers) server.close();
+  await cleanUp();
+});
 
 type App = Awaited<ReturnType<typeof startApp>>;
 
@@ -57,6 +76,7 @@ const noMore = (app: App) =>
 /** An app whose engine cannot start, since something else has its port. */
 async function failedApp() {
   const other = createServer((_request, response) => response.end("something else"));
+  servers.push(other);
   const port = await freePort();
   await new Promise<void>((done) => other.listen(port, "127.0.0.1", done));
   const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
@@ -128,6 +148,157 @@ describe("the process behind a window dies", () => {
     await app.close();
   });
 
+  // Each page without the link says that it holds no session; each one with it dies.
+  it("each time the link is given: that ends too, and counts with the rest", async () => {
+    const port = await freePort();
+    const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
+    await killAt(app, "did-navigate", "#pair=", 1000);
+    const failed = await app.ownPage("failed");
+    expect(await failed.locator("#body").textContent()).toMatch(/stopped working/);
+    // The first, and one of the three loads that followed by themselves: the others had no link.
+    expect(await kills(app)).toBe(2);
+    await noMore(app);
+    await failed.getByRole("button", { name: "Try to start it again" }).click();
+    await app.city(`http://127.0.0.1:${port}`);
+    await app.close();
+  });
+
+  // Agents wait at an engine that is only slow to answer.
+  it("while the engine gives no answer: the engine is not stopped for that", async () => {
+    const { app, home, origin } = await cityApp();
+    const engine = record(home)?.pid as number;
+    const noAnswer = async () => {
+      const goOn = suspend(engine);
+      await kill(app);
+      const problem = await app.ownPage("problem");
+      expect(await problem.locator("#body").textContent()).toMatch(/left running/);
+      expect(alive(engine)).toBe(true);
+      return { goOn, problem };
+    };
+    const first = await noAnswer();
+    first.goOn();
+    await first.problem.getByRole("button", { name: "Try again" }).click();
+    await app.city(origin);
+    expect(record(home)?.pid).toBe(engine);
+
+    // It ends while its city is away: that is said, as it is of a city in front.
+    await noAnswer();
+    process.kill(engine, "SIGKILL");
+    await app.ownPage("stopped");
+    await app.close();
+  });
+
+  it("and its store cannot be cleared: nothing is loaded, and the engine stays", async () => {
+    const { app, home, origin } = await cityApp();
+    const engine = record(home)?.pid;
+    const store = homeStore(home);
+    await app.app.evaluate(({ session }, name) => {
+      const of = session.fromPartition(name) as { clearStorageData?: unknown };
+      of.clearStorageData = () => Promise.reject(new Error("broken"));
+    }, store);
+    await kill(app);
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toContain("Nothing was loaded");
+    await app.app.evaluate(({ session }, name) => {
+      delete (session.fromPartition(name) as { clearStorageData?: unknown }).clearStorageData;
+    }, store);
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await app.city(origin);
+    expect(record(home)?.pid).toBe(engine);
+    await app.close();
+  });
+
+  it("some while it loads and some later: they count together", async () => {
+    const { app, origin } = await cityApp();
+    await killAt(app, "did-finish-load", origin, 2);
+    await kill(app);
+    // The third load is left alone.
+    await until("both loads to be killed", async () => (await kills(app)) === 2);
+    await app.city(origin);
+    await kill(app);
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(/^The page stopped working/);
+    await app.close();
+  });
+
+  // Another program's engine: where its city does not come back, an engine is chosen again.
+  it("and the engine then has no answer either: no way round leads to one more load", async () => {
+    let mark = "paired";
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(html(mark, '<link rel="icon" href="data:,">'));
+      },
+      0,
+      true,
+    );
+    const home = folder("home");
+    writeRecord(home, other.origin);
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    await app.city(other.origin);
+    const loads = () => other.asked.filter((path) => path === "/").length;
+    expect(loads()).toBe(1);
+    await killAt(app, "did-finish-load", other.origin, 2);
+    mark = "network";
+    await kill(app);
+    const problem = await app.ownPage("problem");
+    expect(loads()).toBe(4);
+    mark = "paired";
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await app.city(other.origin);
+    await app.close();
+    await other.close();
+  });
+
+  // The home comes to record the address of a link: its page goes before anything else is shown.
+  it("of every page in place of a link's city: the home's city is shown all the same", async () => {
+    const home = folder("home");
+    const paired = html("paired", '<link rel="icon" href="data:,">');
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(paired);
+      },
+      0,
+      true,
+    );
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    await ask.getByLabel("Pairing link").fill(`${other.origin}/#pair=abc`);
+    await ask.getByLabel("Pairing link").press("Enter");
+    const page = await app.city(other.origin);
+    expect(await app.storeOf()).not.toMatch(/^home-/);
+    // The system's box is stood in for: without a screen there is none.
+    await app.app.evaluate(({ dialog }) => {
+      const boxes: string[] = [];
+      Object.assign(globalThis, { boxes });
+      dialog.showMessageBox = (async (box: Electron.MessageBoxOptions) => {
+        boxes.push(box.message);
+        return { response: 0, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+    });
+    // Electron tells of a load's end first and of the process after it, and promises neither order.
+    await app.app.evaluate(({ BrowserWindow }) => {
+      const { loadFile } = BrowserWindow.prototype;
+      BrowserWindow.prototype.loadFile = function (...given) {
+        const late = () => new Promise<void>((done) => setTimeout(done, 300));
+        return loadFile.apply(this, given).finally(late);
+      };
+    });
+    await killAt(app, "did-navigate", "state=looking", 1000);
+    writeRecord(home, other.origin);
+    await page.evaluate(() => void fetch("/after").catch(() => {}));
+    await until("the city from the home's store", async () =>
+      /^home-/.test((await app.storeOf()) ?? ""),
+    );
+    expect(await kills(app)).toBe(4);
+    expect(
+      await app.app.evaluate(() => (globalThis as never as { boxes: string[] }).boxes),
+    ).toEqual(["Taskville's window stopped working several times in a row."]);
+    await app.close();
+    await other.close();
+  });
+
   it("again and again: the city is not loaded without end, and the app says so", async () => {
     const { app, home, origin } = await cityApp();
     const engine = record(home)?.pid;
@@ -135,15 +306,13 @@ describe("the process behind a window dies", () => {
     await kill(app);
     const problem = await app.ownPage("problem");
     expect(await problem.locator("#body").textContent()).toMatch(/^The page stopped working/);
-    const tries = await kills(app);
-    expect(tries).toBeGreaterThan(0);
-    expect(tries).toBeLessThan(10);
+    expect(await kills(app)).toBe(3);
     await new Promise((done) => setTimeout(done, 1500));
-    expect(await kills(app)).toBe(tries);
-    expect(record(home)?.pid).toBe(engine);
+    expect(await kills(app)).toBe(3);
     await noMore(app);
     await problem.getByRole("button", { name: "Try again" }).click();
     await app.city(origin);
+    expect(record(home)?.pid).toBe(engine);
     await app.close();
   });
 
