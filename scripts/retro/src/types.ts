@@ -58,8 +58,11 @@ export type Snapshot = {
   milestone: MilestoneRecord;
   issues: IssueRecord[];
   pulls: PullRecord[];
-  /** Board fields keyed by issue number (as a string, since this is JSON). */
-  board: Record<string, BoardFields>;
+  /**
+   * Board fields keyed by issue number (as a string, since this is JSON). Absent where the sign-in
+   * may not read the board.
+   */
+  board?: Record<string, BoardFields>;
   runs: RunRecord[];
   /** `docs/tasks/<KEY>.md` contents keyed by ticket key, for tickets that have one. */
   taskReports: Record<string, string>;
