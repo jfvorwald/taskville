@@ -405,6 +405,8 @@ it("draws a request's line 3 to 1 against the ground in every theme, by day and 
     WAIT,
   );
   await document.fonts.ready;
+  // The cards come before their lines.
+  await vi.waitFor(() => requestLines(["asker-1"]), WAIT);
   const found: string[] = [];
   for (const theme of THEMES) {
     for (const mode of MODES) {
