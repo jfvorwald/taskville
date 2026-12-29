@@ -33,4 +33,5 @@ Each check, with its fix:
 - **Port in use.** Use `taskville start --port <N>` with a free port, and open that port's URL.
 - **An agent does not show up.** Confirm `taskville doctor` passes, that the repository is in a project, and that the session started after the hooks were installed.
 - **Prompts do not appear in the city.** Check the `hooks` and `engine` checks. Without a paired browser, Taskville shows the agent as needing you but cannot answer it; use the terminal.
+- **Cancelling a computer that shares to a hosted relay.** Cancel its rig key at the relay first, and its pass once it has stopped. A cancelled key stops it at once. A cancelled pass only slows it, to one try every 5 minutes.
 - **Something else.** Run `taskville doctor --json` and include its output in an issue.

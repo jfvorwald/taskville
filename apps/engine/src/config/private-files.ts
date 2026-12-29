@@ -627,7 +627,10 @@ export function shareProblem(
   platform: string = process.platform,
 ): string | undefined {
   if (platform !== "win32") return undefined;
-  return passedThrough(home).share ? onNetwork(home) : undefined;
+  // Walked as Windows reads it: `..` is taken out, and either slash parts the names, before a
+  // link is followed. A share's own name is left as it is.
+  const way = SHARE.test(home) ? home : resolve(home);
+  return passedThrough(way).share ? onNetwork(home) : undefined;
 }
 
 /** The home as Taskville uses it: on Windows the real folder behind any link above it. */
@@ -646,8 +649,9 @@ function whereToCheck(
   home: string,
   options: PrivateOptions,
 ): { folder: string } | { problem: string } {
-  // Nothing is looked up or made on a share.
-  if (SHARE.test(home)) return { problem: onNetwork(home) };
+  // Nothing is looked up or made on a share, named by the home or by a link on the way to it.
+  const away = shareProblem(home, "win32");
+  if (away !== undefined) return { problem: away };
   const given = resolve(home);
   const at = reached(given, options.realpath);
   if ("broken" in at) return { problem: leadsNowhere(at.broken) };

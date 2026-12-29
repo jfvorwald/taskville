@@ -18,8 +18,27 @@ import { freePort, startServe, tempDir } from "../helpers.ts";
 
 export const rigKey = (): string => `tvw_${randomBytes(32).toString("base64url")}`;
 
-export function putKey(home: string, key: string): void {
-  writeFileSync(join(home, "watch-key"), `${key}\n`, { mode: 0o600 });
+/**
+ * The spellings a secret could take in debug output: as it is, in hex with and without spaces,
+ * and in base64 where it starts at any of the three places a group of characters can.
+ */
+export function spellings(secret: string): string[] {
+  const middle = secret.slice(4, 24);
+  const hex = Buffer.from(middle).toString("hex");
+  const base64 = [0, 1, 2].map((at) => Buffer.from(middle.slice(at, at + 12)).toString("base64"));
+  return [middle, hex, (hex.match(/../g) as string[]).join(" "), ...base64];
+}
+
+/** A pass for machines as the edge in front of a hosted relay gives one, invented. */
+export function machinePass() {
+  const id = `${randomBytes(16).toString("hex")}.access`;
+  return { id, secret: randomBytes(32).toString("hex") };
+}
+
+/** The key file, with the relay it was given for where that is said. */
+export function putKey(home: string, key: string, address?: string): void {
+  const lines = address === undefined ? key : `${key}\n${address}`;
+  writeFileSync(join(home, "watch-key"), `${lines}\n`, { mode: 0o600 });
 }
 
 /** `serve` on a free port, taking another where something else got there first. */

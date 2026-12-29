@@ -1,3 +1,5 @@
+import type { RefCallback } from "react";
+import type { Measured } from "./frame.ts";
 import type { Asker } from "./marks.ts";
 import { markPlaces } from "./marks.ts";
 import styles from "./miniature.module.css";
@@ -8,10 +10,18 @@ import type { Person } from "./reserved.ts";
 
 const UNPLACED = { visibility: "hidden" } as const;
 
-export function Marks({ asking }: { asking: readonly Asker[] }) {
+export function Marks({
+  asking,
+  watch,
+}: {
+  asking: readonly Asker[];
+  /** Told of each number, so that one that changes its size is measured again. */
+  watch: RefCallback<HTMLElement>;
+}) {
   return asking.map(({ agentId, number }) => (
     <span
       key={agentId}
+      ref={watch}
       className={styles.askMark}
       style={UNPLACED}
       aria-hidden="true"
@@ -23,19 +33,27 @@ export function Marks({ asking }: { asking: readonly Asker[] }) {
   ));
 }
 
-/** Puts each number drawn in `layer` by its robot, and says what each takes of the screen. */
+/**
+ * Puts each number drawn in `layer` by its robot, and says what each takes of the screen. Their
+ * size is read once and kept in `held` while the numbers and nothing beside them change.
+ */
 export function writeMarks(
   layer: Element,
   asking: readonly Asker[],
   people: ReadonlyMap<string, Person>,
   view: { readonly width: number; readonly height: number },
+  held: Measured,
 ): ReturnType<typeof markPlaces> {
   const drawn = [...layer.querySelectorAll<HTMLElement>("[data-mark]")];
-  const size = {
-    width: Math.max(0, ...drawn.map((mark) => mark.offsetWidth)),
-    height: Math.max(0, ...drawn.map((mark) => mark.offsetHeight)),
-  };
-  const places = markPlaces(people, asking, size, view);
+  const of = drawn.map((mark) => mark.textContent).join();
+  if (held.mark?.of !== of) {
+    held.mark = {
+      of,
+      width: Math.max(0, ...drawn.map((mark) => mark.offsetWidth)),
+      height: Math.max(0, ...drawn.map((mark) => mark.offsetHeight)),
+    };
+  }
+  const places = markPlaces(people, asking, held.mark, view);
   for (const mark of drawn) {
     const at = places.get(mark.dataset.mark as string);
     mark.style.visibility = at === undefined ? "hidden" : "visible";

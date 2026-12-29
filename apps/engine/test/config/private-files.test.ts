@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadOrCreateToken } from "../../src/auth/token-file.ts";
 import { loadConfig } from "../../src/config/config.ts";
 import { ensureHome, resolveHome } from "../../src/config/home.ts";
@@ -21,11 +21,30 @@ import {
   type RunPowerShell,
   shareProblem,
   untrustedWay,
+  usedHome,
 } from "../../src/config/private-files.ts";
 
 // M13.02, decision #710 (D2): on Windows only this account, the system and administrators may
 // open the Taskville folder and what is in it. The platform and PowerShell are passed in, so the
 // rule is tested everywhere; the last group asks Windows itself.
+
+// Which paths were looked up or opened, by the code under test and by the tests.
+const seen = vi.hoisted(() => ({ looked: [] as string[], opened: [] as string[] }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const noted = <F extends (...args: never[]) => unknown>(to: string[], call: F) =>
+    ((...args: Parameters<F>) => {
+      to.push(String(args[0]));
+      return call(...args);
+    }) as F;
+  return {
+    ...fs,
+    existsSync: noted(seen.looked, fs.existsSync),
+    lstatSync: noted(seen.looked, fs.lstatSync),
+    statSync: noted(seen.looked, fs.statSync),
+    openSync: noted(seen.opened, fs.openSync),
+  };
+});
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -486,6 +505,29 @@ describe.runIf(process.platform !== "win32")("a link above the home, on Windows"
     expect(asked).toEqual([]);
   });
 
+  it("that names a share: nothing beyond the link is looked up", () => {
+    const dir = temp();
+    const link = join(dir, "link");
+    symlinkSync("//nas/share", link);
+    const asked: Record<string, string>[] = [];
+    const run = answering(listing({}), asked);
+    // The second is the same place: Windows takes `..` out of a path before it follows a link.
+    for (const home of [join(link, "home"), `${dir}/missing/../link/home`]) {
+      seen.looked.length = 0;
+      for (const check of [privateHomeProblem, openPrivateHome, presentHomeProblem, untrustedWay]) {
+        const problem = check(home, { platform: "win32", run });
+        expect(problem, `${check.name} ${home}`).toContain("is on a network drive");
+      }
+      expect(shareProblem(home, "win32"), home).toContain("is on a network drive");
+      expect(usedHome(home, "win32"), home).toBe(home);
+      expect(
+        seen.looked.filter((path) => path.startsWith(`${link}/`)),
+        home,
+      ).toEqual([]);
+    }
+    expect(asked).toEqual([]);
+  });
+
   it("whose target is gone is refused", () => {
     const { real, link } = linked();
     rmSync(real, { recursive: true });
@@ -509,8 +551,11 @@ describe.runIf(process.platform !== "win32")("without the tool that checks", () 
     expect(existsSync(join(home, "token"))).toBe(false);
   });
 
-  it("needs no check where there is no config file", () => {
-    expect(loadConfig({ home: temp(), platform: "win32" }).config.port).toBe(4807);
+  it("needs no check where there is no config file, and opens nothing", () => {
+    const home = temp();
+    seen.opened.length = 0;
+    expect(loadConfig({ home, platform: "win32" }).config.port).toBe(4807);
+    expect(seen.opened).toEqual([]);
   });
 });
 
@@ -693,4 +738,21 @@ describe("a home on a share", () => {
   it("is not a folder of this computer", () => {
     expect(shareProblem(temp(), "win32")).toBeUndefined();
   });
+
+  // Needs the right to make a symlink, which a build machine has.
+  it.runIf(process.platform === "win32")(
+    "is told through a link, however the path is written, and not looked up",
+    () => {
+      const dir = temp();
+      const link = join(dir, "link");
+      symlinkSync("\\\\127.0.0.1\\tv-nowhere", link, "dir");
+      for (const home of [join(link, "home"), `${link.replaceAll("\\", "/")}/home`]) {
+        seen.looked.length = 0;
+        expect(shareProblem(home, "win32"), home).toContain("is on a network drive");
+        expect(privateHomeProblem(home), home).toContain("is on a network drive");
+        const beyond = seen.looked.filter((path) => /[\\/]link[\\/]home/.test(path));
+        expect(beyond, home).toEqual([]);
+      }
+    },
+  );
 });

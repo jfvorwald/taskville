@@ -26,11 +26,11 @@ async function rig() {
   cleanup.push(() => relay.close());
 
   /** `watch on` with a terminal for its output, and for its input unless `from` names another. */
-  function on(from = "") {
+  function on(from = "", env: Record<string, string> = {}) {
     const command = [process.execPath, MAIN, "watch", "on", "--relay", relay.url];
     const quoted = [...command, "--home", engine.home].map((word) => `'${word}'`).join(" ");
     const child = spawn("script", ["-qfec", `exec ${quoted}${from}`, "/dev/null"], {
-      env: { PATH: process.env.PATH, SHELL: "/bin/sh" },
+      env: { PATH: process.env.PATH, SHELL: "/bin/sh", ...env },
       stdio: ["pipe", "pipe", "pipe"],
     });
     cleanup.push(() => child.kill("SIGKILL"));
@@ -78,6 +78,16 @@ describe.runIf(SCRIPT)("watch on at a terminal", { timeout: 90_000 }, () => {
     expect(running.shown()).not.toContain(key.slice(4, 20));
     process.kill(running.pid(), "SIGTERM");
     expect(await running.ended).toBe(0);
+  });
+
+  it("asks nothing at all where NODE_DEBUG is set and a key would be needed", async () => {
+    const at = await rig();
+    const running = at.on("", { NODE_DEBUG: "stream" });
+    expect(await running.ended).toBe(5);
+    expect(running.shown()).toContain("NODE_DEBUG is set");
+    // Not the yes or no question either: nothing is read from the terminal.
+    expect(running.shown()).not.toMatch(/\[y\/N\]|Rig key for/);
+    expect(at.relay.received).toEqual([]);
   });
 
   it.each(["yes or no", "the key"])("ends at SIGTERM while it asks for %s", async (question) => {

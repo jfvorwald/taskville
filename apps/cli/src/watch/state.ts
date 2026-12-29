@@ -44,6 +44,8 @@ export interface WatchRecord {
   sent?: { at: string; body: string };
   /** The status of the relay's latest answer. */
   answer?: number;
+  /** Since when the front of the relay has refused this computer. */
+  refusedSince?: string;
   problems: PublisherProblem[];
 }
 
@@ -52,9 +54,11 @@ const PROBLEMS = {
   engine_version: true,
   projection_failed: true,
   relay_unreachable: true,
+  relay_unconfirmed: true,
   relay_refused: true,
   relay_too_fast: true,
   bad_key: true,
+  front_refused: true,
   not_shown: true,
 } satisfies Record<PublisherProblem, true>;
 
@@ -112,7 +116,7 @@ function parseRecord(text: string): WatchRecord | undefined {
     return undefined;
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const { pid, run, since, relay, engine, sent, answer, problems } = value as Record<
+  const { pid, run, since, relay, engine, sent, answer, refusedSince, problems } = value as Record<
     string,
     unknown
   >;
@@ -129,6 +133,7 @@ function parseRecord(text: string): WatchRecord | undefined {
   if (last !== undefined && !(isInstant(last?.at) && typeof last?.body === "string")) {
     return undefined;
   }
+  if (refusedSince !== undefined && !isInstant(refusedSince)) return undefined;
   return {
     pid,
     run,
@@ -137,6 +142,7 @@ function parseRecord(text: string): WatchRecord | undefined {
     engine,
     ...(last === undefined ? {} : { sent: { at: last.at as string, body: last.body as string } }),
     ...(typeof answer === "number" ? { answer } : {}),
+    ...(refusedSince === undefined ? {} : { refusedSince }),
     problems: problems as PublisherProblem[],
   };
 }
