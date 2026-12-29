@@ -8,7 +8,7 @@ import { cli, freePort, startServe, tempDir } from "./helpers.ts";
 // the first two groups run everywhere against a real engine.
 
 const dirs: { remove: () => void }[] = [];
-const engineHome = tempDir("taskville-winpaths-");
+const engineHome = tempDir("tv-winpaths-");
 dirs.push(engineHome);
 let serve: Awaited<ReturnType<typeof startServe>>;
 let url = "";
@@ -97,7 +97,7 @@ describe("doctor on Windows", () => {
 
 describe.runIf(process.platform === "win32")("init on Windows", () => {
   it("knows a project that was added with the letters in another case", async () => {
-    const dir = tempDir("taskville-winpaths-init-");
+    const dir = tempDir("tv-init-");
     dirs.push(dir);
     const repo = join(realpathSync(dir.path), "Repo");
     mkdirSync(repo);
