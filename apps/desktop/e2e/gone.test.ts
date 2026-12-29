@@ -194,6 +194,35 @@ describe("the process behind a window dies", () => {
     await app.close();
   });
 
+  // Another program's engine: where its city does not come back, an engine is chosen again.
+  it("and the engine then has no answer either: no way round leads to one more load", async () => {
+    let mark = "paired";
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(html(mark, '<link rel="icon" href="data:,">'));
+      },
+      0,
+      true,
+    );
+    const home = folder("home");
+    writeRecord(home, other.origin);
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    await app.city(other.origin);
+    const loads = () => other.asked.filter((path) => path === "/").length;
+    expect(loads()).toBe(1);
+    await killAt(app, "did-finish-load", other.origin, 2);
+    mark = "network";
+    await kill(app);
+    const problem = await app.ownPage("problem");
+    expect(loads()).toBe(4);
+    mark = "paired";
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await app.city(other.origin);
+    await app.close();
+    await other.close();
+  });
+
   // The home comes to record the address of a link: its page goes before anything else is shown.
   it("of every page in place of a link's city: the home's city is shown all the same", async () => {
     const home = folder("home");

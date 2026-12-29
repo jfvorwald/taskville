@@ -294,18 +294,20 @@ function leavePage(): void {
   if (left !== shown && left?.isDestroyed() === false) left.destroy();
 }
 
-/** One count for every load of a city that nobody asked for. */
+/**
+ * A city's process has died since the person last asked for one. From then on every load of a city
+ * counts, whatever leads to it: `loadOnce` is the one place that all of them go through.
+ */
+let cityDied = false;
 const cityAgain = createLosses();
 
 /** Loads the engine's page in `store`, with the link if one is given, and shows it if paired. */
 async function showCity(at: string, store: string, link?: string): Promise<PageState> {
   let state = await loadOnce(at, store, link);
-  while (state === "lost" && cityAgain()) {
+  for (let left = 3; state === "lost" && left > 0; left--) {
     state = await loadOnce(at, store);
     // The code may have been used before the page was lost: then the page is paired by now.
-    if (state === "unpaired" && link !== undefined) {
-      state = cityAgain() ? await loadOnce(at, store, link) : "lost";
-    }
+    if (state === "unpaired" && link !== undefined) state = await loadOnce(at, store, link);
   }
   return state;
 }
@@ -313,8 +315,8 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
 /** The process of the city in front died: it is loaded again. */
 async function cityLost(window: BrowserWindow, city: City): Promise<void> {
   if (window !== shown || quitting) return;
-  if (cityAgain()) return cityBack(city);
-  await showPage({ state: "problem", message: whyNotPaired("lost"), city });
+  cityDied = true;
+  await cityBack(city);
 }
 
 /**
@@ -338,6 +340,7 @@ async function cityBack(city: City): Promise<void> {
 const lostCity = () => (saying.state === "problem" ? saying.city : undefined);
 
 async function loadOnce(at: string, store: string, link?: string): Promise<PageState> {
+  if (cityDied && !cityAgain()) return "lost";
   const before = origin;
   origin = at;
   const window = createCityWindow(at, store, windowOptions());
@@ -362,6 +365,7 @@ async function loadOnce(at: string, store: string, link?: string): Promise<PageS
   } else {
     window.destroy();
     origin = before;
+    if (state === "lost") cityDied = true;
   }
   return state;
 }
@@ -719,10 +723,17 @@ function start(): void {
     [...linkPages.values()].some((page) => page.at === origin) ? origin : "";
   lockCitySession(linkStore, linkOrigin, linkAllows, refused);
   servePage({
-    link: (given) => queued(() => useLink(given)),
+    link: (given) =>
+      queued(() => {
+        cityDied = false;
+        return useLink(given);
+      }),
     retry: () => {
       const city = lostCity();
-      void queued(() => (city === undefined ? decide() : orSay(() => cityBack(city))));
+      void queued(() => {
+        cityDied = false;
+        return city === undefined ? decide() : orSay(() => cityBack(city));
+      });
     },
   });
   void queued(decide);
