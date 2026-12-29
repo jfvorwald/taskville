@@ -105,8 +105,11 @@ interface Asked {
   values: Values;
 }
 
-/** A word that would not be pasted as it reads: no command that holds it is printed. */
-class Unpasteable extends Error {}
+/** A way on: what introduces it, and the words of its commands. */
+interface WayOn {
+  lead: string;
+  commands: string[][];
+}
 
 /** A flag and its value, as one word where the value alone would be read as a flag. */
 const flag = (name: string, value: string): string[] =>
@@ -122,44 +125,52 @@ const BOTH_SHELLS = /^[\p{L}\p{N}\p{M} ._:@+=,~#'()[\]{}\\/-]*$/u;
 export const windowsWord = (word: string): string =>
   /^[A-Za-z0-9+=:.\\/_-]+$/.test(word) ? word : `"${word.replace(/\\+$/, "$&$&")}"`;
 
-/** A command on a line of its own, as it can be pasted. */
-function command({ io, values }: Asked, words: string[]): string {
+/**
+ * `why`, and under it each way on with its commands, each on a line of its own as it can be pasted.
+ * A way with a word that would not be pasted as it reads is left out.
+ */
+function withWays({ io, values }: Asked, why: string, ways: (WayOn | undefined)[]): string {
   const windows = (io.platform ?? process.platform) === "win32";
   const given = (["home", "url"] as const).flatMap((name) => {
     const value = values[name];
     return typeof value === "string" ? flag(name, value) : [];
   });
-  const all = [...words, ...given];
-  // The last such word: a folder's path, which says more than the name made from it.
-  const odd = all.findLast(
-    (word) => visible(word) !== word || (windows && !BOTH_SHELLS.test(word)),
-  );
-  if (odd !== undefined) throw new Unpasteable(odd);
-  return `  taskville ${all.map(windows ? windowsWord : shellWord).join(" ")}`;
-}
-
-/** The message, or where a command in it cannot be pasted safely, `why` and no command. */
-async function withCommands(why: string, message: () => Promise<string>): Promise<string> {
-  try {
-    return await message();
-  } catch (error) {
-    if (!(error instanceof Unpasteable)) throw error;
-    return `${why} The name ${visible(error.message)} holds a character that cannot be pasted safely, so no command is printed.`;
+  const isOdd = (word: string) => visible(word) !== word || (windows && !BOTH_SHELLS.test(word));
+  const shown: string[] = [];
+  let odd: string | undefined;
+  for (const { lead, commands } of ways.filter((way) => way !== undefined)) {
+    const all = commands.map((words) => [...words, ...given]);
+    // The last such word: a folder's path, which says more than the name made from it.
+    const found = all.flat().findLast(isOdd);
+    odd ??= found;
+    if (found !== undefined) continue;
+    const said = shown.length > 0 ? `Or ${lead}` : lead.charAt(0).toUpperCase() + lead.slice(1);
+    const lines = all.map(
+      (words) => `  taskville ${words.map(windows ? windowsWord : shellWord).join(" ")}`,
+    );
+    shown.push([said, ...lines].join("\n"));
   }
+  if (shown.length > 0) return `${why} ${shown.join("\n")}`;
+  if (odd === undefined) return why;
+  return `${why} The name ${visible(odd)} holds a character that cannot be pasted safely, so no command is printed.`;
 }
 
-const importing = (asked: Asked, projectId: string, root: string): string =>
-  command(asked, ["import", asked.kind, ...flag("project", projectId), ...flag("root", root)]);
+const importing = ({ kind }: Asked, projectId: string, root: string): string[] => [
+  "import",
+  kind,
+  ...flag("project", projectId),
+  ...flag("root", root),
+];
 
 /**
- * The two commands that make a project of its own for `folder` and import it, or why none can be
- * made. No command changes a project's roots, so that is the way for a folder no project has.
+ * Makes a project of its own for `folder` and imports it, or says why none can be made. No command
+ * changes a project's roots, so that is the way for a folder no project has.
  */
 async function itsOwn(
   asked: Asked,
   projects: Projects,
   folder: string,
-): Promise<{ commands: string } | { not: string }> {
+): Promise<WayOn | { not: string }> {
   const none = asked.kind === "git" ? await noHistory(folder) : undefined;
   if (none !== undefined) return { not: none };
   const name = basename(folder).trim().slice(0, 100) || "project";
@@ -169,10 +180,11 @@ async function itsOwn(
   if (unfit !== undefined) return { not: `${unfit}, so no project can be made for it.` };
   const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
   const add = ["project", "add", ...flag("name", name), ...flag("id", id), ...flag("root", folder)];
-  return { commands: `${command(asked, add)}\n${importing(asked, id, folder)}` };
+  return {
+    lead: "give that folder a project of its own, then import it:",
+    commands: [add, importing(asked, id, folder)],
+  };
 }
-
-const OWN = "that folder a project of its own, then import it:";
 
 /**
  * Why the engine takes `root` for no root of the project, and what does work. `whole` is what
@@ -195,9 +207,14 @@ async function otherRoot(
     return undefined;
   };
   const first = await firstOffered(projects.find((p) => p.id === projectId)?.roots ?? []);
-  const has =
-    first === undefined ? "" : ` Import a root that it has:\n${importing(asked, projectId, first)}`;
-  if (!isFolder(root)) return `There is no folder at ${visible(root)}.${has}`;
+  const has: WayOn | undefined =
+    first === undefined
+      ? undefined
+      : {
+          lead: `import a root of ${named}:`,
+          commands: [importing(asked, projectId, first)],
+        };
+  if (!isFolder(root)) return withWays(asked, `There is no folder at ${visible(root)}.`, [has]);
   const isRoot = (at: { root: string } | undefined) =>
     at !== undefined && real(at.root) === real(root);
   const own = locate(projects, root, projectId).best;
@@ -218,21 +235,25 @@ async function otherRoot(
     const what = same
       ? `is a root of ${of}`
       : `lies inside ${visible(found.root)}, a root of ${of}, and only a whole root is imported`;
+    const why = `${visible(root)} ${what}.`;
     const none = asked.kind === "git" ? await noHistory(found.root) : undefined;
     if (none !== undefined) {
-      const why = `${visible(root)} ${what}. ${none}`;
       // A repository inside a plain folder has a history of its own.
       const made = same ? undefined : await itsOwn(asked, projects, whole);
-      return made === undefined || "not" in made ? why : `${why} Give ${OWN}\n${made.commands}`;
+      const own = made === undefined || "not" in made ? undefined : made;
+      return withWays(asked, `${why} ${none}`, [own, has]);
     }
-    return `${visible(root)} ${what}:\n${importing(asked, found.projectId, found.root)}`;
+    const there = {
+      lead: same ? "import it there:" : "import that root:",
+      commands: [importing(asked, found.projectId, found.root)],
+    };
+    return withWays(asked, why, [there]);
   }
   const why = `${visible(root)} is not a root of ${named}, and no command changes a project's roots.`;
   const made = await itsOwn(asked, projects, whole);
-  if ("not" in made) return `${why} ${made.not}${has}`;
-  return has === ""
-    ? `${why} Give ${OWN}\n${made.commands}`
-    : `${why}${has}\nOr give ${OWN}\n${made.commands}`;
+  return "not" in made
+    ? withWays(asked, `${why} ${made.not}`, [has])
+    : withWays(asked, why, [has, made]);
 }
 
 /** Waits `ms`, or until the signal aborts; the abort listener never outlives the timer. */
@@ -317,25 +338,26 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
           `Unknown project "${visible(flagProject)}"; see \`taskville project list\``,
         );
       }
-      const why = `No project root contains ${visible(flagRoot ?? io.cwd)}.`;
+      const at = flagRoot ?? io.cwd;
       // One that was named, or a repository's: any folder a command is typed in could be the home.
-      const folder = flagRoot ?? (await repositoryTop(io.cwd));
-      const elsewhere =
-        flagProject === undefined ? undefined : locate(projects, flagRoot ?? io.cwd).best;
-      const message = await withCommands(why, async () => {
-        // The named project has no root at all, and another has this folder.
-        if (flagProject !== undefined && elsewhere !== undefined) {
-          return otherRoot(asked, projects, flagProject, flagRoot ?? io.cwd, folder);
-        }
-        const made =
-          folder !== undefined && isFolder(folder)
-            ? await itsOwn(asked, projects, folder)
-            : {
-                not: "Pass --project <id> and --root <path>, as `taskville project list` shows them.",
-              };
-        return "not" in made ? `${why} ${made.not}` : `${why} Give ${OWN}\n${made.commands}`;
-      });
-      throw new CliError(EXIT.failure, message);
+      // Git looks where a `.git` file points, on Windows also on another computer. It is started
+      // only where a history was asked for.
+      const folder = flagRoot ?? (kind === "git" ? await repositoryTop(io.cwd) : undefined);
+      // The named project has no root at all, and another has this folder.
+      if (flagProject !== undefined && locate(projects, at).best !== undefined) {
+        throw new CliError(EXIT.failure, await otherRoot(asked, projects, flagProject, at, folder));
+      }
+      const why = `No project root contains ${visible(at)}.`;
+      const made =
+        folder !== undefined && isFolder(folder)
+          ? await itsOwn(asked, projects, folder)
+          : {
+              not: "Pass --project <id> and --root <path>, as `taskville project list` shows them.",
+            };
+      throw new CliError(
+        EXIT.failure,
+        "not" in made ? `${why} ${made.not}` : withWays(asked, why, [made]),
+      );
     }
     projectId ??= found.projectId;
     root ??= found.root;
@@ -357,9 +379,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
         : undefined;
     if (code === "root_not_configured") {
       const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
-      const asRoot = `The engine takes ${visible(root)} for no root of the project "${visible(projectId)}".`;
-      const message = await withCommands(asRoot, () => otherRoot(asked, projects, projectId, root));
-      throw new CliError(EXIT.failure, message);
+      throw new CliError(EXIT.failure, await otherRoot(asked, projects, projectId, root));
     }
     const refusal = code === undefined ? undefined : REFUSALS.get(code);
     if (refusal === undefined) throw error;

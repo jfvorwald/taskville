@@ -4,8 +4,14 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runImportGit } from "@taskville/engine/src/importers/git/run.ts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
+
+vi.mock("@taskville/engine/src/importers/git/run.ts", async (original) => {
+  const run = await original<typeof import("@taskville/engine/src/importers/git/run.ts")>();
+  return { ...run, runImportGit: vi.fn(run.runImportGit) };
+});
 
 const dir = realTempDir("tv-import-remedy-");
 const home = join(dir.path, "home");
@@ -204,8 +210,15 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     ["a mark that turns the text round", "odd\u202ename"],
   ])("prints no command for a folder whose name holds %s", async (_, name) => {
     const odd = repository(name);
+    // One that has nothing odd in it is printed all the same.
+    const named = await run(["import", "git", "--project", "configured", "--root", odd]);
+    expect(commands(named.stderr)).toEqual([
+      `taskville import git --project configured --root ${configured}`,
+    ]);
+    expect(named.stderr).not.toMatch(/[\p{Cf}\p{Zl}\p{Zp}]/u);
+    await rootless(`no-root-${Buffer.from(name).toString("hex").slice(0, 24)}`);
     for (const [argv, cwd] of [
-      [["import", "git", "--project", "configured", "--root", odd], nowhere],
+      [["import", "git", "--root", odd], nowhere],
       [["import", "git"], odd],
     ] as const) {
       const refused = await run([...argv], cwd);
@@ -245,7 +258,8 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(await follow(`  ${commands(refused.stderr)[0]}`)).toHaveLength(1);
 
     const none = await run(["import", "git", "--project", "one", "--root", other]);
-    expect(none.stderr).not.toContain("Import a root that it has");
+    expect(refused.stderr).toContain("Import a root of the project");
+    expect(none.stderr).not.toContain("Import a root of the project");
     expect(none.stderr).not.toContain(one);
   });
 
@@ -309,6 +323,37 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
       expect(refused.stderr).toContain("holds a character that cannot be pasted safely");
     },
   );
+
+  it("on Windows keeps the command for the folder's own project where another's name is odd", async () => {
+    const add = (id: string, root: string) =>
+      run(["project", "add", "--id", id, "--name", id, "--root", root]);
+    expect((await add("odd-root", repository("this & that"))).code).toBe(0);
+    const owned = repository("plainly-named");
+    expect((await add("plainly", owned)).code).toBe(0);
+    const refused = await cli(
+      ["import", "git", "--project", "odd-root", "--root", owned, "--home", home],
+      { cwd: nowhere, platform: "win32" },
+    );
+    expect(commands(refused.stderr)).toEqual([
+      `taskville import git --project plainly --root ${owned} --home ${home}`,
+    ]);
+  });
+
+  // A `.git` file names a folder, on Windows maybe one on another computer, and Git looks there.
+  it("starts no Git for transcripts, whatever the folder holds", async () => {
+    const loose = repository("loose-too");
+    vi.mocked(runImportGit).mockClear();
+    const refused = await run(["import", "transcripts"], loose);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("Pass --project <id> and --root <path>");
+    expect(commands(refused.stderr)).toEqual([]);
+    const named = await run(["import", "transcripts", "--root", loose]);
+    expect(commands(named.stderr)).toHaveLength(2);
+    expect(runImportGit).not.toHaveBeenCalled();
+    // The spy sees it where it is asked.
+    await run(["import", "git"], loose);
+    expect(runImportGit).toHaveBeenCalled();
+  });
 
   it("takes for a repository what Git does", { timeout: 20_000 }, async () => {
     const asking = (root: string) =>
@@ -421,7 +466,7 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     const mixed = await asking("git", "mixed", other);
     expect(commands(mixed.stderr)[0]).toBe(`taskville import git --project mixed --root ${stays}`);
     const none = await asking("git", "bare", other);
-    expect(none.stderr).not.toContain("Import a root that it has");
+    expect(none.stderr).not.toContain("Import a root of the project");
     expect(commands(none.stderr).join("\n")).not.toContain("--project bare");
     // Nor the root above a folder.
     const inside = await asking("git", "bare", join(bare, "inside"));
@@ -441,6 +486,13 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(commands((await asking("git", "bare", join(owned, "inside"))).stderr)).toEqual([
       `taskville import git --project owner --root ${owned}`,
     ]);
+    // Where neither has one, a root of the named project that has.
+    const fallback = await asking("git", "mixed", join(plain, "inside"));
+    expect(fallback.stderr).toContain(`${plain} is in no Git repository`);
+    expect(commands(fallback.stderr)).toEqual([
+      `taskville import git --project mixed --root ${stays}`,
+    ]);
+    await follow(fallback.stderr);
     // Transcripts need none.
     const transcripts = await asking("transcripts", "bare", join(bare, "inside"));
     expect(commands(transcripts.stderr)).toEqual([
