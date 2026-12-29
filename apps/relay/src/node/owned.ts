@@ -64,9 +64,10 @@ export function readOwn(
 
 /**
  * Folders whose macOS access list was read and lets nobody else in. Every sign-in comes through
- * `ownFolder`, and reading a list starts a program, so a clean one is read once in a run.
+ * `ownFolder`, and reading a list starts a program, so a clean one is read once in a run. By the
+ * folder itself, not its path alone: one made in its place can take entries over from above.
  */
-const listsRead = new Set<string>();
+const listsRead = new Map<string, string>();
 
 /**
  * The rigs' folder, kept as the engine keeps its home (`config/home.ts`), with one rule more: a
@@ -97,11 +98,14 @@ export function ownFolder(
     // Its own words speak of the Taskville home.
     throw new UntrustedError(`${folder} must be a folder of this account, not a link.`);
   }
-  if (!listsRead.has(folder)) {
+  const { dev, ino } = lstatSync(folder);
+  const itself = `${dev}:${ino}`;
+  // A number can be given again, so one that was just made is always read.
+  if (stats === undefined || listsRead.get(folder) !== itself) {
     // Shut to everyone else, as the home is: the files in it are behind that.
     const open = macListProblem(folder, acl, { shut: true });
     if (open !== undefined) throw new UntrustedError(open);
-    listsRead.add(folder);
+    listsRead.set(folder, itself);
   }
   return true;
 }

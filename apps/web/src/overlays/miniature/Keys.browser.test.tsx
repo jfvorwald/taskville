@@ -148,8 +148,11 @@ async function mount() {
   );
 }
 
-/** `count` agents, the last of them with two requests, the second the newest of all. */
-function askers(count: number) {
+/**
+ * `count` agents, the last of them with two requests, the second the newest of all. `guessed` names
+ * the request of which the source only guessed the agent.
+ */
+function askers(count: number, guessed?: string) {
   const emit = eventLog("p");
   const asks = (agentId: string, requestId: string, seconds: number) =>
     emit(
@@ -159,6 +162,7 @@ function askers(count: number) {
         kind: "permission",
         toolName: "Bash",
         inputPreview: JSON.stringify({ command: `echo ${requestId}` }),
+        ...(requestId === guessed ? { heuristic: true } : {}),
       },
       { agentId, sessionId: `session-${agentId}`, sourceId: BRIDGE_SOURCE_ID, at: seconds },
     );
@@ -298,6 +302,22 @@ it("marks the card of the request that the panel shows, where only the agent was
       expect(
         all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request),
       ).toEqual([`${last}-second`]),
+    QUICK,
+  );
+});
+
+it("marks the card the panel turns to when strict attribution sets the chosen request aside", async () => {
+  await appOn(askers(1, "asker-1-first").engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+  selectionStore.select("asker-1", "asker-1-first");
+  await shows("asker-1-first");
+  getSettingsStore().set("strictAttribution", true);
+  await shows("asker-1-second");
+  await vi.waitFor(
+    () =>
+      expect(
+        all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request),
+      ).toEqual(["asker-1-second"]),
     QUICK,
   );
 });

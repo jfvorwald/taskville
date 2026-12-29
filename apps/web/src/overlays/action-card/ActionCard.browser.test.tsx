@@ -2905,14 +2905,12 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     agentId: "a1",
     sessionId: "sess-1",
     toolName: "Bash",
+    summary: COMMAND,
     phase: "succeeded",
     startedAt: SINCE,
     finishedAt: at(2000),
     ...over,
   });
-
-  const asking = (over: Record<string, unknown> = {}) =>
-    call({ phase: "running", finishedAt: undefined, ...over });
 
   /** The recording after the engine took the answer, with what has happened since. */
   function recorded(
@@ -2931,21 +2929,13 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
           "req-1": { ...state.requests["req-1"], state: "answered_here", resolvedAt: at(0) },
         },
         toolCalls: Object.fromEntries(calls.map((c) => [c.id, c])),
-        sessions: { "sess-1": { id: "sess-1", ...session } },
+        sessions: { "sess-1": { id: "sess-1", agentId: "a1", ...session } },
       } as never,
     });
   }
 
-  /** Answers with these calls of the recording at work, by default the one that asks. */
-  async function answered(button = allow, running: ReturnType<typeof call>[] = [asking()]) {
+  async function answered(button = allow) {
     const mounted = await mount();
-    const { store } = mounted;
-    store.setState({
-      state: {
-        ...store.getState().state,
-        toolCalls: Object.fromEntries(running.map((c) => [c.id, c])),
-      } as never,
-    });
     await loaded();
     await button().click();
     await vi.waitFor(() => expect(stateOf()).toBe("sent"));
@@ -2954,6 +2944,7 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
 
   const status = () => cardEl()?.querySelector('[role="status"]')?.textContent;
   const UNCONFIRMED = "Sent, unconfirmed. Waiting for the agent to report back.";
+  const STEP = "Sent. The agent has finished a step since.";
 
   it("stops the waiting time when the answer is sent", async () => {
     const { store } = await answered();
@@ -2973,35 +2964,40 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     expect(cwd).toBe("Working directory: /work/app");
   });
 
+  // No record says which call a request asked about, so none is spoken of as that one.
   it.each([
-    ["the call that asked finished", [call()], {}, "Sent. The command has finished since."],
-    ["it failed", [call({ phase: "failed" })], {}, "Sent. The command has failed since."],
-    ["the turn ended", [], { lastTurnEventAt: at(3000) }, "Sent. The turn has ended since."],
-    ["the session ended", [], { endedAt: at(3000) }, "Sent. The session has ended since."],
+    ["a call finished", [call()], {}, STEP],
+    ["a call failed", [call({ phase: "failed" })], {}, STEP],
+    // The recording keeps one finished call for each agent, the last.
+    ["a later call finished", [call({ id: "c2", startedAt: at(1000) })], {}, STEP],
+    ["another command finished", [call({ id: "c2", summary: "pnpm lint" })], {}, STEP],
+    // As Codex reports each of its calls: it says not how it went.
+    ["a call returned", [call({ phase: "returned" })], {}, STEP],
+    ["the turn ended", [call()], { lastTurnEventAt: at(3000) }, "Sent. The turn has ended since."],
+    ["the session ended", [call()], { endedAt: at(3000) }, "Sent. The session has ended since."],
     ["nothing was recorded", [], { lastTurnEventAt: at(-3000) }, UNCONFIRMED],
-    ["the call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
-    ["a later call finished", [call({ id: "c2", startedAt: at(1000) })], {}, UNCONFIRMED],
+    // A helper works on in the session of another, whose turn it is that ended.
+    ["another's turn ended", [], { agentId: "a2", lastTurnEventAt: at(3000) }, UNCONFIRMED],
+    ["a call has no known end", [call({ phase: "unfinished" })], {}, UNCONFIRMED],
+    ["a call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
     ["a call ended before the answer", [call({ finishedAt: at(-1000) })], {}, UNCONFIRMED],
-    ["another helper's finished", [asking(), call({ id: "c2", agentId: "a2" })], {}, UNCONFIRMED],
+    ["another helper's finished", [call({ id: "c2", agentId: "a2" })], {}, UNCONFIRMED],
+    ["another session's finished", [call({ id: "c2", sessionId: "s2" })], {}, UNCONFIRMED],
   ] as const)("says what is recorded where %s", async (_when, calls, session, words) => {
     const { store } = await answered();
     recorded(store, [...calls], session);
+    await new Promise((r) => setTimeout(r, 150));
     await expect.poll(status).toBe(words);
-    expect(cardText()).not.toMatch(/\b(allowed|approved|granted|succeeded)\b/i);
+    expect(cardText()).not.toMatch(/\b(allowed|approved|granted|succeeded|failed)\b/i);
   });
 
-  // The recording keeps one finished call for each agent, the last.
-  it.each([
-    ["two ran when it was answered", [asking(), asking({ id: "c2" })]],
-    ["only a later one ran", [asking({ id: "c2", startedAt: at(1000) })]],
-    ["only another helper's ran", [asking({ id: "c2", agentId: "a2" })]],
-    ["the call it asked about was not recorded", []],
-    ["the call that is left ran for another session", [asking({ id: "c2", sessionId: "s2" })]],
-  ])("says no outcome where %s and one is left", async (_when, running) => {
-    const { store } = await answered(allow, running);
-    recorded(store, [call({ id: "c2", phase: "failed" })]);
+  it("does not take it back when the agent's next call takes the place of the last", async () => {
+    const { store } = await answered();
+    recorded(store, [call()]);
+    await expect.poll(status).toBe(STEP);
+    recorded(store, [call({ id: "c2", toolName: "Read", finishedAt: at(4000) })]);
     await new Promise((r) => setTimeout(r, 150));
-    expect(status()).toBe(UNCONFIRMED);
+    expect(status()).toBe(STEP);
   });
 });
 

@@ -20,10 +20,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import {
-  type DropList,
-  dropMacList,
   macListProblem,
-  makeFolder,
   type ReadAcl,
   readMacList,
 } from "@taskville/engine/src/config/private-files.ts";
@@ -330,8 +327,6 @@ export interface ParentView {
   list?(path: string): string | undefined;
   /** What `ls -lde` prints of a path, on macOS only. A view without it reads no list. */
   acl?: ReadAcl | undefined;
-  /** Takes the list off a folder that the installer has just made (`makeFolder`). */
-  drop?: DropList | undefined;
 }
 
 /** `ls -ld` of the system, whose mode ends in a mark where there is an access list. */
@@ -349,7 +344,6 @@ export function listPath(path: string): string | undefined {
 }
 
 const realView: ParentView = {
-  drop: dropMacList,
   lstat: (path) => {
     try {
       return lstatSync(path);
@@ -588,7 +582,11 @@ function privateDir(
       : privateDirProblem(path, stat, process.getuid?.(), view, isHome)) ??
     (isHome ? parentDirProblem(path, view) : undefined);
   if (problem !== undefined) fail(problem);
-  if (stat === undefined && create) makeFolder(path, view.drop);
+  if (stat !== undefined || !create) return;
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  // A Mac hands the list of the folder above down to it.
+  const handed = macListProblem(path, view.acl, { shut: isHome });
+  if (handed !== undefined) fail(handed);
 }
 
 /**

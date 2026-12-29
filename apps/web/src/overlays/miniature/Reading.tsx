@@ -67,7 +67,7 @@ export function Reading(props: ReadingProps) {
     page?.troubled.subscribe ?? unfollowed,
     page?.troubled.getSnapshot ?? untroubled,
   );
-  const { rows, breakTime, listed } = useCardList({
+  const { rows, breakTime, listed, heeded } = useCardList({
     store,
     projects,
     connectionOf,
@@ -98,7 +98,7 @@ export function Reading(props: ReadingProps) {
 
   const now = store.now();
   const cards = listed(now);
-  const chosen = chosenCards(cards, selectedId, wanted);
+  const chosen = chosenCards(cards, selectedId, heeded(wanted, cards));
   const face = (card: Card) => (
     <CardFace
       key={card.key}
