@@ -1,4 +1,6 @@
 // Open at login (M13.06): the Linux autostart file, and what is started.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -106,6 +108,16 @@ describe("what is started at login", () => {
       /is writable by other accounts/,
     );
     expect(startProblem([], "linux")).toBeUndefined();
+  });
+
+  // An access list opens a file whose mode does not (M13.15): a real one, so only on a Mac.
+  it.runIf(process.platform === "darwin")("refuses a file an access list opens", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "taskville-login-")));
+    const file = join(dir, "start");
+    writeFileSync(file, "", { mode: 0o755 });
+    execFileSync("/bin/chmod", ["+a", "nobody allow write", file]);
+    expect(startProblem([{ path: file, run: true }], "darwin")).toContain(`chmod -N ${file} `);
+    rmSync(dir, { recursive: true });
   });
 
   it.each([
