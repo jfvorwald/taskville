@@ -97,7 +97,7 @@ async function scene(browser: Browser, moment: MomentName | null) {
      * for `before` too: a picture is not overtaken by what happens after its moment, and the
      * events keep their recorded times however late they are sent.
      */
-    const run = async (
+    const replay = async (
       until = Number.POSITIVE_INFINITY,
       before: (atMs: number) => Promise<unknown> = async () => {},
     ) => {
@@ -129,6 +129,12 @@ async function scene(browser: Browser, moment: MomentName | null) {
         late = Math.max(late, by);
       });
       return late;
+    };
+    /** Read when the pictures are done: a failure before that must not end the process here. */
+    const run = (...how: Parameters<typeof replay>) => {
+      const sent = replay(...how);
+      sent.catch(() => {});
+      return sent;
     };
     return {
       engine,

@@ -132,12 +132,12 @@ async function contrast(page: Page) {
   }
 }
 
-/** `requests`: how many are open, so that one that is not drawn at all is missed. */
+/** `requests`: how many are open, so that one is missed that is not drawn, or should not be. */
 export async function measure(page: Page, requests: number): Promise<Faults> {
   const seen = await labels(page);
   const asked = seen.filter((s) => s.request);
   const hidden = asked.filter((s) => s.hidden !== null).map((s) => `${s.name}: ${s.hidden}`);
-  if (asked.length < requests) hidden.push(`${asked.length} of ${requests} requests are drawn`);
+  if (asked.length !== requests) hidden.push(`${asked.length} of ${requests} requests are drawn`);
   const overlapping = seen.flatMap((a, i) =>
     seen
       .slice(i + 1)

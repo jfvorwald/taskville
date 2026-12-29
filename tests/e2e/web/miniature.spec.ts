@@ -639,6 +639,9 @@ test("the measuring sees a request that is cut, covered or faint", async ({ brow
     });
     const faults = await measure(page, 3);
     expect(faults.hidden.join("\n")).toContain("2 of 3 requests are drawn");
+    // One too many is as wrong as one too few: a project that is not read shows no request.
+    expect((await measure(page, 1)).hidden.join("\n")).toContain("2 of 1 requests are drawn");
+    expect((await measure(page, 2)).hidden.join("\n")).not.toContain("requests are drawn");
     expect(faults.hidden.join("\n")).toMatch(/: under /);
     expect(faults.cut).not.toEqual([]);
     expect(faults.overlapping).not.toEqual([]);
