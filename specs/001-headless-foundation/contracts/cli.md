@@ -5,9 +5,11 @@ Global options: `--home <dir>` (default `$TASKVILLE_HOME` or `~/.taskville`),
 `$TASKVILLE_URL`, the `url` in `<home>/engine.json` (M7.08) when it is an `http:` URL on
 exactly `127.0.0.1` or `localhost` with an explicit port and no userinfo, and its `pid` is
 alive (`process.kill(pid, 0)`; EPERM counts as alive; the pid must be a positive integer up to 2147483647, since 0 and negatives signal whole process groups), then `http://127.0.0.1:4807`. A missing,
-malformed, stale or non-loopback `engine.json` is ignored silently, and so is one that
-`taskville start` would refuse to read (below): the file is read the same way, without waiting on
-what is no plain file and no further than 64 KiB. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
+malformed, stale or non-loopback `engine.json` is ignored silently. The file is read as
+`taskville start` reads it (below), without waiting on what is no plain file and no further than
+64 KiB. One that `start` would refuse is not taken for a missing one: a command that would send the
+token stops with the reason (exit 1) and sends nothing, and `doctor` says the reason; `--url` and
+`$TASKVILLE_URL` are taken as given. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
 and the message names the base URL and `taskville start`. `--url` and `$TASKVILLE_URL` must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (no userinfo, path or query); anything else exits 1 before any request, so the CLI token is never sent off the machine (M7.10). Under `pnpm taskville`, the working directory is `$INIT_CWD` (the folder pnpm was run from) when the process runs in the checkout root; elsewhere `INIT_CWD` is ignored.
 `--piped`, first of all arguments, is for a program that shows a command to a person and passes on
 the answer (the desktop app, M13.05): stdout is JSON lines, `{"text": ...}` for what is printed and

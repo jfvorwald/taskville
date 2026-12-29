@@ -70,7 +70,8 @@ let shown: BrowserWindow | undefined;
 /** The city that `shown` or a window on its way shows. */
 let origin = "";
 let own: OwnEngine | undefined;
-let checking = false;
+/** The kinds of step that requests have asked for and that have not begun. */
+const waiting = new Set<string>();
 let quitting = false;
 /** The home's record, where there is one to believe. */
 function recorded(): EngineRecord | undefined {
@@ -199,6 +200,17 @@ async function dropLink(at: string | undefined): Promise<void> {
   await session.fromPartition(LINK_STORE).clearStorageData({ origin: at });
 }
 
+/**
+ * After a load from the link store, whatever came of it: a record may name the address by now, or
+ * the home be refused. Then the link and what it left go, and an engine is chosen again.
+ */
+async function takenByHome(at: string): Promise<boolean> {
+  if (record.leaves(at)) return false;
+  await dropLink(at);
+  await decide();
+  return true;
+}
+
 async function stopOwn(): Promise<void> {
   const engine = own;
   own = undefined;
@@ -265,10 +277,10 @@ async function choose(again: number): Promise<void> {
   if (choice.kind === "start") return startAndShow();
   if (choice.kind === "ask") return showPage({ state: "ask" });
   const state = await showCity(choice.origin, choice.recorded ? HOME_STORE : LINK_STORE);
+  if (!choice.recorded && (await takenByHome(choice.origin))) return;
   if (state === "paired") return;
-  // The record went, or came, before the page was loaded: look for the engine again.
-  const moved = choice.recorded ? !record.live(choice.origin) : record.names(choice.origin);
-  if (again < 2 && moved) return decide(again + 1);
+  // The record went before the page was loaded: look for the engine again.
+  if (choice.recorded && again < 2 && !record.live(choice.origin)) return decide(again + 1);
   // Nothing was sent: the record no longer names a start that proves itself.
   if (choice.recorded && !(await record.allows(choice.origin))) {
     return showPage({ state: "problem", message: ENGINE_CHANGED });
@@ -302,18 +314,13 @@ async function useLink(given: string): Promise<string | undefined> {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
   const state = await pairWith(link, ofHome ? HOME_STORE : LINK_STORE);
-  if (ofHome && state !== "paired") {
-    return (await record.allows(link.origin)) ? whyNotPaired(state) : unsent(ENGINE_CHANGED);
+  if (!ofHome && (await takenByHome(link.origin))) return undefined;
+  if (state !== "paired") {
+    if (ofHome && !(await record.allows(link.origin))) return unsent(ENGINE_CHANGED);
+    return whyNotPaired(state);
   }
-  // Recorded, or refused, while it loaded or failed to: no link is saved, and the home decides.
-  const taken = !ofHome && !record.leaves(link.origin);
-  if (state !== "paired" && !taken) return whyNotPaired(state);
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
-  if (ofHome) return undefined;
-  if (taken) {
-    await dropLink(link.origin);
-    await decide();
-  } else {
+  if (!ofHome) {
     settings = withLink(settings, HOME_STORE, link.origin);
     remember();
   }
@@ -336,12 +343,16 @@ async function pairAgain(window: BrowserWindow): Promise<void> {
   }
 }
 
-/** One new look at the shown page at a time, however many of its requests ask for one. */
-function once(step: () => Promise<void>): void {
-  if (checking) return;
-  checking = true;
-  void queued(step).finally(() => {
-    checking = false;
+/**
+ * Puts `step` in line, unless one of its kind waits there already, however many requests ask. One
+ * that has begun may have looked before what is asked for now, so another can wait behind it.
+ */
+function once(kind: string, step: () => Promise<void>): void {
+  if (waiting.has(kind)) return;
+  waiting.add(kind);
+  void queued(() => {
+    waiting.delete(kind);
+    return step();
   });
 }
 
@@ -357,13 +368,18 @@ function start(): void {
   const refused = (contents: number) => {
     const window = shown;
     if (window === undefined || window === pageWindow) return;
-    if (window.webContents.id === contents) once(() => pairAgain(window));
+    if (window.webContents.id === contents) once(`pair ${contents}`, () => pairAgain(window));
   };
   /** The link store may send to whatever the home does not record, in a home that is read. */
   const linkAllows = async (at: string) => {
     if (record.leaves(at)) return true;
     // Recorded or refused since its link: the home decides again what is shown.
-    if (shown?.webContents.session === linkStore) once(decide);
+    // Asked again while the one before it was choosing: that one may have left the store by then.
+    if (shown?.webContents.session === linkStore) {
+      once("choose", async () => {
+        if (shown?.webContents.session === linkStore) await decide();
+      });
+    }
     return false;
   };
   lockCitySession(session.fromPartition(HOME_STORE), () => origin, record.allows, refused);

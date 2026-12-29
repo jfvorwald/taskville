@@ -1744,3 +1744,65 @@ describe("a program that answers as Taskville does", () => {
     },
   );
 });
+
+/** A paired page that asks for nothing by itself, not even an icon. */
+const quiet = html("paired", '<link rel="icon" href="data:,">');
+
+describe("an address of a link that the home comes to record", () => {
+  // A saved link, loaded and paired: the record is looked at again all the same.
+  it("is taken from the link store after the load of a saved link", async () => {
+    const home = folder("home");
+    const profile = folder("profile");
+    let origin = "";
+    const other = await impostor(
+      (request, response) => {
+        if (request.url === "/") writeRecord(home, origin);
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(quiet);
+      },
+      0,
+      true,
+    );
+    origin = other.origin;
+    const settings = join(profile, "taskville-desktop.json");
+    writeFileSync(settings, JSON.stringify({ links: { [homeStore(home)]: origin } }));
+    const app = await startApp({ home, port: other.port, profile });
+    await app.city(origin);
+    await until("the city from the home's store", async () =>
+      /^home-/.test((await app.storeOf()) ?? ""),
+    );
+    expect(readFileSync(settings, "utf8")).not.toContain(origin);
+    await app.close();
+    await other.close();
+  });
+
+  // The pairing is looked at again for some seconds after a 401. A choice of the engine that is
+  // asked for in that time waits its turn.
+  it("is taken although the app is looking at a refusal of the page", async () => {
+    const home = folder("home");
+    const other = await impostor(
+      (request, response) => {
+        const refused = request.url === "/refused";
+        response.writeHead(refused ? 401 : 200, { "content-type": "text/html" });
+        response.end(refused ? "" : quiet);
+      },
+      0,
+      true,
+    );
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    const page = await app.city(other.origin);
+    await page.evaluate(() => fetch("/refused").then((response) => response.status));
+    writeRecord(home, other.origin);
+    // One request, and no more: the store sends nothing to what the home records.
+    await page.evaluate(() => {
+      void fetch("/after").catch(() => {});
+    });
+    await until("the city from the home's store", async () =>
+      /^home-/.test((await app.storeOf()) ?? ""),
+    );
+    expect(other.asked).not.toContain("/after");
+    await app.close();
+    await other.close();
+  });
+});

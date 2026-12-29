@@ -3,7 +3,7 @@
 // whether engine.json's pid is alive; tests inject it so nothing depends on real processes.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { homedir } from "node:os";
@@ -436,5 +436,96 @@ describe("how engine.json is read (M13.04)", () => {
     chmodSync(join(home, "engine.json"), 0o620);
     expect(resolve(home, alive)).toBeUndefined();
     rmSync(join(home, "engine.json"));
+  });
+});
+
+// Refused is not absent. The default port may be anyone's, and the home's token is not for it: a
+// command that sends it says why the record is not read, and sends nothing.
+describe.skipIf(process.platform === "win32")("a record that is refused (M13.04)", () => {
+  /** A home reached by a link, whose record names a live engine elsewhere. */
+  function linked(): string {
+    const home = homeWith(record("http://127.0.0.1:5001", process.pid));
+    const link = `${home}-link`;
+    symlinkSync(home, link);
+    homes.push({ remove: () => rmSync(link, { force: true }) });
+    return link;
+  }
+
+  /** What a listener on `port` was asked while `step` ran; undefined where the port is taken. */
+  async function askedOf(port: number, step: () => Promise<void>): Promise<string[] | undefined> {
+    const asked: string[] = [];
+    const server = createServer((request, response) => {
+      asked.push(`${request.method} ${request.url}`);
+      response.writeHead(401).end();
+    });
+    const free = await new Promise<boolean>((done) => {
+      server.once("error", () => done(false));
+      server.listen(port, "127.0.0.1", () => done(true));
+    });
+    if (!free) return undefined;
+    try {
+      await step();
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+    return asked;
+  }
+
+  /** `init` asks for a Git folder before it asks the engine. */
+  function repository(): string {
+    const dir = tempDir("taskville-repository-");
+    homes.push(dir);
+    execFileSync("git", ["init", "-q", dir.path]);
+    return dir.path;
+  }
+
+  const run = (command: string, home: string, more: Partial<Io> = {}) =>
+    cli([...command.split(" "), "--home", home], {
+      cwd: repository(),
+      env: { PATH: process.env.PATH },
+      // `events follow` goes on trying: it is not waited for without end.
+      signal: AbortSignal.timeout(5000),
+      ...more,
+    });
+
+  it.each(["project list", "unpair", "init --yes --no-hooks", "events follow --all", "watch name"])(
+    "stops `%s` with the reason, and the default port hears nothing",
+    async (command) => {
+      const home = linked();
+      // Another's where it is taken: nothing is run against it.
+      const asked = await askedOf(Number(new URL(DEFAULT_URL).port), async () => {
+        const result = await run(command, home);
+        expect(result.stderr).toContain("is a symlink");
+        expect(result.code).toBe(1);
+      });
+      expect(asked ?? []).toEqual([]);
+    },
+  );
+
+  it("is the doctor's answer for the engine, and the default port hears nothing", async () => {
+    const home = linked();
+    const asked = await askedOf(Number(new URL(DEFAULT_URL).port), async () => {
+      const result = await run("doctor", home);
+      expect(result.stdout).toContain("is a symlink");
+    });
+    expect(asked ?? []).toEqual([]);
+  });
+
+  it.each(["--url", "TASKVILLE_URL"])("leaves an address given by %s as it is", async (by) => {
+    const home = linked();
+    const [port] = await freePorts(1);
+    const url = `http://127.0.0.1:${port}`;
+    const asked = await askedOf(port as number, async () => {
+      await (by === "--url"
+        ? run(`project list --url ${url}`, home)
+        : run("project list", home, { env: { TASKVILLE_URL: url } }));
+    });
+    expect(asked).toEqual(["GET /v1/projects"]);
+  });
+
+  it("does not stop a command that sends nothing", async () => {
+    const result = await run("watch status", linked());
+    expect(result.code).toBe(0);
   });
 });

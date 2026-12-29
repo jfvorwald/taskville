@@ -99,9 +99,11 @@ or of the app, once the new start has proved itself.
 
 **The link store** holds what pasted links brought, and nothing from a record. A pasted link to an
 address that this home's record names goes to the home's store, and only to an engine that proves
-itself; one to any other address goes to the link store, whatever held that address before. Where
-the home comes to record that address while the link's page is loaded, whether or not the load
-succeeds, the link is dropped and the app chooses an engine again. The
+itself; one to any other address goes to the link store, whatever held that address before. After
+every load from the link store, of a saved link as of a pasted one and whatever the page says, the
+home is looked at again: where it records the address by then, or is refused, the link is dropped
+and the app chooses an engine again. A choice that requests ask for while the app is busy with
+something else waits its turn. The
 app removes what the link store keeps of an address, and the link saved for it, when it sees the
 home record that address (when it next chooses an engine, or at the next request of a page shown
 from there, which then gives way to one that comes through the record) and before it pairs with an
