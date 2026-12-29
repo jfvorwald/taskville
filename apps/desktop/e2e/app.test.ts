@@ -21,6 +21,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { letOthersRead } from "../../engine/test/access.ts";
 import { homeStore, LINK_STORE } from "../src/rules/record.ts";
 import {
+  alive,
   answering,
   cleanUp,
   cli,
@@ -35,6 +36,7 @@ import {
   record,
   serve,
   shutOthersOut,
+  slowBuild,
   startAgain,
   startApp,
   startFromTerminal,
@@ -243,6 +245,59 @@ describe("with no engine running", () => {
     await failed.getByRole("button", { name: "Try to start it again" }).click();
     await app.city(`http://127.0.0.1:${port}`);
     await app.close();
+  });
+});
+
+/** A start of the app's engine has left nothing: no record, no lock, and none of `pids`. */
+async function expectNothingLeft(home: string, pids: number[]): Promise<void> {
+  await until("every process of the start to end", () => !pids.some(alive), 10_000);
+  expect(existsSync(join(home, "engine.json"))).toBe(false);
+  expect(existsSync(join(home, "engine.lock"))).toBe(false);
+}
+
+describe("quit in the middle of a start", () => {
+  it("ends the engine and the build it has going, and a second quit waits for that", async () => {
+    const [home, profile] = [folder("home"), folder("profile")];
+    const build = slowBuild();
+    const app = await startApp({ home, port: await freePort(), profile, env: build.env });
+    const pids = await until("the build", build.pids);
+    const engine = await until("the engine", app.enginePid);
+    expect(existsSync(join(home, "engine.lock"))).toBe(true);
+
+    // The engine cannot answer just yet: the app waits for it, however often it is asked.
+    const resume = suspend(engine);
+    const quit = () => app.app.evaluate(({ app: electron }) => void electron.quit());
+    await quit();
+    await new Promise((done) => setTimeout(done, 300));
+    await quit();
+    await new Promise((done) => setTimeout(done, 300));
+    expect(app.running()).toBe(true);
+    resume();
+    await until("the app to end", () => !app.running(), 10_000);
+    await expectNothingLeft(home, [engine, ...pids]);
+  });
+
+  it("leaves nothing on Ctrl-C in the terminal while the web client is built", async () => {
+    const [home, profile] = [folder("home"), folder("profile")];
+    const build = slowBuild();
+    const terminal = startFromTerminal({ home, port: await freePort(), profile }, [], {
+      env: build.env,
+    });
+    const pids = await until("the build", build.pids);
+    expect(existsSync(join(home, "engine.lock"))).toBe(true);
+    await terminal.ctrlC();
+    await expectNothingLeft(home, pids);
+  });
+
+  // The real engine, at its own pace: whatever it had got to, it is gone with the app.
+  it("leaves nothing of a real engine that was starting", async () => {
+    const [home, profile] = [folder("home"), folder("profile")];
+    const port = await freePort();
+    const app = await startApp({ home, port, profile });
+    const engine = await until("the engine", app.enginePid);
+    await app.close();
+    await expectNothingLeft(home, [engine]);
+    expect(await answering(`http://127.0.0.1:${port}`)).toBe(false);
   });
 });
 

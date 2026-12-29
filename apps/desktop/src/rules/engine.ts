@@ -100,8 +100,8 @@ export function engineOver(stdout: string, stderr: string): boolean {
  * Whether to say now that `dead`, an engine of the app's own, stopped: it is still the app's engine,
  * and its city is in front. `city` is the address of the city in front, if a city is.
  */
-export const saysStopped = <Engine extends { link: { origin: string } }>(
+export const saysStopped = <Engine extends { link: { origin: string } | undefined }>(
   dead: Engine,
   own: Engine | undefined,
   city: string | undefined,
-): boolean => own === dead && city === dead.link.origin;
+): boolean => own === dead && city !== undefined && city === dead.link?.origin;

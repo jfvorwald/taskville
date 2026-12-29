@@ -80,6 +80,12 @@ since Windows has no signal to send. An engine that has not ended 5 s later is k
 by itself, the page says so and offers to start it again. An engine that was running already is
 never stopped by the app.
 
+That holds from the moment the app starts the process, not only from its link. Quit in the middle
+of a start asks the engine to stop in the same way, waits for it the same 5 s, however often Quit
+is asked for, and shows no error of the start. An engine that is still building the web client
+(the first start of a checkout) ends the build and every process of it, and leaves no record and no
+lock. `taskville start` in a terminal does the same on Ctrl-C.
+
 ## The proof
 
 An address and a process number do not say who listens: once an engine stops, anyone can take its

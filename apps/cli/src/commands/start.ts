@@ -46,7 +46,7 @@ async function ensureWebClient(io: Io): Promise<void> {
   }
   io.stdout("Building the web client (first run only)...\n");
   try {
-    await io.buildWeb();
+    await io.buildWeb(io.signal);
   } catch (error) {
     const stderr = (error as { stderr?: unknown }).stderr;
     const tail =

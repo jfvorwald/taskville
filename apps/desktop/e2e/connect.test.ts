@@ -112,8 +112,11 @@ async function pick(app: App, page: Page, path: string): Promise<void> {
 
 const says = (page: Page, text: RegExp) =>
   expect.poll(() => page.getByRole("status").textContent(), { timeout: 20_000 }).toMatch(text);
-const wrong = (page: Page, text: RegExp) =>
-  expect.poll(() => page.getByRole("alert").textContent(), { timeout: 20_000 }).toMatch(text);
+const wrong = (page: Page, text: RegExp | string) => {
+  const said = expect.poll(() => page.getByRole("alert").textContent(), { timeout: 20_000 });
+  // A string is the whole of what is said.
+  return typeof text === "string" ? said.toBe(text) : said.toMatch(text);
+};
 const yes = (page: Page) => page.getByRole("button", { name: "Yes, connect" });
 /**
  * For the click or key that closes its own window: the window may be gone before Playwright is done
@@ -327,8 +330,9 @@ describe("connecting a project", () => {
         symlinkSync(join(other.repo, ".claude"), join(repo, ".claude"), "junction");
         return repo;
       },
-      // From the path on: nothing stands before it.
-      /^(?:[A-Z]:)?[\\/]\S+\.claude is a symlink, so nothing was written\. Put a real file or folder there, then try again\.$/,
+      // The whole of it, whatever stands in the path: a temporary folder may have a space in it.
+      (repo: string) =>
+        `${join(repo, ".claude")} is a symlink, so nothing was written. Put a real file or folder there, then try again.`,
       false,
     ],
     ["no git", () => project().repo, /^git was not found\. Install Git/, true],
@@ -338,7 +342,7 @@ describe("connecting a project", () => {
     const before = state(repo);
     const page = await openConnect(app);
     await pick(app, page, repo);
-    await wrong(page, sentence);
+    await wrong(page, typeof sentence === "function" ? sentence(repo) : sentence);
     expect(await page.getByRole("alert").textContent()).not.toContain("hunter2");
     expect(await yes(page).isVisible()).toBe(false);
     expect(await change(page).isVisible()).toBe(false);
