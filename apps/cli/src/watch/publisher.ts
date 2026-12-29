@@ -1,7 +1,7 @@
 // The publisher of the watch-only live view (M12.03): it reads the engine, keeps of it what the
 // safe list allows, and sends that to a relay, on this computer or over TLS. It takes no
-// instruction from the relay. `taskville watch` (M12.05) starts and stops it, and shows beforehand what it would send
-// (`preview`), made by the code that sends it.
+// instruction from the relay. `taskville watch` (M12.05) starts and stops it, and shows beforehand
+// what it would send (`preview`), made by the code that sends it.
 //
 // It reads its two secrets from the Taskville home itself (`secrets.ts`), so they are never
 // handed round. The key, the ID secret, what goes into a hash and the state reach no log and no
