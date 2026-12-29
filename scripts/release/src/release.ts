@@ -83,15 +83,15 @@ const PATH_REWRITES = [
   },
 ];
 
-const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
-const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+export const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+export const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-function git(root: string, ...args: string[]): string {
+export function git(root: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 }
 
 /** Every file under a directory, sorted. Symlinks and anything not a regular file are refused. */
-function filesIn(directory: string, prefix = ""): string[] {
+export function filesIn(directory: string, prefix = ""): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const name = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
@@ -103,7 +103,7 @@ function filesIn(directory: string, prefix = ""): string[] {
   return files.sort();
 }
 
-function copyTree(source: string, destination: string): void {
+export function copyTree(source: string, destination: string): void {
   for (const name of filesIn(source)) {
     mkdirSync(dirname(join(destination, name)), { recursive: true });
     copyFileSync(join(source, name), join(destination, name));
@@ -111,7 +111,7 @@ function copyTree(source: string, destination: string): void {
 }
 
 /** Refuses a credentials-looking file anywhere in the tree. */
-function refuseSecrets(directory: string): void {
+export function refuseSecrets(directory: string): void {
   for (const name of filesIn(directory)) {
     const base = name.split("/").at(-1) as string;
     if (SECRET_NAMES.some((pattern) => pattern.test(base))) {
@@ -291,7 +291,7 @@ export function checkInstalledLock(
 }
 
 /** The installed packages must be the ones pnpm-lock.yaml pins. Returns its sha256. */
-function checkLockfile(root: string): string {
+export function checkLockfile(root: string): string {
   const committed = readFileSync(join(root, "pnpm-lock.yaml"));
   const installedPath = join(root, "node_modules/.pnpm/lock.yaml");
   if (!existsSync(installedPath)) {
@@ -301,7 +301,7 @@ function checkLockfile(root: string): string {
   return sha256(committed);
 }
 
-function fingerprint(directory: string): FileEntry[] {
+export function fingerprint(directory: string): FileEntry[] {
   // release.json carries the id, which is derived from these files, so it is not listed.
   return filesIn(directory)
     .filter((path) => path !== "release.json")
@@ -311,7 +311,7 @@ function fingerprint(directory: string): FileEntry[] {
     });
 }
 
-function resolveTools(root: string): { vite: string; rolldown: string } {
+export function resolveTools(root: string): { vite: string; rolldown: string } {
   const fromWeb = createRequire(join(root, "apps/web/package.json"));
   const vitePackage = fromWeb.resolve("vite/package.json");
   const pkg = JSON.parse(readFileSync(vitePackage, "utf8")) as { bin: { vite: string } };
@@ -322,7 +322,13 @@ function resolveTools(root: string): { vite: string; rolldown: string } {
   };
 }
 
-function buildWeb(root: string, vite: string, outDir: string, work: string): void {
+export function buildWeb(
+  root: string,
+  vite: string,
+  outDir: string,
+  work: string,
+  configName = "vite.config.ts",
+): void {
   // No caller VITE_* variable and no .env file may reach a shipped client, and test hooks are off.
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -338,7 +344,7 @@ function buildWeb(root: string, vite: string, outDir: string, work: string): voi
   const config = join(work, "vite.release.config.mjs");
   writeFileSync(
     config,
-    `import base from ${JSON.stringify(pathToFileURL(join(web, "vite.config.ts")).href)};\n` +
+    `import base from ${JSON.stringify(pathToFileURL(join(web, configName)).href)};\n` +
       `export default { ...base, root: ${JSON.stringify(web)}, envDir: ${JSON.stringify(envDir)} };\n`,
   );
   execFileSync(
