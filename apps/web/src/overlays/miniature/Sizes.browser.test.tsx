@@ -1023,6 +1023,9 @@ it.each([
   );
   const header = button(/^2 need you$/u) as HTMLElement;
   expect(Number.parseFloat(getComputedStyle(header).fontSize)).toBeGreaterThanOrEqual(grown);
+  // A card's number grows with its words, so it stays inside its mark.
+  const number = document.querySelector<HTMLElement>(`${CITY} [class*="number"]`) as HTMLElement;
+  expect(number.getBoundingClientRect().height).toBeGreaterThanOrEqual(grown);
   selectionStore.select("asker-1");
   await vi.waitFor(() => expect(wordsOf(REVIEW)).toBe(28), WAIT);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);

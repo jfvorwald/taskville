@@ -388,7 +388,7 @@
   max-width: min(calc(720 * var(--tv-u, 1px)), 50vw);
   margin: 8px 0 0 8px;
   color: var(--tv-text);
-  font-size: max(calc(16 * var(--tv-u, 1px)), min(1rem, 2.2vw));
+  font-size: max(calc(16 * var(--tv-u, 1px)), var(--tv-words, 0px));
 }
 
 .recent .icon {

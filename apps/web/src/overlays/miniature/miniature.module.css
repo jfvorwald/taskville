@@ -197,8 +197,9 @@
   align-self: center;
   display: inline-grid;
   place-items: center;
-  min-width: calc(22 * var(--tv-u, 1px));
-  height: calc(22 * var(--tv-u, 1px));
+  /* 22 design pixels at the card's usual 14, and as much larger as its words. */
+  min-width: 1.5714em;
+  height: 1.5714em;
   padding-inline: 4px;
   border-radius: 5px;
   color: var(--tv-need-bg);
