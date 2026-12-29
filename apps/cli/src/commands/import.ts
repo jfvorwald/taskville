@@ -72,9 +72,9 @@ function isFolder(path: string): boolean {
   }
 }
 
-/** The top of the Git repository that `path` is in, by its `.git`, or undefined. */
+/** The top of the Git repository that `path` is in, past links, by its `.git`, or undefined. */
 function repositoryTop(path: string): string | undefined {
-  for (let at = path; ; at = dirname(at)) {
+  for (let at = real(path); ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) return at;
     if (dirname(at) === at) return undefined;
   }
@@ -159,10 +159,17 @@ function otherRoot(asked: Asked, projects: Projects, projectId: string, root: st
   const has =
     first === undefined ? "" : ` Import a root that it has:\n${importing(asked, projectId, first)}`;
   if (!isFolder(root)) return `There is no folder at ${visible(root)}.${has}`;
+  const isRoot = (at: { root: string } | undefined) =>
+    at !== undefined && real(at.root) === real(root);
   const own = locate(projects, root, projectId).best;
-  const found = own ?? locate(projects, root).best;
+  const any = locate(projects, root).best;
+  // The folder itself before one above it, then the project's own before another's.
+  const above = (isRoot(any) && !isRoot(own) ? [any, own] : [own, any]).filter(
+    (at) => at !== undefined,
+  );
+  const found = isRoot(own) ? own : (above.find((at) => offered(at.root)) ?? above[0]);
   if (found !== undefined) {
-    const same = real(found.root) === real(root);
+    const same = isRoot(found);
     // Its own root, refused all the same: naming it again would only be refused again.
     if (same && found === own) {
       return `The engine does not take ${visible(root)} for a root of ${named}; see \`taskville project list\`.`;

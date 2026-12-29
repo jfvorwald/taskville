@@ -171,6 +171,19 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     expect(await engine("start", home)).toMatchObject({ listened: true });
   });
 
+  it("is not said by `watch status` to be sharing nothing, where its lock cannot be read", async () => {
+    const home = folder("home", 0o700);
+    const lock = join(home, "watch.lock");
+    writeFileSync(lock, `${process.pid}`, { mode: 0o000 });
+    const result = await cli(["watch", "status", "--home", home], { cwd: dir.path });
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    oneSentence(result.stderr);
+    expect(result.stderr).toContain(lock);
+    expect(result.stderr).toContain("Cannot tell whether this computer is shared");
+    expect(result.stderr).toContain("permission denied");
+  });
+
   it("is not said by `watch status` to be sharing nothing, where it cannot be opened", async () => {
     const home = folder("home", 0o000);
     const result = await cli(["watch", "status", "--home", home], { cwd: dir.path });

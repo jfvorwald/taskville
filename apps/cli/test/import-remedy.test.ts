@@ -2,7 +2,7 @@
 // as it was printed, against a real engine. Everything is invented and lives in a temporary folder.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
@@ -238,6 +238,17 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(none.stderr).not.toContain(one);
   });
 
+  it("takes a link into a repository for a folder of that repository", async () => {
+    const inside = join(repository("linked-to"), "inside");
+    mkdirSync(inside);
+    const link = join(dir.path, "link");
+    symlinkSync(inside, link);
+    const refused = await run(["import", "git", "--project", "configured", "--root", link]);
+    const [added, imported] = await follow(refused.stderr.split("Or give")[1] as string);
+    expect(added).toContain("Added project");
+    expect(imported).toContain("Import done");
+  });
+
   it("offers no root for `import git` that is in no Git repository", async () => {
     const plain = join(dir.path, "plain");
     mkdirSync(join(plain, "inside"), { recursive: true });
@@ -262,6 +273,20 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     const inside = await asking("git", "bare", join(bare, "inside"));
     expect(commands(inside.stderr)).toEqual([]);
     expect(inside.stderr).toContain(`${bare} is in no Git repository`);
+    // Another project's own root in it is imported there.
+    const owned = join(bare, "repo");
+    execFileSync("cp", ["-R", stays, owned]);
+    expect((await add("owner", owned)).code).toBe(0);
+    const others = await asking("git", "bare", owned);
+    expect(commands(others.stderr)).toEqual([
+      `taskville import git --project owner --root ${owned}`,
+    ]);
+    await follow(others.stderr);
+    // And a folder inside that root by the root that has a history.
+    mkdirSync(join(owned, "inside"));
+    expect(commands((await asking("git", "bare", join(owned, "inside"))).stderr)).toEqual([
+      `taskville import git --project owner --root ${owned}`,
+    ]);
     // Transcripts need none.
     const transcripts = await asking("transcripts", "bare", join(bare, "inside"));
     expect(commands(transcripts.stderr)).toEqual([

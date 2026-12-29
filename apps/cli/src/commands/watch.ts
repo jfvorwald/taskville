@@ -4,7 +4,15 @@
 // (M12.10) it shows the file it writes for the system too, and the service runs `watch run`.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -158,12 +166,14 @@ const unwritten = (home: string, file: string, error: unknown): unknown => {
 };
 
 /**
- * Why the publisher's lock cannot be looked for in the home, where that is not its being absent.
+ * Why the publisher's lock cannot be looked for or read in the home, where that is not its being
+ * absent.
  */
 function unlookable(home: string): string | undefined {
   const lock = join(home, WATCH_LOCK_FILE);
   try {
     lstatSync(lock);
+    accessSync(lock, constants.R_OK);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code !== "ENOENT") {
