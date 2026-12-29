@@ -104,9 +104,12 @@ const RECORD_LIMIT = 65_536;
 
 /**
  * The record's text, or why it is not read: whoever can write it says where the next request with a
- * secret goes. Throws for what is simply not there.
+ * secret goes. Every reader of `engine.json` reads it here. Throws where it cannot be looked at.
  */
-function recordText(home: string, platform: NodeJS.Platform): string | Refused {
+export function recordText(
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): string | Refused {
   const path = join(home, RUNTIME_FILE);
   // Windows has no owner or mode to read here: its own check belongs in this branch (M13.02).
   if (platform === "win32") return readFileSync(path, "utf8");
@@ -156,8 +159,12 @@ export function readRecord(
     const parsed: unknown = JSON.parse(text);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     info = parsed as Partial<RuntimeInfo>;
-  } catch {
-    return undefined;
+  } catch (error) {
+    // Only what is not there is no record: what cannot be looked at may name anything.
+    const { code, path = home } = error as NodeJS.ErrnoException;
+    return code === undefined || code === "ENOENT"
+      ? undefined
+      : { refused: `cannot read ${path} (${code})` };
   }
   const { url, pid, startedAt, proof } = info;
   if (typeof url !== "string" || typeof pid !== "number" || typeof startedAt !== "string") {
@@ -240,7 +247,7 @@ export async function liveEngine(
   if (answer === "no answer") {
     const file = join(home, RUNTIME_FILE);
     return {
-      refused: `The engine recorded in ${file} does not answer. Try again; if it stays so, end that process (number ${pid}).`,
+      refused: `The engine recorded in ${file} does not answer. Try again; if it stays so and process ${pid} is Taskville's engine, end it.`,
     };
   }
   return answer === "proved" ? { origin, keyListener, proven } : undefined;

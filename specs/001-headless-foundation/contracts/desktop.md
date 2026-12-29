@@ -30,8 +30,9 @@ Linux needs the libraries Chromium needs, among them `libnss3` and `libasound2t6
 First, the home itself. On Linux and macOS the app loads nothing, takes no link, starts nothing
 and says why, where the home is not a folder of this account or is a link, and where it has an
 `engine.json` that another account could have written (the home writable by others; the file not a
-plain file of this account, writable by others or a link). `taskville start` says the same and
-exits 1. A home of this account that others can write and that holds no `engine.json` is used: the
+plain file of this account, writable by others or a link). The same where the home or the record
+cannot be looked at (a folder on the way may not be searched): only what is not there is no
+record. `taskville start` says the same and exits 1. A home of this account that others can write and that holds no `engine.json` is used: the
 engine's start tightens it to 0700. A record that others can merely read is believed. On Windows
 the owner is not checked here (M13.02).
 
@@ -42,8 +43,8 @@ Then, in this order:
    at its address [proves](#the-proof) it is the one. If it is from before proofs (its record has
    no `proof`) and answers as Taskville, the app loads nothing and says to restart it. If its
    process runs and `/health` gives no answer within 2 s, asked twice, the app says that the engine
-   recorded in that file does not answer, to try again, or to end that process (by its number) if
-   it stays so; it loads nothing, takes no link and starts nothing, offers to try again, and
+   recorded in that file does not answer, to try again, and to end the process of that number if
+   it stays so and is Taskville's engine; it loads nothing, takes no link and starts nothing, offers to try again, and
    `taskville start` and `serve` say the same and exit 1. An answer that is not the engine's
    (somebody else on the port, or a number used again) makes it not live, and a start goes on.
 2. The engine of the link saved for this home (see [the two stores](#two-stores)), if it answers
@@ -98,7 +99,9 @@ or of the app, once the new start has proved itself.
 
 **The link store** holds what pasted links brought, and nothing from a record. A pasted link to an
 address that this home's record names goes to the home's store, and only to an engine that proves
-itself; one to any other address goes to the link store, whatever held that address before. The
+itself; one to any other address goes to the link store, whatever held that address before. Where
+the home comes to record that address while the link's page is loaded, whether or not the load
+succeeds, the link is dropped and the app chooses an engine again. The
 app removes what the link store keeps of an address, and the link saved for it, when it sees the
 home record that address (when it next chooses an engine, or at the next request of a page shown
 from there, which then gives way to one that comes through the record) and before it pairs with an

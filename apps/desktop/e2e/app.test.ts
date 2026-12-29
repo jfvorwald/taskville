@@ -641,37 +641,41 @@ describe.skipIf(!ENGINE_RUNS)("whoever takes the port of a recorded engine", () 
   const thread = () =>
     Number(readdirSync("/proc/self/task").find((id) => id !== String(process.pid)));
 
-  it.each([
-    ["a process", () => process.pid],
-    ["a thread", thread],
-  ])("gets nothing but the challenge when the number is now %s", async (_what, number) => {
-    const { home, port, engine, launch, app } = await pairedByRecord();
-    const page = await app.city(engine.origin);
-    const was = record(home) as { pid: number };
-    process.kill(was.pid, "SIGKILL");
-    await until("the engine to be gone", async () => !(await answering(engine.origin)));
-    // The record the engine left, with a number that runs: as after the system gave it away.
-    writeFileSync(join(home, "engine.json"), JSON.stringify({ ...was, pid: number() }));
-    const other = await stranger(port);
-    const tried: string[] = [];
-    page.on("request", (request) => tried.push(request.url()));
-    await until("the page to try again", () => tried.length > 0, 60_000);
-    await new Promise((done) => setTimeout(done, 3000));
-    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
-    await app.close();
+  const numbers: [string, () => number][] = [["a process", () => process.pid]];
+  // Threads with numbers of their own, listed in /proc, are Linux's.
+  if (process.platform === "linux") numbers.push(["a thread", thread]);
 
-    // Opened again: the record is of nobody who can prove it, so the old link goes nowhere.
-    const again = await startApp(launch);
-    await pasteLink(again, engine.link);
-    const ask = await again.ownPage("ask");
-    await expect
-      .poll(() => ask.getByRole("alert").textContent())
-      .toMatch(/records an engine at that address/);
-    expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
-    expect(other.sessions).toEqual([]);
-    await again.close();
-    await other.close();
-  });
+  it.each(numbers)(
+    "gets nothing but the challenge when the number is now %s",
+    async (_what, number) => {
+      const { home, port, engine, launch, app } = await pairedByRecord();
+      const page = await app.city(engine.origin);
+      const was = record(home) as { pid: number };
+      process.kill(was.pid, "SIGKILL");
+      await until("the engine to be gone", async () => !(await answering(engine.origin)));
+      // The record the engine left, with a number that runs: as after the system gave it away.
+      writeFileSync(join(home, "engine.json"), JSON.stringify({ ...was, pid: number() }));
+      const other = await stranger(port);
+      const tried: string[] = [];
+      page.on("request", (request) => tried.push(request.url()));
+      await until("the page to try again", () => tried.length > 0, 60_000);
+      await new Promise((done) => setTimeout(done, 3000));
+      expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+      await app.close();
+
+      // Opened again: the record is of nobody who can prove it, so the old link goes nowhere.
+      const again = await startApp(launch);
+      await pasteLink(again, engine.link);
+      const ask = await again.ownPage("ask");
+      await expect
+        .poll(() => ask.getByRole("alert").textContent())
+        .toMatch(/records an engine at that address/);
+      expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
+      expect(other.sessions).toEqual([]);
+      await again.close();
+      await other.close();
+    },
+  );
 
   // The app's own engine on a port it knew by a link: that link must not outlive it.
   it("is not loaded after the app's own engine had the port of a saved link", async () => {
@@ -866,7 +870,7 @@ describe.skipIf(!ENGINE_RUNS)("a recorded engine that gives no answer", () => {
       const problem = await app.ownPage("problem");
       const said = await problem.locator("#body").textContent();
       expect(said).toContain(`${join(home, "engine.json")} does not answer`);
-      expect(said).toContain(`number ${pid}`);
+      expect(said).toContain(`process ${pid} is Taskville's engine`);
       expect(said).not.toMatch(/delete/);
       expect(await problem.getByLabel("Pairing link").isVisible()).toBe(false);
       expect((await app.seen()).urls.filter((url) => url.startsWith("http:"))).toEqual([]);
@@ -1037,6 +1041,34 @@ describe("a link to an engine that the home records while it loads", () => {
     await until("the city from the home's store", async () =>
       /^home-/.test((await app.storeOf()) ?? ""),
     );
+    const settings = join(profile, "taskville-desktop.json");
+    expect(existsSync(settings) ? readFileSync(settings, "utf8") : "").not.toContain(origin);
+    await app.close();
+    await other.close();
+  });
+
+  // Recorded after the first look at its page: the load with the code is not let go.
+  it("is dropped also where the record comes before the load with the code", async () => {
+    const home = folder("home");
+    const profile = folder("profile");
+    let origin = "";
+    let loads = 0;
+    // Records itself as it serves the first page, which says it is not paired.
+    const other = await impostor(
+      (request, response) => {
+        const first = request.url === "/" && ++loads === 1;
+        if (first) writeRecord(home, origin);
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(html(first ? "unpaired" : "paired"));
+      },
+      0,
+      true,
+    );
+    origin = other.origin;
+    const app = await startApp({ home, port: other.port, profile });
+    await pasteLink(app, `${origin}/#pair=abc`);
+    await app.city(origin);
+    expect(await app.storeOf()).toMatch(/^home-/);
     const settings = join(profile, "taskville-desktop.json");
     expect(existsSync(settings) ? readFileSync(settings, "utf8") : "").not.toContain(origin);
     await app.close();

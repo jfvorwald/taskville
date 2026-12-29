@@ -213,6 +213,34 @@ describe.skipIf(process.platform === "win32")("a record another account can have
     expect(readRecord(home)).toEqual({ refused: expect.stringMatching(/another user/) });
   });
 
+  // Only what is not there is no record: what cannot be looked at may name anything.
+  it.skipIf(process.getuid?.() === 0)(
+    "is refused, by name, where a folder on the way may not be searched",
+    () => {
+      const above = mkdtempSync(join(tmpdir(), "tv-record-"));
+      homes.push(above);
+      const home = join(above, "home");
+      mkdirSync(home, { mode: 0o700 });
+      expect(readRecord(join(above, "missing"))).toBeUndefined();
+      chmodSync(above, 0o600);
+      try {
+        expect(readRecord(home)).toEqual({ refused: expect.stringContaining(home) });
+      } finally {
+        chmodSync(above, 0o700);
+      }
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)("is refused where the home may not be searched", () => {
+    const home = record(origin);
+    chmodSync(home, 0o620);
+    try {
+      expect(readRecord(home)).toEqual({ refused: expect.stringContaining(home) });
+    } finally {
+      chmodSync(home, 0o700);
+    }
+  });
+
   it("is none where the home is this account's and holds no record", () => {
     const home = record(origin);
     rmSync(file(home));
@@ -341,7 +369,7 @@ describe("a recorded engine whose process runs and that gives no answer", () => 
     const home = record(`http://127.0.0.1:${port}`, process.pid, "x", more);
     const file = join(home, "engine.json");
     expect(await liveEngine(home)).toEqual({
-      refused: `The engine recorded in ${file} does not answer. Try again; if it stays so, end that process (number ${process.pid}).`,
+      refused: `The engine recorded in ${file} does not answer. Try again; if it stays so and process ${process.pid} is Taskville's engine, end it.`,
     });
   });
 

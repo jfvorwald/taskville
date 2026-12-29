@@ -1,11 +1,10 @@
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { DEFAULT_URL, EngineClient, readToken } from "./client.ts";
 import { CliError, EXIT } from "./errors.ts";
+import { recordText } from "./runtime-info.ts";
 
 /** Where the CLI reads and writes; injected so tests run it in process. */
 export interface Io {
@@ -79,7 +78,10 @@ function pidAlive(pid: number): boolean {
 /** The running engine's URL from `<home>/engine.json`, or undefined unless it is loopback and alive. */
 export function discoverUrl(io: Io, home: string): string | undefined {
   try {
-    const record: unknown = JSON.parse(readFileSync(join(home, "engine.json"), "utf8"));
+    const text = recordText(home);
+    // A refused record names no address: the token goes where it would with no record.
+    if (typeof text !== "string") return undefined;
+    const record: unknown = JSON.parse(text);
     if (typeof record !== "object" || record === null || Array.isArray(record)) return undefined;
     const { url, pid } = record as { url?: unknown; pid?: unknown };
     if (

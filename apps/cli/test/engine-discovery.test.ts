@@ -2,12 +2,13 @@
 // `taskville demo` works with no flags. Seam: `Io.isAlive?: (pid: number) => boolean` decides
 // whether engine.json's pid is alive; tests inject it so nothing depends on real processes.
 
-import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_URL } from "../src/client.ts";
 import { discoverUrl, type Io } from "../src/context.ts";
@@ -398,5 +399,42 @@ describe("demo defaults (M7.09)", () => {
     } finally {
       await engine.close();
     }
+  });
+});
+
+// The record is read before every command, `start` and `serve` among them: by the one safe read,
+// which does not wait on what is no file, reads no more than a record is, and takes no address
+// from what another account could have written.
+describe("how engine.json is read (M13.04)", () => {
+  const url = "http://127.0.0.1:5001";
+  const posix = process.platform !== "win32";
+
+  it.skipIf(!posix).each([
+    ["start", "--no-open"],
+    ["serve", "--headless"],
+  ])("%s says of a pipe in its place that it is none, and ends", (...command) => {
+    const home = homeWith();
+    execFileSync("mkfifo", [join(home, "engine.json")]);
+    const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+    // A read that waits for the pipe's writer would hold this process too: it gets one of its own.
+    const result = spawnSync(process.execPath, [main, ...command, "--home", home, "--port", "1"], {
+      encoding: "utf8",
+      timeout: 20_000,
+      killSignal: "SIGKILL",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("not a plain file");
+  });
+
+  it("is no record beyond the size of one", () => {
+    const home = homeWith({ ...record(url), pad: " ".repeat(70_000) });
+    expect(resolve(home, alive)).toBeUndefined();
+  });
+
+  it.skipIf(!posix)("is no address where the group can write it", () => {
+    const home = homeWith(record(url));
+    chmodSync(join(home, "engine.json"), 0o620);
+    expect(resolve(home, alive)).toBeUndefined();
+    rmSync(join(home, "engine.json"));
   });
 });

@@ -302,14 +302,15 @@ async function useLink(given: string): Promise<string | undefined> {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
   const state = await pairWith(link, ofHome ? HOME_STORE : LINK_STORE);
-  if (state !== "paired") {
-    if (ofHome && !(await record.allows(link.origin))) return unsent(ENGINE_CHANGED);
-    return whyNotPaired(state);
+  if (ofHome && state !== "paired") {
+    return (await record.allows(link.origin)) ? whyNotPaired(state) : unsent(ENGINE_CHANGED);
   }
+  // Recorded, or refused, while it loaded or failed to: no link is saved, and the home decides.
+  const taken = !ofHome && !record.leaves(link.origin);
+  if (state !== "paired" && !taken) return whyNotPaired(state);
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
   if (ofHome) return undefined;
-  // Recorded, or refused, while it loaded: no link is saved, and the home decides.
-  if (!record.leaves(link.origin)) {
+  if (taken) {
     await dropLink(link.origin);
     await decide();
   } else {

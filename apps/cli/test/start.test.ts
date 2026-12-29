@@ -427,7 +427,7 @@ describe("an engine already running", () => {
       });
       expect(await r.exited).toBe(1);
       expect(r.err()).toContain(`${engineJson(s.home)} does not answer`);
-      expect(r.err()).toContain(`number ${process.pid}`);
+      expect(r.err()).toContain(`process ${process.pid} is Taskville's engine`);
       expect(readEngine(s.home)).toEqual(info);
       await expect(fetch(`http://127.0.0.1:${spare}/health`)).rejects.toThrow();
       health?.closeAllConnections();
