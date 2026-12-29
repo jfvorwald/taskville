@@ -22,6 +22,8 @@
     "bootstrap": "node scripts/bootstrap/src/main.ts",
     "retro": "node scripts/retro/src/main.ts",
     "taskville": "node --max-semi-space-size=8 apps/cli/src/main.ts",
+    "desktop": "node apps/desktop/scripts/desktop.ts",
+    "test:desktop": "node apps/desktop/scripts/test.ts",
     "test:e2e:web": "VITE_TV_TEST_HOOKS=1 pnpm --filter @taskville/web exec vite build && pnpm --filter @taskville/web exec playwright test -c ../../tests/e2e/web/playwright.config.ts"
   },
   "devDependencies": {

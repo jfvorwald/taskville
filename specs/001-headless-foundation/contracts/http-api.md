@@ -537,6 +537,15 @@ a loopback origin plus the bridge route.
 `503` with `db: "error"` when the database cannot be read.
 While `taskville watch on` shares this computer, both also carry `"sharing": { "since", "run" }`: since when, and which run.
 
+**The engine's proof (M13.04).** A `GET /health` with the header `Taskville-Challenge: <43
+base64url characters>`, with any credential or none, is answered as it would be without it, plus
+`Taskville-Proof: base64url(HMAC-SHA256(key, "taskville-engine\n" + "http://127.0.0.1:<port>" +
+"\n" + challenge))`. The key is the 32 bytes that `proof` in `<home>/engine.json` decodes to, made
+at each start; the address is the engine's own, whatever the Host header says. A header of any
+other form is ignored. The Host and Origin checks come first. It tells a caller nothing else.
+From the moment the engine lets its port go, whatever still asks on an old connection is answered
+503 with no proof (M13.13): whoever took the port could pass a proof on as their own.
+
 ## Later routes (ARCHITECTURE.md section 10, not in this feature)
 
 `POST /v1/sources/claude-code/hooks` (M2), `GET /v1/agents/:id/feed` and

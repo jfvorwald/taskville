@@ -1,11 +1,10 @@
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { DEFAULT_URL, EngineClient, readToken } from "./client.ts";
 import { CliError, EXIT } from "./errors.ts";
+import { type Refused, recordText } from "./runtime-info.ts";
 
 /** Where the CLI reads and writes; injected so tests run it in process. */
 export interface Io {
@@ -76,10 +75,15 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** The running engine's URL from `<home>/engine.json`, or undefined unless it is loopback and alive. */
-export function discoverUrl(io: Io, home: string): string | undefined {
+/**
+ * What `<home>/engine.json` leads to: the URL of its engine if that is loopback and alive, why the
+ * file is not read, or undefined. Refused is not absent: nothing else is to be taken for it.
+ */
+export function discover(io: Io, home: string): string | Refused | undefined {
   try {
-    const record: unknown = JSON.parse(readFileSync(join(home, "engine.json"), "utf8"));
+    const text = recordText(home);
+    if (typeof text !== "string") return text;
+    const record: unknown = JSON.parse(text);
     if (typeof record !== "object" || record === null || Array.isArray(record)) return undefined;
     const { url, pid } = record as { url?: unknown; pid?: unknown };
     if (
@@ -107,6 +111,12 @@ export function discoverUrl(io: Io, home: string): string | undefined {
   }
 }
 
+/** The running engine's URL from `<home>/engine.json`, or undefined where there is none to use. */
+export function discoverUrl(io: Io, home: string): string | undefined {
+  const found = discover(io, home);
+  return typeof found === "string" ? found : undefined;
+}
+
 /** The part of `process.stdin` that `serve` uses. */
 export interface KeyInput {
   isTTY?: boolean;
@@ -130,7 +140,10 @@ export interface Context {
   io: Io;
   home: string;
   url: string;
+  /** Why the address was not to be had from the home's record, where it was looked for there. */
+  refused: string | undefined;
   json: boolean;
+  /** Throws where the record is refused: `url` is then anyone's, and gets no token. */
   client(): EngineClient;
 }
 
@@ -177,13 +190,19 @@ export function parseCommand(io: Io, args: string[], options: Options, usage: st
       `The engine URL must be http://127.0.0.1:<port> or http://localhost:<port>, got ${JSON.stringify(explicit)}.\nUsage: ${usage}`,
     );
   }
-  const url = explicit ?? discoverUrl(io, home) ?? DEFAULT_URL;
+  const found = explicit === undefined ? discover(io, home) : undefined;
+  const refused = typeof found === "object" ? found.refused : undefined;
+  const url = explicit ?? (typeof found === "string" ? found : DEFAULT_URL);
   const context: Context = {
     io,
     home,
     url,
+    refused,
     json: values.json === true,
-    client: () => new EngineClient({ url, token: readToken(home), signal: io.signal }),
+    client: () => {
+      if (refused !== undefined) throw new CliError(EXIT.failure, refused);
+      return new EngineClient({ url, token: readToken(home), signal: io.signal });
+    },
   };
   return { values, context };
 }
