@@ -45,7 +45,10 @@ const { values: flags } = parseArgs({
 });
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const asked = { flag: text(flags.home), env: process.env, cwd: process.cwd() };
-/** Why Windows' door to the home is shut (`resolveHome`), if it is: nothing is read from it then. */
+/**
+ * Why Windows' door to the home is shut (`resolveHome`), if it is. Its path is then looked at by
+ * nothing here: a look at a share goes to another computer.
+ */
 let shut: string | undefined;
 function enterHome(): string {
   try {
@@ -59,7 +62,9 @@ function enterHome(): string {
 }
 const home = enterHome();
 const portFlag = text(flags.port);
-const HOME_STORE = homeStore(home);
+// The store's name takes a look along the path. A home that is refused gets no store: no city is
+// loaded for it.
+const HOME_STORE = shut === undefined ? homeStore(home) : "home-refused";
 
 /** Whatever is printed may repeat an address, so a link is cut out of it. */
 const redact = (message: string) => message.replace(/#pair=[^\s'"]+/g, "#pair=...");
@@ -455,6 +460,7 @@ async function choose(again: number): Promise<void> {
 
 /** A link from the person. Returns what was wrong with it, or nothing. */
 async function useLink(given: string): Promise<string | undefined> {
+  if (shut !== undefined) return shut;
   const link = parsePairingLink(given);
   if (link === undefined) {
     return "That is not a pairing link. It looks like http://127.0.0.1:4807/#pair=...";
@@ -586,9 +592,12 @@ function start(): void {
     home,
     port: portFlag,
   };
-  login = createLogin(loginCommand(startedBy), () =>
-    startProblem(startFiles(startedBy), process.platform),
-  );
+  // Not offered for a home that is refused: a login would start the app on it.
+  if (shut === undefined) {
+    login = createLogin(loginCommand(startedBy), () =>
+      startProblem(startFiles(startedBy), process.platform),
+    );
+  }
   tray = createTray({ show: bringBack, entries, quit: () => app.quit() });
   menus();
   // Read again what may have changed outside the app.

@@ -40,7 +40,9 @@ engine's start tightens it to 0700. A record that others can merely read is beli
 
 On Windows the access lists are asked instead (M13.02). A home or a record that another account
 may open, also only to read, is refused, and so is a home that is a link, on a network drive or on
-a drive that keeps no access lists. A folder that was there is not tightened.
+a drive that keeps no access lists. A folder that was there is not tightened. Where the home is a
+link, on a share or on a network drive, the window says why, nothing in the app looks at its path
+again, and "Open at login" is not offered. `pnpm desktop` hands the path on as it was given.
 
 Then, in this order:
 
