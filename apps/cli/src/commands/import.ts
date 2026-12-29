@@ -1,25 +1,26 @@
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { slugify } from "@taskville/engine/src/config/config.ts";
+import { projectTextProblem } from "@taskville/engine/src/projects/index.ts";
 import type { ImportStarted, ImportStatusWire, ProjectsResponse } from "@taskville/protocol";
 import { isAbort } from "../client.ts";
-import type { Io } from "../context.ts";
+import type { Io, Values } from "../context.ts";
 import { parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { shellWord } from "../watch/keep/format.ts";
+import { visible } from "./doctor.ts";
+import { freeId } from "./init.ts";
+import { powershellQuote } from "./install-settings.ts";
 
 const USAGE = "taskville import git|transcripts [--project <id>] [--root <path>] [--json]";
 const KINDS = ["git", "transcripts"];
 const DEFAULT_POLL_MS = 500;
 
 /** The engine's refusals, in words for a terminal. Codes are matched as strings. */
-const REFUSALS = new Map<string, (root: string) => string>([
-  [
-    "root_not_configured",
-    (root) =>
-      `${root} is not a configured root of the project; add it with \`taskville project add --root <dir>\` or pick one with --root`,
-  ],
-  ["import_running", () => "An import is already running for this project; wait for it to finish"],
-  ["unknown_import_kind", () => "The engine has no importer for that kind (not available)"],
-  ["engine_closing", () => "The engine is shutting down; try again once it is back"],
+const REFUSALS = new Map<string, string>([
+  ["import_running", "An import is already running for this project; wait for it to finish"],
+  ["unknown_import_kind", "The engine has no importer for that kind (not available)"],
+  ["engine_closing", "The engine is shutting down; try again once it is back"],
 ]);
 
 /** Consecutive status reads that may fail before the command gives up. */
@@ -62,6 +63,98 @@ function locate(projects: Projects, path: string, only?: string) {
     }
   }
   return { best, tied };
+}
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The top of the Git repository that `path` is in, by its `.git`, or undefined. */
+function repositoryTop(path: string): string | undefined {
+  for (let at = path; ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at;
+    if (dirname(at) === at) return undefined;
+  }
+}
+
+/** What a printed command is made with: what was asked for, and the global options as typed. */
+interface Asked {
+  io: Io;
+  kind: string;
+  values: Values;
+}
+
+/** A command on a line of its own, as it can be pasted. */
+function command({ io, values }: Asked, words: string[]): string {
+  const quote =
+    (io.platform ?? process.platform) === "win32"
+      ? (word: string) => (/^[A-Za-z0-9@+=:.\\/_-]+$/.test(word) ? word : powershellQuote(word))
+      : shellWord;
+  const given = (["home", "url"] as const).flatMap((flag) => {
+    const value = values[flag];
+    return typeof value === "string" ? [`--${flag}`, value] : [];
+  });
+  return `  taskville ${[...words, ...given].map(quote).join(" ")}`;
+}
+
+const importing = (asked: Asked, projectId: string, root: string): string =>
+  command(asked, ["import", asked.kind, "--project", projectId, "--root", root]);
+
+/**
+ * The two commands that make a project of its own for `folder` and import it, or why none can be
+ * made. No command changes a project's roots, so that is the way for a folder no project has.
+ */
+function itsOwn(
+  asked: Asked,
+  projects: Projects,
+  folder: string,
+): { commands: string } | { not: string } {
+  if (asked.kind === "git" && repositoryTop(folder) === undefined) {
+    return { not: `${visible(folder)} is in no Git repository, so there is no history to import.` };
+  }
+  const name = basename(folder).trim().slice(0, 100) || "project";
+  const platform = asked.io.platform ?? process.platform;
+  // What the engine would refuse is not offered.
+  const unfit = projectTextProblem({ name, roots: [folder] }, platform);
+  if (unfit !== undefined) return { not: `${unfit}, so no project can be made for it.` };
+  const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
+  const add = ["project", "add", "--name", name, "--id", id, "--root", folder];
+  return { commands: `${command(asked, add)}\n${importing(asked, id, folder)}` };
+}
+
+const OWN = "that folder a project of its own, then import it:";
+
+/** Why the engine takes `root` for no root of the project, and what does work. */
+function otherRoot(asked: Asked, projects: Projects, projectId: string, root: string): string {
+  const named = `the project "${visible(projectId)}"`;
+  const first = projects.find((p) => p.id === projectId)?.roots[0];
+  const has =
+    first === undefined ? "" : ` Import a root that it has:\n${importing(asked, projectId, first)}`;
+  if (!isFolder(root)) return `There is no folder at ${visible(root)}.${has}`;
+  const own = locate(projects, root, projectId).best;
+  const found = own ?? locate(projects, root).best;
+  if (found !== undefined) {
+    const same = real(found.root) === real(root);
+    // Its own root, refused all the same: naming it again would only be refused again.
+    if (same && found === own) {
+      return `The engine does not take ${visible(root)} for a root of ${named}; see \`taskville project list\`.`;
+    }
+    const of = found === own ? named : `the project "${visible(found.projectId)}"`;
+    const what = same
+      ? `is a root of ${of}`
+      : `lies inside ${visible(found.root)}, a root of ${of}, and only a whole root is imported`;
+    return `${visible(root)} ${what}:\n${importing(asked, found.projectId, found.root)}`;
+  }
+  const why = `${visible(root)} is not a root of ${named}, and no command changes a project's roots.`;
+  const made = itsOwn(asked, projects, root);
+  if ("not" in made) return `${why} ${made.not}${has}`;
+  return has === ""
+    ? `${why} Give ${OWN}\n${made.commands}`
+    : `${why}${has}\nOr give ${OWN}\n${made.commands}`;
 }
 
 /** Waits `ms`, or until the signal aborts; the abort listener never outlives the timer. */
@@ -114,6 +207,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
         ? resolve(values.root)
         : resolve(io.cwd, values.root)
       : undefined;
+  const asked: Asked = { io, kind, values };
   let projectId = flagProject;
   let root = flagRoot;
   if (projectId === undefined || root === undefined) {
@@ -138,9 +232,25 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       if (roots[0] !== undefined) found = { projectId: flagProject, root: roots[0] };
     }
     if (found === undefined) {
+      const named = projects.find((p) => p.id === flagProject);
+      if (flagProject !== undefined && named === undefined) {
+        throw new CliError(
+          EXIT.notFound,
+          `Unknown project "${flagProject}"; see \`taskville project list\``,
+        );
+      }
+      const why = `No project root contains ${visible(flagRoot ?? io.cwd)}.`;
+      // One that was named, or a repository's: any folder a command is typed in could be the home.
+      const folder = flagRoot ?? repositoryTop(io.cwd);
+      const made =
+        folder !== undefined && isFolder(folder)
+          ? itsOwn(asked, projects, folder)
+          : {
+              not: "Pass --project <id> and --root <path>, as `taskville project list` shows them.",
+            };
       throw new CliError(
         EXIT.failure,
-        `No project root contains ${flagRoot ?? io.cwd}; pass --project <id> and --root <path>`,
+        "not" in made ? `${why} ${made.not}` : `${why} Give ${OWN}\n${made.commands}`,
       );
     }
     projectId ??= found.projectId;
@@ -158,10 +268,16 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       return EXIT.failure;
     }
     const code =
-      error instanceof CliError ? /^Engine error \d+ \((\w+)\)/.exec(error.message) : null;
-    const refusal = code?.[1] === undefined ? undefined : REFUSALS.get(code[1]);
+      error instanceof CliError
+        ? /^Engine error \d+ \((\w+)\)/.exec(error.message)?.[1]
+        : undefined;
+    if (code === "root_not_configured") {
+      const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
+      throw new CliError(EXIT.failure, otherRoot(asked, projects, projectId, root));
+    }
+    const refusal = code === undefined ? undefined : REFUSALS.get(code);
     if (refusal === undefined) throw error;
-    throw new CliError(EXIT.failure, refusal(root));
+    throw new CliError(EXIT.failure, refusal);
   }
 
   const pollMs = io.importPollMs ?? DEFAULT_POLL_MS;
