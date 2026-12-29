@@ -63,9 +63,9 @@
   font-size: 0.75rem;
 }
 
+/* Beside the name it ends at the right; on a line of its own it begins at the left (M11.62). */
 .status {
   color: var(--tv-text-muted);
-  margin-left: auto;
 }
 
 .empty {

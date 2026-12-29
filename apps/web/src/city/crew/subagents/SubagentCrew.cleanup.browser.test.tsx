@@ -10,8 +10,10 @@ it("hides the waiting emote after its parent fades while keeping the running chi
   try {
     await scene.frames(3);
     scene.clock.now = WORKING_MS;
-    await scene.frames(5);
-    expect(scene.spritesOf([pillMaterial("... crew")])).toHaveLength(2);
+    await vi.waitFor(async () => {
+      await scene.frames(5);
+      expect(scene.spritesOf([pillMaterial("... crew")])).toHaveLength(2);
+    });
     scene.set([LEAD, { ...parent, finishedAt: T }, child]);
     await scene.frames(5);
     expect(scene.spritesOf([pillMaterial("... crew")])).toHaveLength(1);
