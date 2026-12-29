@@ -212,8 +212,8 @@
 }
 
 /* On a card beside the city the first row stays one (M11.50). A long name gives way first, from what
-   comes before its last word, since that word may be the folder that tells two of a name apart;
-   then the project does. The whole name is still in the text, and in the list. A name that fits is
+   comes before the folder that tells two of a name apart, or before its last word where there is
+   none; then the project does. The whole name is still in the text, and in the list. A name that fits is
    drawn as it was. A row of a list wraps as before, and shows all of it. */
 .layer > .card .who {
   flex-wrap: nowrap;
@@ -235,8 +235,8 @@
 }
 
 /* The parts of a long name stand in the row by themselves, so that they give way in turn: its start
-   down to a little of it, then the project, and only then its last word. That one loses its start:
-   two folders of one kind mostly differ at their end. */
+   down to a little of it, then the project, and only then its folder or last word. That one loses
+   its start: two folders of one kind mostly differ at their end. */
 .layer > .card .name[data-long] {
   display: contents;
 }

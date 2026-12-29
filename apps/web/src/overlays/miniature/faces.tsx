@@ -32,9 +32,9 @@ export function Sentence({ card }: { card: Card }) {
   );
 }
 
-/** A name in two parts, so that a long one is cut before its last word (`.card .name`). */
-function Name({ name }: { name: string }) {
-  const cut = name.lastIndexOf(" ");
+/** A name in two parts, so that a long one is cut before its sign, or its last word (`.card .name`). */
+function Name({ name, sign }: { name: string; sign: string | undefined }) {
+  const cut = sign === undefined ? name.lastIndexOf(" ") : name.length - sign.length - 1;
   if (cut <= 0) return <span>{name}</span>;
   return (
     <>
@@ -73,7 +73,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
     settings.getSnapshot,
   );
   const key = singleKeys && request !== undefined && request.number <= 9 ? request.number : null;
-  const long = card.name.length > LONG_NAME ? "" : undefined;
+  const long = card.sign !== undefined || card.name.length > LONG_NAME ? "" : undefined;
   const note = breakTime ? breakNote(card.action, card.onBreak) : null;
   return (
     <button
@@ -109,7 +109,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
           <span className={styles.number}>{request.number}</span>
         )}
         <bdi className={styles.name} data-long={long}>
-          <Name name={card.name} />
+          <Name name={card.name} sign={card.sign} />
         </bdi>
         {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
         {card.mark !== undefined && <span className={styles.time}>{card.mark}</span>}

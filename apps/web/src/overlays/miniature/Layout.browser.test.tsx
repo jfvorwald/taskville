@@ -718,8 +718,10 @@ async function namesakes(
   name: string,
   folders: readonly string[],
   size?: { width: number; height: number },
+  /** The project they work in; with one of its own, each of them asks for something. */
+  projectId = "p",
 ): Promise<void> {
-  const emit = eventLog("p");
+  const emit = eventLog(projectId);
   const events = folders.flatMap((folder, i) => {
     const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
     return [
@@ -729,11 +731,14 @@ async function namesakes(
         ids,
       ),
       emit("session.started", { workingDirectory: `/synthetic/worktrees/${folder}` }, ids),
+      ...(projectId === "p"
+        ? []
+        : [emit("request.opened", { requestId: `r${i + 1}`, kind: "permission" }, ids)]),
     ];
   });
   const engine = new FakeCityEngine();
-  engine.add("p", events);
-  await appOn(engine, "p", size);
+  engine.add(projectId, events);
+  await appOn(engine, projectId, size);
   const shown = () => all("[data-card] bdi:first-of-type").map((one) => one.textContent ?? "");
   await vi.waitFor(() => {
     for (const folder of folders) expect(shown().some((one) => one.endsWith(folder))).toBe(true);
@@ -794,6 +799,31 @@ it("shows all of a long folder that has room, where only its start differs", asy
     expect(textWidth(folder)).toBeLessThanOrEqual(folder.getBoundingClientRect().width + 0.5);
     expect(folder.getBoundingClientRect().right).toBeLessThan(card.getBoundingClientRect().right);
   }
+});
+
+it("keeps a folder of several words together, however long the name before it", async () => {
+  const folders = ["red integration", "blue integration"];
+  await namesakes("Migration rehearsal and nightly sweep agent", folders);
+  const shown = cards().map((card) => {
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(textWidth(folder)).toBeLessThanOrEqual(folder.getBoundingClientRect().width + 0.5);
+    return folder.textContent?.trim();
+  });
+  expect(shown.sort()).toEqual(["blue integration", "red integration"]);
+});
+
+it("keeps the folder of a short name on a request whose project has a long one", async () => {
+  await namesakes("Eve", ["tide-a", "tide-b"], undefined, "harbour-lights-and-masts-sweep");
+  expect(cards()).toHaveLength(2);
+  const shown = cards().map((card) => {
+    expect(card.dataset.request).toBeDefined();
+    const project = card.querySelectorAll("bdi")[1] as HTMLElement;
+    expect(project.scrollWidth, "a row with no room to spare").toBeGreaterThan(project.clientWidth);
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(textWidth(folder)).toBeLessThanOrEqual(folder.getBoundingClientRect().width + 0.5);
+    return folder.textContent?.trim();
+  });
+  expect(shown.sort()).toEqual(["tide-a", "tide-b"]);
 });
 
 it("reads a long name whole in the list of a phone", async () => {
