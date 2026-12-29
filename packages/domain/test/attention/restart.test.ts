@@ -275,3 +275,52 @@ describe("a notice and a kept request", () => {
     expect(after.requests.r2?.state).toBe("open");
   });
 });
+
+describe("a notice delayed past the end of a kept request", () => {
+  /** Asked, restarted, gone on from; then the notice of `promptId`, raised before that. */
+  const delayed = (sourceId: string, promptId: string | undefined, late = false) => {
+    const emit = eventStream();
+    const asked = prompted(opened(emit, "r1", { sourceId }), "p1");
+    const restarted = restart(emit, "r1");
+    const noticed = notice(emit, promptId);
+    const ended = wentOn(emit, "tool_call.started", late ? { late: true } : {});
+    return { emit, ended, state: run([asked, restarted, ended, noticed]) };
+  };
+
+  it.each([
+    ["held", BRIDGE, false],
+    ["never held", UNHELD, false],
+    ["held, ended by a spooled event", BRIDGE, true],
+  ])("folds into the closed request of its prompt, %s", (_, sourceId, late) => {
+    const { emit, ended, state } = delayed(sourceId, "p1", late);
+    expect(Object.keys(state.requests)).toEqual(["r1"]);
+    expect(state.requests.r1).toMatchObject({
+      state: "answered_elsewhere",
+      unheldEndedAt: ended.occurredAt,
+      mergedRequestIds: [NOTICE],
+    });
+    expect(state.requests.r1?.resolvedAt).toBeUndefined();
+    // Folded away, the notice ends with the next step as any other does.
+    const next = run([wentOn(emit, "session.turn_ended")], state);
+    expect(next.requests.r1?.leadNotices?.requests.map((one) => one.state)).not.toContain("open");
+  });
+
+  it.each([
+    ["names none", undefined],
+    ["names another", "p2"],
+  ])("stays its own where it %s", (_, promptId) => {
+    const { state } = delayed(BRIDGE, promptId);
+    expect(state.requests.r1?.mergedRequestIds).toEqual([]);
+    expect(state.requests[NOTICE]).toMatchObject({ state: "open" });
+    expect(state.requests[NOTICE]?.restartedAt).toBeUndefined();
+  });
+
+  it("stays its own where it happened after the end", () => {
+    const emit = eventStream();
+    const asked = prompted(opened(emit, "r1"), "p1");
+    const restarted = restart(emit, "r1");
+    const ended = wentOn(emit, "tool_call.started");
+    const state = run([asked, restarted, ended, notice(emit, "p1")]);
+    expect(state.requests[NOTICE]).toMatchObject({ state: "open" });
+  });
+});

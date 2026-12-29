@@ -256,7 +256,9 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   `unheldEndedAt` for an unheld Claude call. A held Claude call can
   record `heldExpiredAt` when it expires. Each limits the period of
   ambiguity, excluding the endpoint. Neither can establish a match
-  after closure.
+  after closure, save for a request with `restartedAt`: closed by inference, it
+  records when in `unheldEndedAt` (the closing event's own time), and a delayed
+  notice of the same known prompt that occurred before then folds into it.
 - A request closes as `answered_elsewhere` when the next event from the same
   session arrives (`tool_call.finished`, `session.turn_ended`,
   `session.turn_failed`, `session.prompt_submitted`, `session.ended`) and the
@@ -290,7 +292,9 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   `session.ended` of its session from any agent. A `late` event counts only if it
   occurred no earlier than the request was opened. No other request is merged
   into or with it, except a `permission_prompt` notice where both name the same
-  prompt ID; any other notice is a wait of its own. A notice folded into the
+  prompt ID; any other notice is a wait of its own. Closed that way it has no
+  `resolvedAt`, so no outcome is claimed for it: how it was answered is not
+  known. A notice folded into the
   request and split out again later gets its `restartedAt`. On a watch page,
   where `possibly` is all that is sent, strict attribution does set it aside.
 - At start the engine writes `request.expired` for every open request and folded
@@ -298,8 +302,9 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   where the computer was started since the request was opened: no session outlives
   that. It knows by the boot ID (Linux, WSL2: `/proc/sys/kernel/random/boot_id`;
   macOS: `kern.bootsessionuuid`), which it keeps in `boot-id` in the home,
-  read only as a plain file and written as a new 0600 file renamed over the old
-  name, so a link there is neither read through nor written through. Where
+  read only as a plain file of the engine's own account (POSIX) and written as a
+  new 0600 file renamed over the old name, so a link there is neither read
+  through nor written through. Where
   either start cannot name its boot (Windows, or the first start with this rule),
   the request must be older than the uptime by more than one hour. A request kept
   over an earlier start is written again only to close it in this way. The answer

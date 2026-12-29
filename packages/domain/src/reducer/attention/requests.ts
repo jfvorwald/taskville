@@ -536,11 +536,13 @@ function canMergeNotice(notice: PendingRequest, bridge: PendingRequest): boolean
   // A bridge can make a match ambiguous even if it cannot absorb another notice.
   if (bridge.hasMergedNotice && (promptId === undefined || promptId !== bridge.noticePromptId))
     return false;
+  // A kept request ends by inference (M11.58), which records its time as an end of the wait.
+  const ended =
+    bridge.resolvedAt !== undefined ||
+    (bridge.restartedAt !== undefined && bridge.unheldEndedAt !== undefined);
   return (
     bridge.state === "open" ||
-    (bridge.resolvedAt !== undefined &&
-      promptId !== undefined &&
-      promptId === bridge.permissionCorrelation?.promptId)
+    (ended && promptId !== undefined && promptId === bridge.permissionCorrelation?.promptId)
   );
 }
 
@@ -930,7 +932,8 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
     const correlation = current.permissionCorrelation;
     const request =
       current.leadNotices !== undefined &&
-      current.restartedAt === undefined &&
+      // While it is kept, its notices go with it (`closeRestarted`).
+      (current.restartedAt === undefined || current.state !== "open") &&
       !(
         event.late &&
         correlation !== undefined &&
@@ -1076,6 +1079,8 @@ function closeRestarted(state: RequestsState, event: StoredEnvelope): RequestsSt
     requests[request.id] = {
       ...closeLeadNotices(request, () => true, "answered_elsewhere"),
       state: "answered_elsewhere",
+      // When the wait ended, by inference: a notice of it that arrives late is known by this.
+      unheldEndedAt: event.occurredAt,
     };
   }
   return requests === undefined ? state : { ...state, requests };

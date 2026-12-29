@@ -163,6 +163,9 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
 
 const NOT_HELD_TEXT = "The hold ended. Answer in the terminal, or open the session.";
 
+const UNKNOWN_END_TEXT =
+  "Taskville restarted while this waited, and its agent has gone on since. How it was answered is not known.";
+
 const REFUSAL_TEXT: Record<Refusal, string> = {
   failed: "Could not load the exact input, so this cannot be answered here.",
   released: NOT_HELD_TEXT,
@@ -852,7 +855,9 @@ function CardBody({
 
   // A notice can name the session and folder, so privacy never shows one.
   const notice = privacyMode ? "" : (review.notice ?? "");
-  const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
+  const ended =
+    state === "answered_elsewhere" && target.answerUnknown === true ? UNKNOWN_END_TEXT : undefined;
+  const statusText = state !== "open" ? (ended ?? STATUS_TEXT[state]) : notice;
   // Which namesake, as their card says it.
   const title = (
     <h2 ref={headingRef} className={styles.title} tabIndex={-1}>

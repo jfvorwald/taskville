@@ -351,7 +351,9 @@ Body: an indented tree, two spaces per level (FR-012 clarification):
   (with `(heuristic)` when flagged), task, and the highest attention record:
   `needs you: <kind> <tool> - <reason>`, `trouble: <kind> - <reason>`, or
   `waiting`. Heuristic attention is labeled, for example `trouble (heuristic):
-  quiet for 12 min` or `needs you (heuristic): ...`. A guessed name and kind from a
+  quiet for 12 min` or `needs you (heuristic): ...`. A request kept over a
+  restart of the engine (`restartedAt`) is `possibly needs you: ...`, and a
+  certain need of the same agent is shown before it. A guessed name and kind from a
   heuristic registration (decision #120) is shown after the activity as
   `maybe <name> (<kind>, heuristic)`, never in place of the recorded name. Masked or truncated reasons show a `[masked]` or `[truncated]`
   marker.
@@ -372,7 +374,9 @@ stable enough to diff in tests. With `--all` it also carries `"retired": { "agen
 
 Without `--project`, lists every project's requests. One line per request: project,
 agent, kind, tool, waiting since, `answerable: yes|no` (yes only while the bridge
-holds the request, M4), and reason. Only `open` requests unless `--all`. The command reads
+holds the request, M4), state, and reason. A request kept over a restart of the engine
+reads `open (possibly needs you)`, and once its agent has gone on, with no recorded
+outcome, `closed (answer unknown)`. Only `open` requests unless `--all`. The command reads
 the `requests` map from each project's snapshot; there is no separate route.
 
 With `--all`, a line `N older closed requests are in the event log` (singular `1 older

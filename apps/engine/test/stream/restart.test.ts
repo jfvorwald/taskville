@@ -10,7 +10,7 @@ import {
 import { dirname, join } from "node:path";
 import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
 import { type ProjectState, projectStateHash, replay } from "@taskville/domain/reducer";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { commitEngineEvent } from "../../src/bridge/commit.ts";
 import { type Computer, computerNow } from "../../src/stream/computer.ts";
 import { addProject, bootInProcess, type Engine, ingest, input, useDbPath } from "./helpers.ts";
@@ -199,6 +199,23 @@ describe("a request open when the engine starts", () => {
       expect.soft(readFileSync(file, "utf8")).toBe("boot-1\n");
     },
   );
+
+  it.skipIf(process.getuid === undefined)("takes no other account's marker", async () => {
+    await waiting();
+    const file = join(dirname(dbPath()), "boot-id");
+    writeFileSync(file, "another-boot\n");
+    engine?.close();
+    engine = undefined;
+    const other = (process.getuid?.() ?? 0) + 1;
+    const uid = vi.spyOn(process, "getuid").mockReturnValue(other);
+    try {
+      // Believed, this would have been another boot, and the request over.
+      start(boot("boot-1"), ASKED + 1000);
+      expect(request()?.state).toBe("open");
+    } finally {
+      uid.mockRestore();
+    }
+  });
 
   it.runIf(process.platform === "linux")("names this computer's boot", () => {
     const computer = computerNow();

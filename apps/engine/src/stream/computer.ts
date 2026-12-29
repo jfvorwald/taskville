@@ -51,8 +51,8 @@ function readBootId(): string | undefined {
 const UPTIME_SLACK_MS = 60 * 60_000;
 
 /**
- * The marker's text, only from a plain file: the home was open to a group until this start
- * tightened it, so a link there may be another account's, and nothing it names is read.
+ * The marker's text, only from a plain file of this account: the home was open to a group until
+ * this start tightened it, so what is there may be another account's. Nothing a link names is read.
  */
 function readMarker(file: string): string | undefined {
   try {
@@ -61,7 +61,11 @@ function readMarker(file: string): string | undefined {
     const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = constants;
     const fd = openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     try {
-      return fstatSync(fd).isFile() ? readFileSync(fd, "utf8").trim() || undefined : undefined;
+      const stats = fstatSync(fd);
+      // Windows has no user IDs; there the home's access list is what was checked.
+      const uid = process.getuid?.();
+      if (!stats.isFile() || (uid !== undefined && stats.uid !== uid)) return undefined;
+      return readFileSync(fd, "utf8").trim() || undefined;
     } finally {
       closeSync(fd);
     }

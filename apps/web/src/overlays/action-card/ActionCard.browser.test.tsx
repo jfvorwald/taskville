@@ -10,6 +10,7 @@ import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { ActionCard, actionCardOverlay } from "./ActionCard.tsx";
+import { useCardTarget } from "./target.ts";
 
 // M4.07 (ARCHITECTURE.md 2.4, 3, 9; decisions #116 D4 and #271): the action card, one test group
 // per state.
@@ -240,6 +241,19 @@ function tree(
         <ActionCard {...overlayProps(selectedId, mode)} store={store} fetch={engine.fetch} />
       </div>
     </SessionProvider>
+  );
+}
+
+/** The card of a request asked for by its number, as the overlay host asks for it. */
+function Numbered({ store, engine }: { store: DataStore; engine: Engine }) {
+  const target = useCardTarget(store, "a1", "req-1");
+  return (
+    <ActionCard
+      {...overlayProps("a1", "live")}
+      liveTarget={target}
+      store={store}
+      fetch={engine.fetch}
+    />
   );
 }
 
@@ -880,6 +894,61 @@ describe("ActionCard: states", () => {
     await vi.waitFor(() => expect(stateOf()).toBe("answered_elsewhere"));
     expect(cardText()).toContain("Answered in the terminal, or its turn ended.");
     await expectEnded();
+  });
+
+  const UNKNOWN =
+    "Taskville restarted while this waited, and its agent has gone on since. How it was answered is not known.";
+  const kept = () =>
+    makeStore({
+      requests: {
+        "req-1": request({ answerable: false, restartedAt: "2026-10-31T10:00:00Z" }),
+      },
+    });
+  const recordNow = (store: DataStore, over: Record<string, unknown>) => {
+    const current = store.getState().state as unknown as {
+      requests: Record<string, Record<string, unknown>>;
+    };
+    const record = { ...current.requests["req-1"], ...over };
+    store.setState({
+      attention: [],
+      state: { ...current, requests: { "req-1": record } } as never,
+    });
+  };
+
+  it("kept over a restart and gone on from: says that the answer is not known", async () => {
+    const { store } = await mount({ store: kept() });
+    closeRequest(store, "req-1", "answered_elsewhere");
+    await vi.waitFor(() => expect(stateOf()).toBe("answered_elsewhere"));
+    expect(cardText()).toContain(UNKNOWN);
+    expect(cardText()).not.toContain("Answered in the terminal");
+    // An outcome recorded afterwards is known again.
+    recordNow(store, { resolvedAt: "2026-10-31T10:00:05Z" });
+    await vi.waitFor(() =>
+      expect(cardText()).toContain("Answered in the terminal, or its turn ended."),
+    );
+    expect(cardText()).not.toContain("not known");
+  });
+
+  it("opened after it ended that way: says the same", async () => {
+    const store = makeStore({
+      attention: [],
+      requests: {
+        "req-1": request({
+          answerable: false,
+          restartedAt: "2026-10-31T10:00:00Z",
+          state: "answered_elsewhere",
+        }),
+      },
+    });
+    const engine = createEngine();
+    await render(
+      <SessionProvider value={SESSION_SECRET}>
+        <div style={{ position: "relative", width: 360, height: 640 }}>
+          <Numbered store={store} engine={engine} />
+        </div>
+      </SessionProvider>,
+    );
+    await vi.waitFor(() => expect(cardText()).toContain(UNKNOWN));
   });
 
   it("expired by an event: says expired and disables every button", async () => {
