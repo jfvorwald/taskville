@@ -540,13 +540,20 @@ export function composeServe(
   }
 }
 
+/** The last words of an engine that was asked to stop; the desktop app reads them. */
+function stopped(io: Context["io"]): number {
+  io.stdout("Taskville engine stopped\n");
+  return EXIT.ok;
+}
+
 /**
  * The engine in the foreground, for `serve` and `start`. On a terminal (stdout is a TTY) the
  * console carries a short banner and plain sentences, and the JSON log lines go to
  * `<home>/logs/engine.log`; `--verbose` echoes them to stderr too. `start` always keeps the file.
  * `<home>/engine.json` is written once listening and removed on a clean stop; a live engine
  * recorded there is reported instead of starting a second one. `prepare` runs after that check
- * and before anything is created (`start` builds the web client there).
+ * and before anything is created (`start` builds the web client there). Asked to stop by then, it
+ * gives up the lock and goes no further.
  */
 export async function runEngine(
   context: Context,
@@ -582,7 +589,13 @@ export async function runEngine(
     await prepare?.();
   } catch (error) {
     release();
+    // A build that was ended for the stop is no failure.
+    if (io.signal?.aborted) return stopped(io);
     throw error;
+  }
+  if (io.signal?.aborted) {
+    release();
+    return stopped(io);
   }
   const now = io.now ?? (() => new Date());
   const quiet = io.stdoutIsTTY === true;
@@ -724,8 +737,7 @@ export async function runEngine(
     await listening.close();
     release();
     removePage();
-    io.stdout("Taskville engine stopped\n");
-    return EXIT.ok;
+    return stopped(io);
   } catch (error) {
     // Never leave the terminal raw, whatever failed.
     release();

@@ -14,7 +14,7 @@ import {
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
@@ -146,6 +146,54 @@ export function slowNode(): string {
   }
 }`,
   );
+}
+
+/**
+ * A `pnpm` that never comes to the end of its build, to put before the real one: it starts one
+ * more program, as a build does. `env` also names a web client that is not built, so `taskville
+ * start` builds it; nothing of this checkout is built or emptied.
+ */
+export function slowBuild() {
+  const dir = folder("pnpm");
+  const script = join(dir, "build.cjs");
+  const ran = join(dir, "pids");
+  writeFileSync(
+    script,
+    `const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const more = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+fs.writeFileSync(${JSON.stringify(`${ran}.new`)}, process.pid + " " + more.pid);
+fs.renameSync(${JSON.stringify(`${ran}.new`)}, ${JSON.stringify(ran)});
+setInterval(() => {}, 1000);
+`,
+  );
+  if (WINDOWS) {
+    writeFileSync(join(dir, "pnpm.cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
+  } else {
+    writeFileSync(join(dir, "pnpm"), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, {
+      mode: 0o700,
+    });
+  }
+  const pids = () =>
+    existsSync(ran) ? readFileSync(ran, "utf8").split(" ").map(Number) : undefined;
+  // A test that fails leaves nothing running.
+  cleanups.push(() => {
+    for (const pid of pids() ?? []) if (alive(pid)) process.kill(pid, "SIGKILL");
+  });
+  const path = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  const env = {
+    [path]: `${dir}${delimiter}${process.env[path]}`,
+    TASKVILLE_WEB_DIR: folder("noweb"),
+  };
+  return { env, pids };
+}
+
+export function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
 }
 
 /** `env` on top of this process's own. Windows takes no notice of the case of a name. */
@@ -631,9 +679,17 @@ export async function startApp(launch: Launch) {
         ?.webContents.session.storagePath?.split(/[\\/]/)
         .pop(),
     );
+  /** The engine the app has started, or is starting: its utility process. */
+  const enginePid = () =>
+    app.evaluate(
+      ({ app: electron }) =>
+        electron.getAppMetrics().find((one) => one.name === "Taskville engine")?.pid,
+    );
   return {
     app,
     appUntil,
+    enginePid,
+    running: () => alive(pid),
     seen,
     city,
     ownPage,
