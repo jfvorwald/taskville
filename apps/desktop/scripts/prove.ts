@@ -4,6 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -15,11 +16,12 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Page } from "playwright";
+import { privateHomeProblem } from "../../engine/src/config/private-files.ts";
 import type { Manifest } from "./pack/build.ts";
 import { listing } from "./pack/listing.ts";
 import { decodePng, encodePng, resize } from "./pack/png.ts";
 import { closed, startAndQuit } from "./proof/closed.ts";
-import { driven, homes } from "./proof/driven.ts";
+import { driven, fromOpenFolder, homes } from "./proof/driven.ts";
 import {
   groups,
   helperForEveryCopy,
@@ -30,7 +32,9 @@ import {
   part,
   processes,
   say,
+  system32,
   variant,
+  WINDOWS,
 } from "./proof/kit.ts";
 
 const USAGE =
@@ -47,9 +51,9 @@ const { values, positionals } = parseArgs({
 });
 
 /** Unpacks the archive as a person would, and compares it with what the build said it packed. */
-function unpack(folder: string, work: string): string {
+function unpack(folder: string, into: string): string {
   const manifest = JSON.parse(readFileSync(`${folder}.manifest.json`, "utf8")) as Manifest;
-  const archive = `${folder}${MAC ? ".zip" : ".tar.gz"}`;
+  const archive = `${folder}${MAC || WINDOWS ? ".zip" : ".tar.gz"}`;
   part(`Build ${manifest.id}: ${manifest.name}, commit ${manifest.commit.slice(0, 8)}`);
   if (manifest.dirty) say("    built from a tree with changes that are not committed");
   const bytes = manifest.files.reduce((sum, file) => sum + (file.size ?? 0), 0);
@@ -57,34 +61,55 @@ function unpack(folder: string, work: string): string {
   say(
     `    Electron ${manifest.electron}, Node ${manifest.node}; folder ${megabytes(bytes)}, archive ${megabytes(statSync(archive).size)}`,
   );
-  const into = join(work, "unpacked");
   mkdirSync(into, { mode: 0o755 });
   // The least careful umask there is: what keeps others out has to come with the archive.
   const before = process.umask(0);
   try {
     if (MAC) execFileSync("ditto", ["-x", "-k", archive, into]);
-    else execFileSync("tar", ["-xzf", archive, "-C", into]);
+    else if (WINDOWS) {
+      // Only names go to Windows' `tar`: the folder it works in may have any letters in it.
+      copyFileSync(archive, join(into, "build.zip"));
+      execFileSync(system32("tar.exe"), ["-xf", "build.zip"], { cwd: into });
+      rmSync(join(into, "build.zip"));
+    } else execFileSync("tar", ["-xzf", archive, "-C", into]);
   } finally {
     process.umask(before);
   }
   const root = MAC ? into : join(into, manifest.name);
   if (MAC) chmodSync(into, 0o755);
   const found = listing(root);
+  const how = WINDOWS ? "with Windows' tar" : "with umask 000";
+  // Windows has no modes, and the listing of the folder itself is not in a zip.
+  const compared = WINDOWS ? "byte for byte" : "byte for byte and mode for mode";
   ok(
-    `unpacked with umask 000, the archive holds the ${manifest.files.length} entries of the manifest, byte for byte and mode for mode`,
+    `unpacked ${how}, the archive holds the ${manifest.files.length} entries of the manifest, ${compared}`,
     JSON.stringify(found) === JSON.stringify(manifest.files),
   );
-  ok(
-    "nothing inside can be changed by group or others",
-    found.every((entry) => entry.mode === undefined || (entry.mode & 0o022) === 0),
-  );
   return root;
+}
+
+/** Who may change what was unpacked into a folder of one's own. */
+function keptFromOthers(root: string): void {
+  if (!WINDOWS) {
+    ok(
+      "nothing inside can be changed by group or others",
+      listing(root).every((entry) => entry.mode === undefined || (entry.mode & 0o022) === 0),
+    );
+    return;
+  }
+  const problem = privateHomeProblem(root, { fresh: true });
+  if (problem !== undefined) say(`    ${problem}`);
+  ok(
+    "only this account, the system and administrators may open it: it has the access list of the folder it was unpacked into, one of one's own",
+    problem === undefined,
+  );
 }
 
 /** Since Ubuntu 23.10 the sandbox needs the helper to belong to root. */
 function sandbox(root: string): void {
   const setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-  if (MAC || !existsSync(setting) || readFileSync(setting, "utf8").trim() !== "1") return;
+  if (MAC || WINDOWS || !existsSync(setting) || readFileSync(setting, "utf8").trim() !== "1")
+    return;
   part("This system lets no ordinary program make a sandbox");
   // With no display and no message bus there is no dialog for it to wait at.
   const quiet = { ...process.env };
@@ -124,9 +149,6 @@ function sandbox(root: string): void {
 async function main(): Promise<void> {
   const [given] = positionals;
   if (given === undefined || positionals.length > 1) throw new Error(USAGE);
-  if (process.platform !== "linux" && !MAC) {
-    throw new Error("The proof runs on Linux and macOS. The engine does not run on Windows yet.");
-  }
   const from = process.env.INIT_CWD ?? process.cwd();
   const folder = resolve(from, given);
   const pictureDir = resolve(from, values.pictures ?? `${folder}.proof`);
@@ -134,8 +156,10 @@ async function main(): Promise<void> {
   // A folder of one's own all the way up: `init` refuses a program that others can reach and change.
   mkdirSync(join(homedir(), ".cache"), { recursive: true });
   // Named by the process and not at random: the hook that reports a session's start drops it
-  // where a folder's name looks like a secret, as random letters can.
-  const work = join(homedir(), ".cache", `taskville-prove-${process.pid}`);
+  // where a folder's name looks like a secret, as random letters can. With a space and letters
+  // outside ASCII, as a person's own folder may have; and short, because Chromium's socket in the
+  // temporary folder below it has a limit of 108 bytes on Linux.
+  const work = join(homedir(), ".cache", `tv \u00fc \u00e9 ${process.pid}`);
   mkdirSync(work, { mode: 0o700 });
   const picture = async (page: Page, name: string) => {
     const png = await page.screenshot();
@@ -157,7 +181,8 @@ async function main(): Promise<void> {
       "Claude Code and Codex programs are not run; what they would call is run.",
   );
   try {
-    const root = unpack(folder, work);
+    const root = unpack(folder, join(work, "unpacked"));
+    keptFromOthers(root);
     sandbox(root);
     const build = layoutOf(root);
     await startAndQuit(build, work);
@@ -175,6 +200,17 @@ async function main(): Promise<void> {
     const who = await driven(open, work, picture);
     await homes(open, work, who);
     await closed(build, work);
+    if (WINDOWS) {
+      part("Unpacked into a folder that other accounts may write to");
+      const open = join(work, "open to others");
+      mkdirSync(open);
+      // Every account that has signed in, as a new folder at the top of a drive has it.
+      execFileSync(system32("icacls.exe"), [open, "/grant", "*S-1-5-11:(OI)(CI)M"], {
+        stdio: "ignore",
+      });
+      const there = layoutOf(unpack(folder, join(open, "unpacked")));
+      await fromOpenFolder(there, work, join(open, "driven"), picture);
+    }
     part("Done");
   } finally {
     // What runs out of the folder, and what a step that failed left in a group of ours.
@@ -182,7 +218,8 @@ async function main(): Promise<void> {
       for (const pid of processes(work, group)) kill(pid);
     }
     if (values.keep === true) say(`kept: ${work}`);
-    else rmSync(work, { recursive: true, force: true });
+    // Windows lets go of an ended program's files a moment late.
+    else rmSync(work, { recursive: true, force: true, maxRetries: 30, retryDelay: 500 });
   }
 }
 

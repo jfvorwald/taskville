@@ -3,23 +3,31 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { runPowerShell } from "../../../engine/src/config/private-files.ts";
+import { openCompileCache } from "../pack/compile-cache.ts";
 import { type Fuse, writeFuses } from "../pack/fuses.ts";
 
 export const MAC = process.platform === "darwin";
+export const WINDOWS = process.platform === "win32";
 /** Linux starts it without a screen. Elsewhere the window is shown. */
-export const SCREEN = MAC
-  ? []
-  : ["--ozone-platform=headless", "--ozone-override-screen-size=1920,1080"];
+export const SCREEN =
+  MAC || WINDOWS ? [] : ["--ozone-platform=headless", "--ozone-override-screen-size=1920,1080"];
+
+export const system32 = (program: string) =>
+  join(process.env.SystemRoot ?? "C:\\Windows", "System32", program);
 
 export const say = (text: string) => process.stdout.write(`${text}\n`);
 export const part = (title: string) => say(`\n== ${title}`);
@@ -76,6 +84,17 @@ export interface Layout {
 }
 
 export function layoutOf(root: string): Layout {
+  if (WINDOWS) {
+    const program = join(root, "Taskville.exe");
+    return {
+      root,
+      start: program,
+      program,
+      fused: program,
+      app: join(root, "resources/app"),
+      node: join(root, "resources/node/node.exe"),
+    };
+  }
   if (!MAC) {
     return {
       root,
@@ -103,6 +122,8 @@ export interface Change {
   guard?: false;
   /** Replaced by an empty file: the app keeps the environment it was given. */
   environment?: false;
+  /** Windows: the name of Node's compile cache put back into the program. */
+  compileCache?: true;
 }
 
 /** Set where Chromium's helper has to belong to root: then every copy's helper has to. */
@@ -111,20 +132,37 @@ export function helperForEveryCopy(give: (root: string) => void): void {
   ownHelper = give;
 }
 
+/** A new name for each file of a folder: Windows has no `cp -al`. */
+function linkTree(from: string, to: string): void {
+  mkdirSync(to);
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (entry.isDirectory()) linkTree(join(from, entry.name), join(to, entry.name));
+    else linkSync(join(from, entry.name), join(to, entry.name));
+  }
+}
+
+/** A way to `folder` by another name: a junction on Windows, which needs no right to make. */
+export function linkTo(folder: string, path: string): string {
+  symlinkSync(folder, path, "junction");
+  return path;
+}
+
 /** A copy of the build with something switched back on. */
 export function variant(build: Layout, root: string, change: Change): Layout {
   // Links where they can be: Linux makes none to a file of root's, such as that helper.
-  execFileSync("cp", [MAC ? "-Rpc" : ownHelper ? "-a" : "-al", build.root, root]);
+  if (WINDOWS) linkTree(build.root, root);
+  else execFileSync("cp", [MAC ? "-Rpc" : ownHelper ? "-a" : "-al", build.root, root]);
   ownHelper?.(root);
   const at = layoutOf(root);
   const replace = (file: string, content: Buffer | string) => {
-    const mode = MAC ? {} : { mode: 0o755 };
+    const mode = MAC || WINDOWS ? {} : { mode: 0o755 };
     rmSync(file);
     writeFileSync(file, content, mode);
   };
-  if (change.fuses !== undefined) {
+  if (change.fuses !== undefined || change.compileCache === true) {
     const bytes = readFileSync(at.fused);
-    writeFuses(bytes, change.fuses);
+    if (change.fuses !== undefined) writeFuses(bytes, change.fuses);
+    if (change.compileCache === true) openCompileCache(bytes);
     replace(at.fused, bytes);
   }
   if (change.guard === false) replace(join(at.app, "guard.js"), "");
@@ -147,20 +185,23 @@ export interface Person {
  * that no Node or pnpm of this computer is found.
  */
 export function person(dir: string): Person {
-  const env: Record<string, string> = {
-    HOME: join(dir, "user"),
-    XDG_CONFIG_HOME: join(dir, "user/.config"),
-    XDG_CACHE_HOME: join(dir, "user/.cache"),
-    XDG_DATA_HOME: join(dir, "user/.local/share"),
-    TMPDIR: join(dir, "tmp"),
-    PATH: "/usr/bin:/bin",
-    LANG: "C.UTF-8",
-  };
-  for (const name of ["HOME", "TMPDIR"])
-    mkdirSync(env[name] as string, { recursive: true, mode: 0o700 });
+  const env: Record<string, string> = WINDOWS
+    ? windowsSurroundings(dir)
+    : {
+        HOME: join(dir, "user"),
+        XDG_CONFIG_HOME: join(dir, "user/.config"),
+        XDG_CACHE_HOME: join(dir, "user/.cache"),
+        XDG_DATA_HOME: join(dir, "user/.local/share"),
+        TMPDIR: join(dir, "tmp"),
+        PATH: "/usr/bin:/bin",
+        LANG: "C.UTF-8",
+      };
+  const made = WINDOWS ? ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP"] : ["HOME", "TMPDIR"];
+  for (const name of made) mkdirSync(env[name] as string, { recursive: true, mode: 0o700 });
   // Where the libraries or the graphics card of this computer need saying, and its display, which
   // drawing uses even while no window is put on it.
-  for (const name of ["LD_LIBRARY_PATH", "GALLIUM_DRIVER", "DISPLAY", "XAUTHORITY"]) {
+  const kept = ["LD_LIBRARY_PATH", "GALLIUM_DRIVER", "DISPLAY", "XAUTHORITY"];
+  for (const name of WINDOWS ? [] : kept) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
   }
@@ -170,6 +211,58 @@ export function person(dir: string): Person {
     profile: join(dir, "user/profile"),
     env,
   };
+}
+
+/** The folder of the Git that this computer has: the app's commands look for it, as a person's do. */
+function gitFolder(): string[] {
+  const found = (process.env.PATH ?? "")
+    .split(";")
+    .find((folder) => folder !== "" && existsSync(join(folder, "git.exe")));
+  return found === undefined ? [] : [found];
+}
+
+/** What Windows names for every program, and a user folder of this person's own. */
+function windowsSurroundings(dir: string): Record<string, string> {
+  const user = join(dir, "user");
+  const system = process.env.SystemRoot ?? "C:\\Windows";
+  const env: Record<string, string> = {
+    HOME: user,
+    USERPROFILE: user,
+    HOMEDRIVE: parse(user).root.slice(0, 2),
+    HOMEPATH: user.slice(2),
+    APPDATA: join(user, "AppData", "Roaming"),
+    LOCALAPPDATA: join(user, "AppData", "Local"),
+    TEMP: join(dir, "tmp"),
+    TMP: join(dir, "tmp"),
+    PATH: [
+      system32(""),
+      system,
+      system32("Wbem"),
+      system32("WindowsPowerShell\\v1.0"),
+      ...gitFolder(),
+    ].join(";"),
+  };
+  for (const name of [
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "PATHEXT",
+    "OS",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "COMPUTERNAME",
+    "USERNAME",
+    "USERDOMAIN",
+  ]) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
 }
 
 export const argsFor = (who: Person, port: number) => [
@@ -187,16 +280,23 @@ export interface Started {
   code: () => number | string | undefined;
 }
 
-/** Starts a program in a process group of its own, and keeps what it prints. */
+/**
+ * Starts a program and keeps what it prints: in a process group of its own, or on Windows, which
+ * has no signals to ask with, with a channel that only the starter holds (`quit`).
+ */
 export function start(program: string, args: string[], env: Record<string, string>): Started {
-  const child = spawn(program, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn(program, args, {
+    env,
+    stdio: WINDOWS ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
+    detached: !WINDOWS,
+  });
   if (child.pid !== undefined) groups.add(child.pid);
   let said = "";
   let code: number | string | undefined;
-  child.stdout.on("data", (chunk) => {
+  child.stdout?.on("data", (chunk) => {
     said += chunk;
   });
-  child.stderr.on("data", (chunk) => {
+  child.stderr?.on("data", (chunk) => {
     said += chunk;
   });
   child.on("exit", (status, signal) => {
@@ -205,30 +305,80 @@ export function start(program: string, args: string[], env: Record<string, strin
   return { child, said: () => said, code: () => code };
 }
 
+/** Asks an app to quit: with the signal of a session's end, or on Windows as `pnpm desktop` does. */
+export function quitAsked(started: Started): void {
+  if (WINDOWS) started.child.send("quit", () => {});
+  else started.child.kill("SIGTERM");
+}
+
 /** The process groups this proof started, each by its leader's process. */
 export const groups = new Set<number>();
 
-/**
- * The processes that are ours to end: those that run a program under `folder`, and those of the
- * process group `group`, which we started. One that only names the folder, such as somebody's
- * reading of a log in it, is not ours.
- */
-export function processes(folder: string, group?: number): number[] {
-  const under = `${folder}/`;
+interface Running {
+  pid: number;
+  /** Its group on Linux and macOS, its parent on Windows. */
+  of: number;
+  program: string | undefined;
+}
+
+const WINDOWS_PROCESSES =
+  "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
+  "Get-CimInstance Win32_Process | ForEach-Object { " +
+  "[string]$_.ProcessId + [char]9 + [string]$_.ParentProcessId + [char]9 + $_.ExecutablePath }";
+
+function running(): Running[] {
+  if (WINDOWS) {
+    const printed = runPowerShell(WINDOWS_PROCESSES, {});
+    if (printed === undefined) throw new Error("PowerShell did not list the processes");
+    return printed
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => {
+        const [pid, of, program] = line.split("\t");
+        return { pid: Number(pid), of: Number(of), program: program || undefined };
+      });
+  }
   const listed = execFileSync("ps", ["-axww", "-o", "pid=,pgid=,comm="], {
     encoding: "utf8",
     maxBuffer: 1 << 26,
   });
-  const found: number[] = [];
-  for (const line of listed.split("\n")) {
-    const [, pid, pgid, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
-    if (pid === undefined || Number(pid) === process.pid) continue;
+  return listed.split("\n").flatMap((line) => {
+    const [, pid, of, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
+    if (pid === undefined) return [];
     // Linux cuts `comm` short, and macOS gives the program's whole path there.
-    if (Number(pgid) === group || (MAC ? command : exe(pid))?.startsWith(under)) {
-      found.push(Number(pid));
-    }
+    return [{ pid: Number(pid), of: Number(of), program: MAC ? command : exe(pid) }];
+  });
+}
+
+/** `group` and what it started: by the group, or on Windows by parent after parent. */
+function membersOf(group: number, all: Running[]): Set<number> {
+  if (!WINDOWS) return new Set(all.filter((one) => one.of === group).map((one) => one.pid));
+  const members = new Set([group]);
+  for (let before = 0; before !== members.size; ) {
+    before = members.size;
+    for (const one of all) if (members.has(one.of)) members.add(one.pid);
   }
-  return found;
+  return members;
+}
+
+/**
+ * The processes that are ours to end: those that run a program under `folder`, and those of what
+ * we started as `group`. One that only names the folder, such as somebody's reading of a log in it,
+ * is not ours.
+ */
+export function processes(folder: string, group?: number): number[] {
+  // Windows takes no notice of the case of a name.
+  const as = (path: string) => (WINDOWS ? path.toLowerCase() : path);
+  const under = as(`${folder}${WINDOWS ? "\\" : "/"}`);
+  const all = running();
+  const members = group === undefined ? new Set<number>() : membersOf(group, all);
+  return all
+    .filter(
+      (one) =>
+        one.pid !== process.pid &&
+        (members.has(one.pid) || (one.program !== undefined && as(one.program).startsWith(under))),
+    )
+    .map((one) => one.pid);
 }
 
 function exe(pid: string): string | undefined {
@@ -248,11 +398,25 @@ export function kill(pid: number): void {
   }
 }
 
-/** The program that a process runs. */
-export const programOf = (pid: number): string =>
-  MAC
-    ? execFileSync("ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8" }).trim()
-    : readlinkSync(`/proc/${pid}/exe`);
+/** The program that a process runs, by its real path: a link on the way to it is followed. */
+export function programOf(pid: number): string {
+  const named = () => {
+    if (WINDOWS) return running().find((one) => one.pid === pid)?.program ?? "";
+    if (!MAC) return readlinkSync(`/proc/${pid}/exe`);
+    return execFileSync("ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8" }).trim();
+  };
+  return realPath(named());
+}
+
+export const realPath = (path: string) => realpathSync.native(path);
+
+/** Whether `path` is the folder `folder` or lies in it, however either is written. */
+export function inside(path: string, folder: string): boolean {
+  for (let at = realPath(path); ; at = dirname(at)) {
+    if (at === realPath(folder)) return true;
+    if (dirname(at) === at) return false;
+  }
+}
 
 /** Ends whatever a case left, so that it cannot answer for the next one. */
 export async function end(started: Started, folder: string): Promise<void> {
@@ -291,5 +455,9 @@ export function locks(who: Person): string[] {
           .filter((name) => pattern.test(name))
           .map((name) => join(folder, name))
       : [];
-  return [...named(who.home, /^engine\.json|\.lock$/), ...named(who.profile, /^Singleton/)];
+  // Chromium's lock of a profile: `Singleton...`, on Windows `lockfile`.
+  return [
+    ...named(who.home, /^engine\.json|\.lock$/),
+    ...named(who.profile, /^Singleton|^lockfile$/),
+  ];
 }

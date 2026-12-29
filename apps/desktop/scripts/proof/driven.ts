@@ -1,7 +1,7 @@
 // The window, the hooks and the answer, on the copy of the build that a driver can attach to; and
 // the same home used by this copy and by a checkout. Every session and request here is made up.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
@@ -10,7 +10,10 @@ import {
   end,
   freePort,
   groups,
+  inside,
   type Layout,
+  layoutOf,
+  linkTo,
   locks,
   ok,
   type Person,
@@ -19,14 +22,21 @@ import {
   person,
   processes,
   programOf,
+  quitAsked,
+  realPath,
   record,
   say,
   sleep,
   start,
+  system32,
   until,
+  variant,
+  WINDOWS,
 } from "./kit.ts";
 
 const CHECKOUT_CLI = fileURLToPath(new URL("../../../cli/src/main.ts", import.meta.url));
+/** Windows has no signal to stop an engine with: it is asked as the app asks its own. */
+const PARENT_PORT = new URL("../../e2e/parent-port.ts", import.meta.url).href;
 const CLAUDE_SESSION = "00000000-0000-4000-8000-00000000c1a0";
 const CODEX_SESSION = "00000000-0000-4000-8000-0000000000de";
 
@@ -101,10 +111,11 @@ async function quitApp(app: ElectronApplication): Promise<void> {
   await exited;
 }
 
-async function quit(app: ElectronApplication, build: Layout, who: Person): Promise<void> {
+async function quit(app: ElectronApplication, work: string, who: Person): Promise<void> {
+  // On Windows Playwright's child is the cmd.exe it started the app with.
   const group = app.process().pid;
   await quitApp(app);
-  await until("no process of the app", () => processes(build.root, group).length === 0, 20_000);
+  await until("no process of the app", () => processes(work, group).length === 0, 30_000);
   ok("quitting left no process of the app, its engine or its hooks", true);
   ok(`and no record or lock (${locks(who).join(", ") || "none"})`, locks(who).length === 0);
 }
@@ -143,10 +154,10 @@ const appCli = (app: ElectronApplication, cwd: string, args: string[], last: str
   );
 
 /**
- * Connects `project` as a person does: the menu, the folder, the yes. The system's own dialog to
- * choose a folder cannot be driven, so it is stood in for.
+ * Chooses `project` as a person does: the menu, the folder. The system's own dialog to choose a
+ * folder cannot be driven, so it is stood in for.
  */
-async function connectInWindow(app: ElectronApplication, project: string): Promise<void> {
+async function chooseInWindow(app: ElectronApplication, project: string): Promise<Page> {
   await app.evaluate(({ Menu, dialog }, chosen) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [chosen] });
     Menu.getApplicationMenu()?.getMenuItemById("connect")?.click();
@@ -155,6 +166,12 @@ async function connectInWindow(app: ElectronApplication, project: string): Promi
     app.windows().find((one) => one.url().endsWith("/connect.html")),
   );
   await page.getByRole("button", { name: "Choose a folder..." }).click();
+  return page;
+}
+
+/** Chooses the folder and gives the yes. */
+async function connectInWindow(app: ElectronApplication, project: string): Promise<void> {
+  const page = await chooseInWindow(app, project);
   await page.getByRole("button", { name: "Yes, connect" }).click();
   await until("the window to say it is connected", async () =>
     (await page.getByRole("status").textContent())?.includes("show up in Taskville"),
@@ -169,10 +186,47 @@ async function connectInWindow(app: ElectronApplication, project: string): Promi
   await until("that window to be gone", () => page.isClosed());
 }
 
-/** Runs an installed hook command as the coding tool does: in a shell, the hook's JSON on stdin. */
-function hook(command: string, payload: object, cwd: string, env: Record<string, string>) {
+interface Handler {
+  type: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: { Authorization: string };
+}
+const handler = (file: string, event: string): Handler => {
+  const settings = JSON.parse(readFileSync(file, "utf8")) as {
+    hooks: Record<string, { hooks: Handler[] }[]>;
+  };
+  const found = settings.hooks[event]?.[0]?.hooks[0];
+  if (found === undefined) throw new Error(`${file} has no hook for ${event}`);
+  return found;
+};
+
+/** Whether `handler` runs `node`: by itself, or as the first word of a command for a shell. */
+function runsNode(handler: Handler, node: string): boolean {
+  if (!WINDOWS) return handler.command?.includes(`'${node}'`) === true;
+  // On Windows Claude Code runs it with no shell, and Codex in PowerShell.
+  if (handler.args !== undefined) return handler.command === node;
+  return handler.command?.startsWith(`& '${node.replaceAll("'", "''")}' `) === true;
+}
+
+/**
+ * Runs an installed hook as the coding tool does, the hook's JSON on stdin: with its arguments and
+ * no shell where it has them, else in a shell, on Windows PowerShell as Codex does.
+ */
+function hook(handler: Handler, payload: object, cwd: string, env: Record<string, string>) {
+  const command = handler.command as string;
+  const [program, args] =
+    handler.args !== undefined
+      ? [command, handler.args]
+      : WINDOWS
+        ? [
+            system32("WindowsPowerShell\\v1.0\\powershell.exe"),
+            ["-NoProfile", "-NonInteractive", "-Command", command],
+          ]
+        : ["/bin/sh", ["-c", command]];
   return new Promise<{ out: string; complaints: string }>((done, fail) => {
-    const child = spawn("/bin/sh", ["-c", command], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(program, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let complaints = "";
     child.stdout.on("data", (chunk) => {
@@ -190,29 +244,19 @@ function hook(command: string, payload: object, cwd: string, env: Record<string,
   });
 }
 
-interface Handler {
-  type: string;
-  command?: string;
-  url?: string;
-  headers?: { Authorization: string };
-}
-const handler = (file: string, event: string): Handler => {
-  const settings = JSON.parse(readFileSync(file, "utf8")) as {
-    hooks: Record<string, { hooks: Handler[] }[]>;
-  };
-  const found = settings.hooks[event]?.[0]?.hooks[0];
-  if (found === undefined) throw new Error(`${file} has no hook for ${event}`);
-  return found;
-};
-
-/** Selects the agent that needs the person, and answers its request with Deny. */
-async function denyInWindow(page: Page, agent: string, picture?: () => Promise<void>) {
+/** Selects the agent that needs the person, and answers its request. */
+async function answerInWindow(
+  page: Page,
+  agent: string,
+  answer: "Allow once" | "Deny",
+  picture?: () => Promise<void>,
+) {
   const row = page.getByTestId("agent-list").locator(`[data-agent-id="${agent}"]`);
   await page.locator(`[data-agent-id="${agent}"][data-urgent="true"]`).first().waitFor();
   await row.click();
   await page.getByTestId("action-card").waitFor();
   await picture?.();
-  await page.getByRole("button", { name: "Deny", exact: true }).click();
+  await page.getByRole("button", { name: answer, exact: true }).click();
 }
 
 export async function driven(
@@ -223,8 +267,10 @@ export async function driven(
   part("The window, the hooks and an answer (the copy a driver can attach to)");
   const who = person(join(work, "driven-person"));
   const port = await freePort();
+  // Started by a way that is a link: what is written into the hooks must name the folder itself.
+  const linked = layoutOf(linkTo(build.root, join(work, "a link to the copy \u00fc")));
   const started = Date.now();
-  const app = await open(build, who, port);
+  const app = await open(linked, who, port);
   try {
     const page = await city(app, port);
     say(`    from start to the city: ${((Date.now() - started) / 1000).toFixed(1)} s`);
@@ -241,17 +287,18 @@ export async function driven(
     }));
     ok(
       `started with a Node, NODE_PATH and APPIMAGE chosen for it, the app keeps none (${own.node})`,
-      own.dropped && own.node === build.node,
+      own.dropped && realPath(own.node as string) === realPath(build.node),
     );
     ok("the app started an engine of its own", engine !== undefined);
+    const enginesProgram = programOf(engine?.pid as number);
     ok(
-      `the engine runs under the build's own program (${programOf(engine?.pid as number)})`,
-      programOf(engine?.pid as number).startsWith(build.root),
+      `the engine runs under the build's own program (${enginesProgram})`,
+      inside(enginesProgram, build.root),
     );
     ok("the window paired by itself, once", pairings(who.home) === 1);
     await pictures(page, "1-city");
 
-    const project = join(who.dir, "synthetic-project");
+    const project = join(who.dir, "synthetic project \u00fc");
     mkdirSync(project, { mode: 0o700 });
     execFileSync("git", ["init", "-q"], { cwd: project, env: who.env });
     await connectInWindow(app, project);
@@ -264,17 +311,22 @@ export async function driven(
     ok(`\`install codex\` ran from inside the app`, ran.finished);
     const claude = join(project, ".claude/settings.local.json");
     const codex = join(project, ".codex/hooks.json");
-    const node = realpathSync(build.node);
+    const node = realPath(build.node);
     const written = readFileSync(claude, "utf8") + readFileSync(codex, "utf8");
     ok(
-      `the hooks name the Node that the build brings (${node})`,
-      handler(claude, "SessionStart").command?.includes(`'${node}'`),
+      `the hooks name the Node that the build brings, by its own path (${node})`,
+      runsNode(handler(claude, "SessionStart"), node),
     );
     ok(
       "the hooks installed from inside the app name it too",
-      handler(codex, "SessionStart").command?.includes(`'${node}'`),
+      runsNode(handler(codex, "SessionStart"), node),
     );
-    ok("and Electron's program is named nowhere", !written.includes(build.fused));
+    const electron = [linked.fused, realPath(build.fused)];
+    ok(
+      "and Electron's program is named nowhere",
+      // In the file's own writing too, where a backslash is two.
+      !electron.some((path) => written.includes(JSON.stringify(path).slice(1, -1))),
+    );
 
     const base = {
       session_id: CLAUDE_SESSION,
@@ -283,12 +335,7 @@ export async function driven(
     };
     const tool = { tool_name: "Bash", tool_input: { command: "echo synthetic" } };
     const send = (event: string, more: object) =>
-      hook(
-        handler(claude, event).command as string,
-        { ...base, hook_event_name: event, ...more },
-        project,
-        who.env,
-      );
+      hook(handler(claude, event), { ...base, hook_event_name: event, ...more }, project, who.env);
     await page.getByRole("button", { name: /^Agents \d+$/ }).click();
     const agent = `claude-code:${CLAUDE_SESSION}`;
     const row = page.getByTestId("agent-list").locator(`[data-agent-id="${agent}"]`);
@@ -323,10 +370,10 @@ export async function driven(
         permission_suggestions: [],
       }),
     }).then((response) => response.text());
-    await denyInWindow(page, agent, () => pictures(page, "3-request"));
+    await answerInWindow(page, agent, "Allow once", () => pictures(page, "3-request"));
     const answer = await asked;
     say(`    Claude Code's hook got: ${answer}`);
-    ok("that is Deny", JSON.parse(answer).hookSpecificOutput.decision.behavior === "deny");
+    ok("that is Allow", JSON.parse(answer).hookSpecificOutput.decision.behavior === "allow");
 
     // Put the answered card away, as a person would: on a small window it lies over the list.
     await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -335,7 +382,7 @@ export async function driven(
     // Codex has no `http` hook: the installed forwarder is a program that prints the answer.
     const codexBase = { session_id: CODEX_SESSION, cwd: project, model: "synthetic-model" };
     await hook(
-      handler(codex, "SessionStart").command as string,
+      handler(codex, "SessionStart"),
       { ...codexBase, hook_event_name: "SessionStart", source: "startup" },
       project,
       who.env,
@@ -347,20 +394,24 @@ export async function driven(
     // A wide header has a chip for each project, a small window a menu.
     const chip = page.locator('[aria-label="Projects"] [aria-pressed]', { hasText: "synthetic" });
     if (await chip.isVisible()) await chip.click();
-    else await page.getByRole("combobox", { name: "Project" }).selectOption("synthetic-project");
+    else {
+      const menu = page.getByRole("combobox", { name: "Project" });
+      const name = await menu.locator("option", { hasText: "synthetic" }).textContent();
+      await menu.selectOption(name as string);
+    }
     await sleep(500);
     const forwarded = hook(
-      handler(codex, "PermissionRequest").command as string,
+      handler(codex, "PermissionRequest"),
       { ...codexBase, hook_event_name: "PermissionRequest", ...tool },
       project,
       who.env,
     );
-    await denyInWindow(page, second);
+    await answerInWindow(page, second, "Deny");
     const { out: printed } = await forwarded;
     say(`    Codex's forwarder printed: ${printed}`);
     ok("that is Deny", JSON.parse(printed).hookSpecificOutput.decision.behavior === "deny");
 
-    await quit(app, build, who);
+    await quit(app, work, who);
   } catch (error) {
     // What the window showed when a step failed.
     for (const page of app.windows()) await pictures(page, "failure").catch(() => {});
@@ -368,6 +419,69 @@ export async function driven(
     throw error;
   }
   return who;
+}
+
+/**
+ * The build unpacked where other accounts may write (Windows): what the app says about it.
+ * `build` lies in such a folder, as does the copy that a driver attaches to.
+ */
+export async function fromOpenFolder(
+  build: Layout,
+  work: string,
+  beside: string,
+  pictures: (page: Page, name: string) => Promise<void>,
+): Promise<void> {
+  const as = person(join(work, "open-folder-person"));
+  const first = start(build.start, argsFor(as, await freePort()), as.env);
+  try {
+    await until(
+      "an engine that was paired with",
+      () => record(as.home) && pairings(as.home),
+      60_000,
+    );
+    ok("as it is, it starts and pairs: it does not look at who may change its own folder", true);
+    quitAsked(first);
+    await until("the app to leave", () => first.code() !== undefined);
+  } finally {
+    await end(first, work);
+  }
+
+  const copy = variant(build, beside, {
+    fuses: { runAsNode: true, nodeOptions: true, nodeCliInspect: true },
+    guard: false,
+  });
+  const who = person(join(work, "open-folder-driven"));
+  const port = await freePort();
+  const app = await open(copy, who, port);
+  try {
+    await city(app, port);
+    const project = join(who.dir, "synthetic project \u00fc");
+    mkdirSync(project, { mode: 0o700 });
+    execFileSync("git", ["init", "-q"], { cwd: project, env: who.env });
+    const page = await chooseInWindow(app, project);
+    const said = await until("the window to say why not", async () => {
+      const text = await page.getByRole("status").textContent();
+      const all = `${text}\n${await page.locator("body").textContent()}`;
+      return all.includes("cannot be used for hooks") ? all : undefined;
+    });
+    await pictures(page, "4-open-folder");
+    say(
+      `    the window says: ${/taskville: [^\n]*|[A-Z]:\\[^\n]*cannot be used[^\n]*/.exec(said)?.[0] ?? said}`,
+    );
+    ok(
+      "connecting a project is refused, and the window says why",
+      said.includes("another account"),
+    );
+    ok(
+      "no yes is offered, and nothing was written into the project",
+      (await page.getByRole("button", { name: "Yes, connect" }).isHidden()) &&
+        !existsSync(join(project, ".claude")),
+    );
+    await quit(app, work, who);
+  } catch (error) {
+    await app.close().catch(() => {});
+    throw error;
+  }
 }
 
 /** A checkout's command line on a home, with this computer's Node and PATH. */
@@ -380,9 +494,10 @@ const checkout = (who: Person, cwd: string, args: string[]) =>
 
 /** `taskville start` of a checkout, in the foreground of nobody's terminal. */
 async function checkoutEngine(who: Person, port: number) {
+  const asked = WINDOWS ? ["--import", PARENT_PORT] : [];
   const started = start(
     process.execPath,
-    [CHECKOUT_CLI, "start", "--no-open", "--home", who.home, "--port", String(port)],
+    [...asked, CHECKOUT_CLI, "start", "--no-open", "--home", who.home, "--port", String(port)],
     { ...who.env, PATH: process.env.PATH as string },
   );
   const link = await until(
@@ -391,7 +506,8 @@ async function checkoutEngine(who: Person, port: number) {
     180_000,
   );
   const stop = async () => {
-    started.child.kill("SIGINT");
+    if (WINDOWS) started.child.send("stop", () => {});
+    else started.child.kill("SIGINT");
     await until("the checkout engine to stop", () => started.code() !== undefined);
   };
   return { link, stop, started };
@@ -405,7 +521,7 @@ export async function homes(build: Layout, work: string, fromBuild: Person): Pro
     const engine = await checkoutEngine(fromBuild, await freePort());
     ok(
       "a checkout's engine opens the home the build made, with the project its init added",
-      listed(fromBuild).includes("synthetic-project"),
+      listed(fromBuild).includes("synthetic project \u00fc"),
     );
     await engine.stop();
   }
@@ -453,7 +569,7 @@ export async function homes(build: Layout, work: string, fromBuild: Person): Pro
       again.includes("already running") && record(who.home)?.pid === pid,
     );
   } finally {
-    await end(own, build.root);
+    await end(own, work);
   }
   writeFileSync(join(who.dir, "done"), "");
 }

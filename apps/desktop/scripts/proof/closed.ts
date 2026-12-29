@@ -2,13 +2,17 @@
 // not" is paired with a copy that has one thing switched back on and does.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { runPowerShell } from "../../../engine/src/config/private-files.ts";
 import { readFuses } from "../pack/fuses.ts";
 import {
   argsFor,
   end,
   freePort,
+  inside,
   type Layout,
+  layoutOf,
+  linkTo,
   listening,
   locks,
   ok,
@@ -18,6 +22,7 @@ import {
   person,
   processes,
   programOf,
+  quitAsked,
   record,
   type Started,
   say,
@@ -25,17 +30,38 @@ import {
   start,
   until,
   variant,
+  WINDOWS,
 } from "./kit.ts";
 
-/** Node opens its debugger here when a signal asks for it. */
+/** Node opens its debugger here when it is asked to from outside. */
 const SIGNAL_PORT = 9229;
+
+/** The engine of this home answers, with the home's token. */
+async function health(who: Person): Promise<Response> {
+  const engine = record(who.home) as { url: string };
+  const token = readFileSync(join(who.home, "token"), "utf8").trim();
+  return fetch(`${engine.url}/health`, { headers: { authorization: `Bearer ${token}` } });
+}
+
+/** Asks the app to quit, and sees that nothing of it stays. */
+async function quitAndLook(app: Started, who: Person, work: string): Promise<void> {
+  quitAsked(app);
+  await until("the app to leave", () => app.code() !== undefined);
+  await until("no process of the app", () => processes(work, app.child.pid).length === 0, 30_000);
+  const asked = WINDOWS
+    ? "asked to quit as `pnpm desktop` asks, on a channel only its starter holds"
+    : "asked to end";
+  ok(`${asked}, it leaves no process, record or lock`, locks(who).length === 0);
+}
 
 export async function startAndQuit(build: Layout, work: string): Promise<void> {
   part("The build as it is: started as a person starts it, without a driver");
   const who = person(join(work, "final-person"));
   const port = await freePort();
+  const linked = layoutOf(linkTo(build.root, join(work, "a link to it \u00fc")));
+  say("    started by a way that is a link to its folder");
   const at = Date.now();
-  const app = start(build.start, argsFor(who, port), who.env);
+  const app = start(linked.start, argsFor(who, port), who.env);
   try {
     await until(
       "an engine that was paired with",
@@ -44,27 +70,98 @@ export async function startAndQuit(build: Layout, work: string): Promise<void> {
     );
     say(`    from start to the paired window: ${((Date.now() - at) / 1000).toFixed(1)} s`);
     const engine = record(who.home) as { url: string; pid: number };
-    const token = readFileSync(join(who.home, "token"), "utf8").trim();
-    const health = await fetch(`${engine.url}/health`, {
-      headers: { authorization: `Bearer ${token}` },
-    });
-    ok(`the engine answers /health (${health.status}, with the home's token)`, health.ok);
-    ok("it runs under the build's own program", programOf(engine.pid).startsWith(build.root));
+    const answered = await health(who);
+    ok(`the engine answers /health (${answered.status}, with the home's token)`, answered.ok);
+    ok("it runs under the build's own program", inside(programOf(engine.pid), build.root));
     ok("and was paired with once", pairings(who.home) === 1);
     // Else "no process is left" below would say nothing: they are found by the program they run.
-    const running = processes(build.root).length;
+    const running = processes(work, app.child.pid).length;
     ok(`the app and its engine are seen running (${running} processes)`, running >= 2);
-    // What a session end or a shutdown sends.
-    app.child.kill("SIGTERM");
-    await until("the app to leave", () => app.code() !== undefined);
-    await until(
-      "no process of the app",
-      () => processes(build.root, app.child.pid).length === 0,
-      20_000,
+
+    // By the folder itself, while the one started by the link runs.
+    const again = start(build.start, argsFor(who, port), who.env);
+    await until("the second start to end", () => again.code() !== undefined, 60_000);
+    ok(
+      `a second start ends by itself (${again.code()}) and says that Taskville runs already`,
+      again.code() === 0 && again.said().includes("Taskville is running already"),
     );
-    ok(`asked to end, it leaves no process, record or lock`, locks(who).length === 0);
+    ok(
+      "the first keeps its engine and its one pairing",
+      record(who.home)?.pid === engine.pid && pairings(who.home) === 1,
+    );
+    await quitAndLook(app, who, work);
   } finally {
-    await end(app, build.root);
+    await end(app, work);
+  }
+  if (WINDOWS) await logOff(build, work);
+}
+
+/** What Windows sends every window when its user logs off or shuts down. */
+const END_SESSION = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class Session {
+  delegate bool Each(IntPtr window, IntPtr more);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr more);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("user32.dll")]
+  static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint how, uint ms, out IntPtr result);
+  public static int End(uint of) {
+    var told = 0;
+    EnumWindows((window, more) => {
+      uint pid;
+      GetWindowThreadProcessId(window, out pid);
+      if (pid == of) {
+        IntPtr result;
+        SendMessageTimeout(window, 0x11, IntPtr.Zero, IntPtr.Zero, 2, 5000, out result);
+        SendMessageTimeout(window, 0x16, (IntPtr)1, IntPtr.Zero, 2, 5000, out result);
+        told++;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return told;
+  }
+}
+'@
+`;
+
+async function logOff(build: Layout, work: string): Promise<void> {
+  part("A log-off or shut-down: the messages for it, sent to the app's windows alone");
+  const who = person(join(work, "log-off-person"));
+  const port = await freePort();
+  const app = start(build.start, argsFor(who, port), who.env);
+  let first: number;
+  try {
+    await until("an engine", () => record(who.home) && pairings(who.home), 60_000);
+    first = record(who.home)?.pid as number;
+    await sleep(2000);
+    const script = `${END_SESSION}[Console]::Out.Write([Session]::End(${app.child.pid}))`;
+    ok("its windows were told", Number(runPowerShell(script, {})) > 0);
+    await until("the app to leave", () => app.code() !== undefined);
+    await until("no process of the app", () => processes(work, app.child.pid).length === 0, 30_000);
+    say(
+      `    the app ended (${app.code()}); what it left: ${
+        locks(who)
+          .map((path) => basename(path))
+          .join(", ") || "nothing"
+      }`,
+    );
+  } finally {
+    await end(app, work);
+  }
+  const next = start(build.start, argsFor(who, port), who.env);
+  try {
+    await until(
+      "an engine anew",
+      () => ![undefined, first].includes(record(who.home)?.pid),
+      90_000,
+    );
+    await until("its answer", async () => (await health(who)).ok, 60_000);
+    ok("the next start takes over, with an engine of its own that answers", true);
+    await quitAndLook(next, who, work);
+  } finally {
+    await end(next, work);
   }
 }
 
@@ -84,6 +181,7 @@ export async function closed(build: Layout, work: string): Promise<void> {
   const keepsAll = copy("environment", { environment: false });
   const unguarded = copy("no-guard", { guard: false });
   const inspects = copy("inspect", { fuses: { nodeCliInspect: true }, guard: false });
+  const caches = WINDOWS ? copy("compile-cache", { compileCache: true }) : undefined;
 
   const marker = join(work, "it-ran");
   const script = join(work, "other-code.cjs");
@@ -153,23 +251,26 @@ export async function closed(build: Layout, work: string): Promise<void> {
   });
 
   // Electron's own Node reads NODE_COMPILE_CACHE, a folder of compiled code, before the first line
-  // of the app, and no fuse covers it. Only the start script, which Linux alone has, comes first.
-  if (build.program !== build.start) {
-    for (const [on, made] of [
-      [build, false],
-      [past(build), true],
-    ] as const) {
-      const cache = join(work, `compile-cache-${cases}`);
-      await inCase(on, [], { NODE_COMPILE_CACHE: cache }, async (app, who) => {
-        await running(app, who);
-        ok(
-          made
-            ? "  started past the script, the program's Node writes into that folder"
-            : "NODE_COMPILE_CACHE: through the start script nothing reads or makes that folder",
-          existsSync(cache) === made,
-        );
-      });
-    }
+  // of the app, and no fuse covers it. On Linux the start script comes first; on Windows the build
+  // takes the name out of the program. macOS has neither.
+  const compiled: [Layout, boolean, string][] =
+    build.program !== build.start
+      ? [
+          [build, false, "NODE_COMPILE_CACHE: through the start script nothing reads or makes it"],
+          [past(build), true, "  started past the script, the program's Node makes that folder"],
+        ]
+      : caches === undefined
+        ? []
+        : [
+            [build, false, "NODE_COMPILE_CACHE: nothing reads or makes that folder"],
+            [caches, true, "  with the name put back into the program, its Node makes the folder"],
+          ];
+  for (const [on, made, what] of compiled) {
+    const cache = join(work, `compile-cache-${cases}`);
+    await inCase(on, [], { NODE_COMPILE_CACHE: cache }, async (app, who) => {
+      await running(app, who);
+      ok(what, existsSync(cache) === made);
+    });
   }
 
   // --inspect and --remote-debugging-port on the command line.
@@ -198,30 +299,41 @@ export async function closed(build: Layout, work: string): Promise<void> {
   });
   const debugPort = await freePort();
   await refusedAndSilent("--remote-debugging-port", debugPort);
+  // Chromium on Windows takes a slash for the two dashes.
+  if (WINDOWS) await refusedAndSilent("/remote-debugging-port", debugPort);
   await inCase(unguarded, [`--remote-debugging-port=${debugPort}`], {}, async () => {
     await until("DevTools", () => listening(debugPort));
     ok("  without the refusal it listens: Electron has no fuse for this one", true);
   });
 
-  // The signal that opens Node's inspector. With the fuse off it has its usual meaning: end.
+  // What opens the inspector of a running Node from outside: a signal, on Windows a call of Node's
+  // own. With the fuse off the signal has its usual meaning, end, and the call finds no door.
+  const way = WINDOWS ? "Node's call to open a running program's inspector" : "SIGUSR1";
+  const askFor = (pid: number) => {
+    if (!WINDOWS) return void process.kill(pid, "SIGUSR1");
+    try {
+      (process as unknown as { _debugProcess(pid: number): void })._debugProcess(pid);
+    } catch (error) {
+      say(`    the call failed: ${(error as Error).message}`);
+    }
+  };
   if (await listening(SIGNAL_PORT)) {
-    say(`--  port ${SIGNAL_PORT} is in use on this computer: the SIGUSR1 test is left out`);
+    say(`--  port ${SIGNAL_PORT} is in use on this computer: the test of ${way} is left out`);
   } else {
     for (const which of ["the app", "its engine"] as const) {
       const signal = async (on: Layout, opens: boolean) =>
         inCase(on, [], {}, async (app, who) => {
           await running(app, who);
           await sleep(1000);
-          process.kill(
+          askFor(
             which === "the app" ? (app.child.pid as number) : (record(who.home)?.pid as number),
-            "SIGUSR1",
           );
           await sleep(2000);
           const open = await listening(SIGNAL_PORT);
           ok(
             opens
               ? "  with the --inspect fuse on, it opens one"
-              : `SIGUSR1 to ${which} opens no inspector`,
+              : `${way}, for ${which}, opens no inspector`,
             open === opens,
           );
         });
