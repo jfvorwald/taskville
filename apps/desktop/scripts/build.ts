@@ -3,8 +3,8 @@ import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { programCheck } from "../../engine/src/config/private-files.ts";
 import { buildDesktop } from "./pack/build.ts";
+import { othersMayChange } from "./proof/archive.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 // pnpm runs scripts from the checkout: a relative folder is meant from where the person is.
@@ -19,15 +19,10 @@ buildDesktop(root, out).then(
     console.log(`Folder:   ${folder}`);
     console.log(`Archive:  ${archive} (${mb(statSync(archive).size)})`);
     console.log(`Manifest: ${manifest}`);
-    // Windows has no modes: a build takes the access list of the folder it is made in. Whether
-    // another account can change it there is asked as the installer of the hooks asks it.
-    if (process.platform !== "win32") return;
-    const found = programCheck(join(folder, "Taskville.exe"));
-    if (!("problem" in found)) return;
-    // The sentence begins with the installer's subject, the program's hooks: only the reason is ours.
-    const why = found.problem.slice(found.problem.indexOf(": ") + 2);
+    const why = othersMayChange(join(folder, "Taskville.exe"));
+    if (why === undefined) return;
     console.warn(
-      `Note: do not start the app from this folder: ${why}\n  Unpack the archive in your own user folder.`,
+      `Note: do not start the app from this folder: ${why}\n  The archive can be changed there as well. Build it again in your own user folder, with pnpm desktop:build --out <folder>.`,
     );
   },
   (error: Error) => {

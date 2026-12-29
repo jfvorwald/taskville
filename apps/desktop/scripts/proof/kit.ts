@@ -16,6 +16,7 @@ import {
 import { type AddressInfo, createServer } from "node:net";
 import { dirname, join, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { powershellQuote, shellQuote } from "../../../cli/src/commands/install-settings.ts";
 import { runPowerShell } from "../../../engine/src/config/private-files.ts";
 import { openCompileCache } from "../pack/compile-cache.ts";
 import { type Fuse, writeFuses } from "../pack/fuses.ts";
@@ -382,10 +383,15 @@ function running(): Running[] {
  * On Windows, `group` and what it started. Windows keeps a process's parent by its number, also
  * after the parent ended, and gives numbers out again. So a child counts only if it was made while
  * its parent held the number: else an old orphan, the desktop's shell is one, would be ours to end.
+ * Whoever has our number and was not made with ours is somebody else, and so is what that one made.
  * Where Windows did not say when ours was made, nothing is ours by its parent.
  */
 export function byParent(group: number, { made: start, till }: Led, all: Running[]): Set<number> {
   if (start === undefined) return new Set();
+  const holder = all.find((one) => one.pid === group);
+  const next = holder?.made === start ? undefined : holder;
+  // The last moment at which the number was ours, as far as is known.
+  const last = Math.min(till ?? Number.POSITIVE_INFINITY, next?.made ?? Number.POSITIVE_INFINITY);
   // Each member, with when it was made.
   const members = new Map([[group, start]]);
   for (let before = 0; before !== members.size; ) {
@@ -393,11 +399,11 @@ export function byParent(group: number, { made: start, till }: Led, all: Running
     for (const { pid, of, made = 0 } of all) {
       const since = members.get(of);
       if (since === undefined || pid === group || made <= since) continue;
-      if (of !== group || till === undefined || made <= till) members.set(pid, made);
+      if (of !== group || made <= last) members.set(pid, made);
     }
   }
   // Once ours has ended, whoever has its number is somebody else.
-  if (till !== undefined) members.delete(group);
+  if (till !== undefined || next !== undefined) members.delete(group);
   return new Set(members.keys());
 }
 
@@ -527,8 +533,8 @@ export const handler = (file: string, event: string): Handler => {
 
 /** Whether `handler` runs `node`: by itself, or as the first word of a command for a shell. */
 export function runsNode(handler: Handler, node: string): boolean {
-  if (!WINDOWS) return handler.command?.includes(`'${node}'`) === true;
+  if (!WINDOWS) return handler.command?.includes(shellQuote(node)) === true;
   // On Windows Claude Code runs it with no shell, and Codex in PowerShell.
   if (handler.args !== undefined) return handler.command === node;
-  return handler.command?.startsWith(`& '${node.replaceAll("'", "''")}' `) === true;
+  return handler.command?.startsWith(`& ${powershellQuote(node)} `) === true;
 }

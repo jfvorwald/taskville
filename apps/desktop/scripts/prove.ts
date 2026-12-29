@@ -20,6 +20,7 @@ import { privateHomeProblem } from "../../engine/src/config/private-files.ts";
 import type { Manifest } from "./pack/build.ts";
 import { listing } from "./pack/listing.ts";
 import { decodePng, encodePng, resize } from "./pack/png.ts";
+import { archiveOf, ownCopy } from "./proof/archive.ts";
 import { closed, startAndQuit } from "./proof/closed.ts";
 import { driven, fromOpenFolder, homes } from "./proof/driven.ts";
 import { guideCommands } from "./proof/guide.ts";
@@ -55,7 +56,7 @@ const { values, positionals } = parseArgs({
 /** Unpacks the archive as a person would, and compares it with what the build said it packed. */
 function unpack(folder: string, into: string): string {
   const manifest = JSON.parse(readFileSync(`${folder}.manifest.json`, "utf8")) as Manifest;
-  const archive = `${folder}${MAC || WINDOWS ? ".zip" : ".tar.gz"}`;
+  const archive = archiveOf(folder);
   part(`Build ${manifest.id}: ${manifest.name}, commit ${manifest.commit.slice(0, 8)}`);
   if (manifest.dirty) say("    built from a tree with changes that are not committed");
   const bytes = manifest.files.reduce((sum, file) => sum + (file.size ?? 0), 0);
@@ -211,7 +212,8 @@ async function main(): Promise<void> {
       "Claude Code and Codex programs are not run; what they would call is run.",
   );
   try {
-    const root = unpack(folder, join(work, "unpacked"));
+    const taken = ownCopy(folder, join(work, "archive"));
+    const root = unpack(taken, join(work, "unpacked"));
     keptFromOthers(root);
     sandbox(root);
     const build = layoutOf(root);
@@ -231,7 +233,7 @@ async function main(): Promise<void> {
     const who = await driven(open, work, picture);
     await homes(open, work, who);
     await closed(build, work);
-    if (WINDOWS) await openFolder(folder, work, picture);
+    if (WINDOWS) await openFolder(taken, work, picture);
     part("Done");
   } finally {
     // What runs out of the folder, and what a step that failed left in a group of ours.

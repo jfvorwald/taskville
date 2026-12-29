@@ -100,6 +100,12 @@ it("on Windows, what we started and has ended has only what was made before it e
   expect(found(all, { made: 1000, till: 2000 })).toEqual([11]);
 });
 
+it("on Windows, whoever has our number and was not made with ours is somebody else", () => {
+  // Ours has ended, and nobody has told us yet.
+  const all = [made(11, 10, 1100), made(10, 1, 3000), made(40, 10, 3100), made(41, 40, 3200)];
+  expect(found(all)).toEqual([11]);
+});
+
 it("on Windows, a child that is not later than its parent is somebody else's", () => {
   // The number's last holder made it, a moment before the number was ours, or in the same one.
   const others = [made(20, 10, 999.9995), made(21, 20, 1000.5), made(22, 10, 1000)];
