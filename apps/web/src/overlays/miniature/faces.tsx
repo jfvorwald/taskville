@@ -39,19 +39,23 @@ const LEFTWARD =
 /**
  * A name in parts, so that a long one gives way in turn (`.card .name`). What tells it apart is its
  * sign, or else its last word, and goes last. Of a path that is the parent: a folder comes with one
- * only where somebody else has the same folder.
+ * only where somebody else has the same folder. The parts stand from left to right, so what is read
+ * the other way stays whole, and is cut on the side where its less telling end is.
  */
 function Name({ name, sign }: { name: string; sign: string | undefined }) {
-  const cut =
+  const whole = LEFTWARD.test(name);
+  const last =
     sign === undefined ? Math.max(name.lastIndexOf(" "), 0) : name.length - sign.length - 1;
+  const cut = whole ? 0 : last;
+  const leftward = whole || LEFTWARD.test(name.slice(cut));
   const slash = sign === undefined ? -1 : name.indexOf("/", cut);
-  const end = slash === -1 ? name.length : slash + 1;
-  const told = name.slice(cut, end);
+  const end = slash === -1 || leftward ? name.length : slash + 1;
+  const cutRight = leftward && (whole || slash === -1);
   return (
     <>
       {cut > 0 && <span data-start="">{name.slice(0, cut)}</span>}
-      <span data-sign={LEFTWARD.test(told) ? "leftward" : ""}>
-        <span dir="auto">{told}</span>
+      <span data-sign={cutRight ? "cut-right" : ""}>
+        <span dir="auto">{name.slice(cut, end)}</span>
       </span>
       {end < name.length && <span data-rest="">{name.slice(end)}</span>}
     </>

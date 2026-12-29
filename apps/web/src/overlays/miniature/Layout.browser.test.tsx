@@ -917,6 +917,37 @@ it.each([
   }
 });
 
+// Such a name is read from the right, so its last word stands at the left, as in any text.
+it.each([
+  ["a word", "סוכן בדיקות (2)", "סוכן", "(2)"],
+  ["a folder", "סוכן בדיקות release-a", "סוכן", "release-a"],
+])(
+  "keeps the order of a name read from right to left that ends in %s",
+  async (_end, name, first, last) => {
+    await oneWord([name, "worker-003"].sort());
+    const told = cards()
+      .map((card) => card.querySelector("bdi") as HTMLElement)
+      .find((one) => one.textContent === name) as HTMLElement;
+    const at = (word: string) => {
+      const texts = document.createTreeWalker(told, NodeFilter.SHOW_TEXT);
+      for (
+        let text = texts.nextNode() as Text | null;
+        text;
+        text = texts.nextNode() as Text | null
+      ) {
+        const from = text.data.indexOf(word);
+        if (from === -1) continue;
+        const range = document.createRange();
+        range.setStart(text, from);
+        range.setEnd(text, from + word.length);
+        return range.getBoundingClientRect();
+      }
+      throw new Error(`no ${word}`);
+    };
+    expect(at(last).right).toBeLessThanOrEqual(at(first).left);
+  },
+);
+
 it("shows the end of a name of one word too long for its card", async () => {
   await oneWord(["WWWWWWWWWWWWWWWWWWWWWWWa", "WWWWWWWWWWWWWWWWWWWWWWWb"]);
   expect(lettersOnCards((text) => text.length - 1).sort()).toEqual(["a", "b"]);
