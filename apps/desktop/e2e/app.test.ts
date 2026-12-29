@@ -161,6 +161,59 @@ describe("with no engine running", () => {
     },
   );
 
+  // The launcher runs in the checkout: the variable is meant from where the person is.
+  it.skipIf(!ENGINE_RUNS)("reads a relative TASKVILLE_HOME from the person's folder", async () => {
+    const [caller, checkout] = [folder("caller"), folder("checkout")];
+    const port = await freePort();
+    const terminal = startFromTerminal({ port, profile: folder("profile") }, [], {
+      cwd: checkout,
+      env: { INIT_CWD: caller, TASKVILLE_HOME: "tv" },
+    });
+    await until(
+      "an engine in either folder",
+      () => record(join(caller, "tv")) ?? record(join(checkout, "tv")),
+    );
+    expect(existsSync(join(checkout, "tv"))).toBe(false);
+    await terminal.ctrlC();
+    await until("the engine to end", async () => !(await answering(`http://127.0.0.1:${port}`)));
+  });
+
+  // It stopped while the app was making ready to pair. What the start came to says more than that
+  // it stopped, and the notice of it, which waits its turn, leaves that in front.
+  it.skipIf(!ENGINE_RUNS)("does not write over what its start came to", async () => {
+    const home = folder("home");
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const app = await startApp({ home, port, profile: folder("profile") });
+    // Holds the clearing that comes before the app's own engine pairs.
+    await app.app.evaluate(({ session }, name) => {
+      const of = session.fromPartition(name) as unknown as {
+        clearStorageData: (options?: object) => Promise<void>;
+      };
+      const clear = of.clearStorageData.bind(of);
+      of.clearStorageData = (options) =>
+        new Promise((done) => {
+          Object.assign(globalThis, {
+            release: () => {
+              of.clearStorageData = clear;
+              done(clear(options));
+            },
+          });
+        });
+    }, LINK_STORE);
+    await until("the clearing to be held", () => app.app.evaluate(() => "release" in globalThis));
+    process.kill(record(home)?.pid as number, "SIGKILL");
+    await until("the engine to die", async () => !(await answering(origin)));
+    // The app hears of the death a moment after it.
+    await new Promise((done) => setTimeout(done, 500));
+    await app.app.evaluate(() => (globalThis as unknown as { release: () => void }).release());
+    const failed = await app.ownPage("failed");
+    expect(await failed.locator("#body").textContent()).toMatch(/did not pair/);
+    await new Promise((done) => setTimeout(done, 1000));
+    expect(new URL((await app.shownAddress()) as string).searchParams.get("state")).toBe("failed");
+    await app.close();
+  });
+
   it.skipIf(!ENGINE_RUNS)(
     "says in one sentence why it could not start one, and tries again",
     async () => {

@@ -7,7 +7,7 @@ no token and hands out no pairing code.
 
 | Command | Behavior |
 | --- | --- |
-| `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. Only these two options are passed on; anything else is left out, and the command says so. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; it is read as the engine reads it (`~` is your home folder), a relative path from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
+| `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. Only these two options are passed on; anything else is left out, and the command says so. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; the option and the variable are read as the engine reads them (`~` is your home folder), a relative path from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
 | `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`. On Linux no window is put on a screen (`TASKVILLE_DESKTOP_SHOW=1` shows them); elsewhere they are shown. On Windows itself, where no engine runs, the tests that need one are skipped and the rest run against stand-in servers |
 
 A second start with the same profile brings the first window forward, says on the terminal that its

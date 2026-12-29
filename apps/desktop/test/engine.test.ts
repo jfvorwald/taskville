@@ -9,6 +9,7 @@ import {
   chooseEngine,
   engineOver,
   failureSentence,
+  saysStopped,
 } from "../src/rules/engine.ts";
 
 const closers: (() => Promise<unknown>)[] = [];
@@ -192,5 +193,23 @@ describe("engineOver", () => {
     ["", '{"msg":"taskville: inside a log line"}\n'],
   ])("does not take %j %j for it", (stdout, stderr) => {
     expect(engineOver(stdout, stderr)).toBe(false);
+  });
+});
+
+// The notice waits its turn: what it is about may be gone when the turn comes.
+describe("saysStopped: an engine of the app's own has stopped", () => {
+  const dead = { link: { origin: "http://127.0.0.1:4807" } };
+
+  it("is said while it is still the app's engine and its city is in front", () => {
+    expect(saysStopped(dead, dead, dead.link.origin)).toBe(true);
+  });
+
+  it.each([
+    ["the app has let it go", undefined, dead.link.origin],
+    ["another engine is the app's", { link: dead.link }, dead.link.origin],
+    ["another city is in front", dead, "http://127.0.0.1:1"],
+    ["a page of the app is in front", dead, undefined],
+  ])("is not said once %s", (_what, own, city) => {
+    expect(saysStopped(dead, own, city)).toBe(false);
   });
 });

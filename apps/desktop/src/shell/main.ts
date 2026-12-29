@@ -12,7 +12,7 @@ import {
 import { DEFAULT_PORT, loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
-import { answersAsTaskville, chooseEngine } from "../rules/engine.ts";
+import { answersAsTaskville, chooseEngine, saysStopped } from "../rules/engine.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
@@ -82,7 +82,11 @@ function refusal(): string | undefined {
   return found !== undefined && "refused" in found ? found.refused : undefined;
 }
 
-const record = createRecordRule({ read: recorded, runs: (pid) => processRuns(pid), proves });
+const record = createRecordRule({
+  read: () => readRecord(home),
+  runs: (pid) => processRuns(pid),
+  proves,
+});
 
 /** Whatever changes what the window shows runs one after another. */
 let work: Promise<unknown> = Promise.resolve();
@@ -205,17 +209,24 @@ async function stopOwn(): Promise<void> {
   await engine?.stop();
 }
 
+/** Says that the app's own engine stopped, if that is still so of what is in front. */
+async function sayStopped(engine: OwnEngine): Promise<void> {
+  if (!saysStopped(engine, own, shown === pageWindow ? undefined : origin)) return;
+  own = undefined;
+  await showPage({ state: "stopped" });
+}
+
 async function startAndShow(): Promise<void> {
   const slow = setTimeout(() => void showPage({ state: "starting" }), 800);
   try {
-    own = await startOwnEngine(
+    const engine: OwnEngine = await startOwnEngine(
       ["--home", home, ...(portFlag === undefined ? [] : ["--port", portFlag])],
       () => {
-        own = undefined;
         // Ctrl-C in the terminal reaches the engine as well as the app.
-        if (!quitting) void queued(() => showPage({ state: "stopped" }));
+        if (!quitting) void queued(() => sayStopped(engine));
       },
     );
+    own = engine;
   } catch (error) {
     clearTimeout(slow);
     // Another start may have won: then there is an engine to show after all.
@@ -293,7 +304,7 @@ async function useLink(given: string): Promise<string | undefined> {
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
   if (ofHome) return undefined;
   // Recorded, or refused, while it loaded: no link is saved, and the home decides.
-  if (record.names(link.origin) || refusal() !== undefined) {
+  if (!record.leaves(link.origin)) {
     await dropLink(link.origin);
     await decide();
   } else {
@@ -344,7 +355,7 @@ function start(): void {
   };
   /** The link store may send to whatever the home does not record, in a home that is read. */
   const linkAllows = async (at: string) => {
-    if (!record.names(at) && refusal() === undefined) return true;
+    if (record.leaves(at)) return true;
     // Recorded or refused since its link: the home decides again what is shown.
     if (shown?.webContents.session === linkStore) once(decide);
     return false;

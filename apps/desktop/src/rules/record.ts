@@ -17,8 +17,8 @@ interface Record {
 }
 
 interface Probes {
-  /** What `<home>/engine.json` names now. */
-  read(): Record | undefined;
+  /** What `<home>/engine.json` names now, or why the home is not read. */
+  read(): Record | { refused: string } | undefined;
   runs(pid: number): boolean;
   /** Whether what listens at the record's address holds its key. */
   proves(record: Record): Promise<boolean>;
@@ -56,24 +56,28 @@ export function createRecordRule(probes: Probes) {
   /** The start that has proved itself. */
   let proven: string | undefined;
   /**
-   * The record, if its process runs. A look that finds another start or none forgets the proof, so
-   * that a process number that comes to life again has to prove itself, and cannot.
+   * One reading of the home. One that finds another start or none running forgets the proof, so that
+   * a process number that comes to life again has to prove itself, and cannot.
    */
-  const running = () => {
-    const record = probes.read();
-    const found = record !== undefined && probes.runs(record.pid) ? record : undefined;
-    if (found === undefined || startOf(found) !== proven) proven = undefined;
-    return found;
+  const look = () => {
+    const found = probes.read();
+    const refused = found !== undefined && "refused" in found;
+    const record = found === undefined || "refused" in found ? undefined : found;
+    const running = record !== undefined && probes.runs(record.pid) ? record : undefined;
+    if (running === undefined || startOf(running) !== proven) proven = undefined;
+    return { refused, record, running };
   };
   const live = (origin: string) => {
-    const record = running();
-    return record?.origin === origin ? record : undefined;
+    const { running } = look();
+    return running?.origin === origin ? running : undefined;
   };
   return {
     /** Whether the record names `origin`, live or not. */
-    names: (origin: string): boolean => {
-      running();
-      return probes.read()?.origin === origin;
+    names: (origin: string): boolean => look().record?.origin === origin,
+    /** Whether the home leaves `origin` to a pasted link: it is read, and records nothing there. */
+    leaves(origin: string): boolean {
+      const { refused, record } = look();
+      return !refused && record?.origin !== origin;
     },
     live: (origin: string): boolean => live(origin) !== undefined,
     /** Whether the live record of `origin` is of an engine from before keys. */

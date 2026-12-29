@@ -10,6 +10,7 @@ import { createRecordRule, homeStore, LINK_STORE } from "../src/rules/record.ts"
 const origin = "http://127.0.0.1:4807";
 const RECORD = { origin, pid: 10, startedAt: "one", proof: "key", keyListener: true };
 type Recorded = Omit<typeof RECORD, "proof"> & { proof: string | undefined };
+type Found = Recorded | { refused: string } | undefined;
 
 /** `null` is no record: `undefined` would take the default. */
 function setup(record: Recorded | null = RECORD) {
@@ -136,6 +137,36 @@ describe("what a record says of an address", () => {
       Object.assign(state, { record: RECORD, running: true }, change);
       expect(rule.keyListener(origin)).toBeUndefined();
     }
+  });
+});
+
+describe("whether the home leaves an address to a pasted link", () => {
+  it.each([
+    ["there is no record", undefined, true],
+    ["the record names another port", { ...RECORD, origin: "http://127.0.0.1:1" }, true],
+    ["the record names it", RECORD, false],
+    ["the home is refused", { refused: "writable by group" }, false],
+  ])("answers when %s", (_what, found: Found, leaves) => {
+    const rule = createRecordRule({
+      read: () => found,
+      runs: () => false,
+      proves: async () => false,
+    });
+    expect(rule.leaves(origin)).toBe(leaves);
+  });
+
+  // Two readings, and a record written between them is seen by neither question.
+  it("by one reading of the home", () => {
+    let readings = 0;
+    const rule = createRecordRule({
+      read: () => (++readings === 1 ? undefined : RECORD),
+      runs: () => true,
+      proves: async () => true,
+    });
+    expect(rule.leaves(origin)).toBe(true);
+    expect(readings).toBe(1);
+    expect(rule.leaves(origin)).toBe(false);
+    expect(readings).toBe(2);
   });
 });
 

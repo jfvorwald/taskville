@@ -2,10 +2,10 @@
 // passed on.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { launchArgs } from "../src/rules/launch.ts";
+import { launchArgs, launchEnv } from "../src/rules/launch.ts";
 import { APP_DIR, electronPath } from "./electron.ts";
 
-// pnpm runs scripts from the checkout: a relative --home is meant from where the person is.
+// pnpm runs scripts from the checkout: a relative home is meant from where the person is.
 const from = process.env.INIT_CWD ?? process.cwd();
 const { args, ignored } = launchArgs(process.argv.slice(2), from);
 if (ignored.length > 0) {
@@ -14,7 +14,7 @@ if (ignored.length > 0) {
   );
 }
 
-const env = { ...process.env };
+const env = launchEnv(process.env, from);
 delete env.ELECTRON_RUN_AS_NODE; // Some editors' terminals set it; Electron would be plain Node.
 // Under WSL, Mesa draws in software and Chromium then shows no city, unless it is told to use the
 // card. It has to be said before the app starts: the graphics process does not hear it later.

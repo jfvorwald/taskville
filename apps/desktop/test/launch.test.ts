@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { launchArgs } from "../src/rules/launch.ts";
+import { launchArgs, launchEnv } from "../src/rules/launch.ts";
 
 const from = resolve("/somewhere");
 
@@ -63,5 +63,25 @@ describe("launchArgs: what `pnpm desktop` hands to Electron", () => {
       args: [],
       ignored: ["--port", "--remote-debugging-port=9222"],
     });
+  });
+});
+
+// The launcher runs in the checkout: the variable is meant from where the person is, as `--home` is.
+describe("launchEnv: the environment `pnpm desktop` hands to Electron", () => {
+  it.each([
+    ["tv", resolve(from, "tv")],
+    ["~/tv", join(homedir(), "tv")],
+    [resolve("/elsewhere"), resolve("/elsewhere")],
+  ])("reads a TASKVILLE_HOME of %s as the engine does, from there", (given, home) => {
+    expect(launchEnv({ TASKVILLE_HOME: given, PATH: "p" }, from)).toEqual({
+      TASKVILLE_HOME: home,
+      PATH: "p",
+    });
+  });
+
+  // Empty is unset to the engine: made a path, it would be the folder the person is in.
+  it("leaves an empty or missing one alone", () => {
+    expect(launchEnv({ TASKVILLE_HOME: "" }, from)).toEqual({ TASKVILLE_HOME: "" });
+    expect(launchEnv({ PATH: "p" }, from)).toEqual({ PATH: "p" });
   });
 });

@@ -32,3 +32,12 @@ export function launchArgs(
   }
   return { args, ignored };
 }
+
+/** `$TASKVILLE_HOME` as the command line reads it: a relative one from where the person is. */
+export function launchEnv(
+  env: Record<string, string | undefined>,
+  from: string,
+): Record<string, string | undefined> {
+  if (!env.TASKVILLE_HOME) return { ...env };
+  return { ...env, TASKVILLE_HOME: resolveHome({ env, cwd: from }) };
+}

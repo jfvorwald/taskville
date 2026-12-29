@@ -263,19 +263,22 @@ function standIn(profile: string): string {
 }
 
 /**
- * `pnpm desktop` in a terminal of its own, with `more` on its command line. `ctrlC` signals its
- * whole process group, as a terminal does, and resolves when the command has ended.
+ * `pnpm desktop` in a terminal of its own, with `more` on its command line; `--home` only where one
+ * is given. `ctrlC` signals its whole process group, as a terminal does, and resolves when the
+ * command has ended.
  */
-export function startFromTerminal({ home, port, profile }: Launch, more: string[] = []) {
-  const child = spawn(
-    process.execPath,
-    [LAUNCHER, "--home", home, "--port", String(port), ...more],
-    {
-      detached: true,
-      stdio: "ignore",
-      env: { ...process.env, ELECTRON_OVERRIDE_DIST_PATH: standIn(profile) },
-    },
-  );
+export function startFromTerminal(
+  { home, port, profile }: Omit<Launch, "home"> & { home?: string },
+  more: string[] = [],
+  where: { cwd?: string; env?: Record<string, string> } = {},
+) {
+  const named = home === undefined ? [] : ["--home", home];
+  const child = spawn(process.execPath, [LAUNCHER, ...named, "--port", String(port), ...more], {
+    detached: true,
+    stdio: "ignore",
+    cwd: where.cwd,
+    env: { ...process.env, ...where.env, ELECTRON_OVERRIDE_DIST_PATH: standIn(profile) },
+  });
   const exited = new Promise((done) => child.once("exit", done));
   const signal = (name: NodeJS.Signals) => {
     if (child.exitCode === null && child.signalCode === null) {
