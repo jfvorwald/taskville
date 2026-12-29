@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { WatchAgent, WatchView } from "../../../../packages/protocol/src/index.ts";
+import { clickRow } from "../../test/clickRow.ts";
 import { changed, everydayView } from "../../test/data/watch-source.ts";
 import { fakeRelay, type Stream } from "../../test/watch/relay-stream.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
@@ -503,7 +504,7 @@ describe("the connection", () => {
     await expect.poll(asking, WAIT).toHaveLength(2);
     await openList();
     await expect.poll(rows, WAIT).not.toHaveLength(0);
-    await userEvent.click(rows()[0] as HTMLElement);
+    await clickRow(() => rows()[0]);
     await userEvent.keyboard("{ArrowDown}{Space}");
     await expect.poll(aloud, WAIT).toMatch(/Tern|Heron|Brindlefin|Kite/);
     await act(async () => stream.end());
