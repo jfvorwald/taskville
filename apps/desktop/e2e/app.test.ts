@@ -164,8 +164,15 @@ describe("with no engine running", () => {
       // Even an app that is killed takes its engine with it.
       const engine = record(home)?.pid as number;
       again.app.process().kill("SIGKILL");
-      await until("the engine to die", async () => !(await answering(origin)));
-      expect(() => process.kill(engine, 0)).toThrow();
+      // It stops answering a moment before its process is gone.
+      await until("the engine to die", () => {
+        try {
+          return !process.kill(engine, 0);
+        } catch {
+          return true;
+        }
+      });
+      expect(await answering(origin)).toBe(false);
     },
   );
 
