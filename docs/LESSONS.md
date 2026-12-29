@@ -21,10 +21,10 @@ Entry format:
 ## Entries
 
 ### L-330. A fresh tester with other habits finds what the reviews did not
-- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #787, #788 · **Recorded by** lead
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #787 to #790 · **Recorded by** lead
 - **What happened** The installer's code had been through many reviews of links, owners and access lists. A tester who had never seen it put a large number and a leftover marker into a settings file: the number came back rounded, and uninstall deleted the file.
 - **Lesson** Reviews look where the last review looked. Before something is called finished, give it to somebody new, with the rule "report only what you saw twice".
-- **Action** Two testers in the last stage, one for the interface and one for the commands; their findings became #787 and #788.
+- **Action** Two testers in the last stage, one for the interface and one for the commands; their 24 findings became #787 to #790.
 
 ### L-329. A test that waits a fixed time judges the slowest machine's drawing
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #780 · **Recorded by** lead
