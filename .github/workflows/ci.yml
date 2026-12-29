@@ -36,6 +36,7 @@ jobs:
       # The hooks refuse to run under a Node that other accounts could replace, and the runner's
       # folder of tools is open to everybody. So the tests get a copy in a folder that is not.
       - name: Use a Node that only this account can change
+        if: runner.os != 'Windows'
         run: |
           umask 022
           mkdir "$HOME/node-private"
