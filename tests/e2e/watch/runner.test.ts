@@ -1,10 +1,11 @@
 // M12.07: `pnpm rehearse:watch` as a person runs it: it uses no proxy, ends quietly on Ctrl-C and
 // leaves nothing behind, also in the middle of a measurement.
 
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { Stack, until } from "./lib/proc.ts";
+import { Stack, throwaway, until } from "./lib/proc.ts";
 import { nothingLeft, processes, run } from "./lib/runner.ts";
 
 const stack = new Stack();
@@ -96,6 +97,24 @@ describe("Ctrl-C on the checks", () => {
     },
     90_000,
   );
+
+  it("leaves nothing where Vitest ends a worker that is still tidying up", async () => {
+    // Half a second after its SIGTERM it does. Listing the processes takes that long on a busy
+    // computer, and here always.
+    const programs = throwaway(stack);
+    writeFileSync(join(programs, "ps"), '#!/bin/sh\nsleep 2\ncommand -p ps "$@"\n', {
+      mode: 0o755,
+    });
+    const check = run(stack, ["--check", "off.test"], { PATH: `${programs}:${process.env.PATH}` });
+    await until(
+      "a publisher",
+      () => processes(check.tmp).some((line) => line.includes("watch on")),
+      60_000,
+    );
+    check.signal("SIGINT");
+    expect(await check.ended()).toEqual({ code: 130 });
+    await nothingLeft(check.tmp);
+  }, 90_000);
 });
 
 describe("--memory on another system than Linux", () => {
