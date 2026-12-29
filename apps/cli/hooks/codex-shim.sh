@@ -275,10 +275,12 @@ fi
 # fatal, the checks after it decide. The home is vetted before the spool is
 # made inside it, and before anything is read from it or written to it.
 if [ ! -e "$home" ] && [ ! -h "$home" ]; then
+  mkdir -p "${home%/*}" 2>/dev/null
   # A Mac hands the list of the folder above down to a new one, and it may let
-  # another account read: the list comes off before anything lies in it.
-  if mkdir -p "$home" 2>/dev/null && [ -d /System/Library ] && [ ! -h "$home" ]; then
-    /bin/chmod -N "$home" 2>/dev/null
+  # another account read: the list comes off before anything lies in it, or the
+  # home goes again. Only this very mkdir says that the home was made here.
+  if mkdir "$home" 2>/dev/null && [ -d /System/Library ]; then
+    /bin/chmod -N "$home" 2>/dev/null || { rmdir "$home" 2>/dev/null; bail; }
   fi
 fi
 if [ -h "$home" ] || [ ! -d "$home" ]; then bail; fi

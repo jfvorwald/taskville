@@ -16,9 +16,12 @@ import {
 import { dirname, join } from "node:path";
 import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
 import {
+  macListProblem,
   type PrivateOptions,
   privateHomeProblem,
+  type ReadAcl,
   type RunPowerShell,
+  readMacList,
 } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { homeUnusable, visible } from "../context.ts";
@@ -74,7 +77,14 @@ export function storeRigKey(
     replace = false,
     platform,
     run,
-  }: { replace?: boolean; platform?: string; run?: RunPowerShell } = {},
+    acl = readMacList,
+  }: {
+    replace?: boolean;
+    platform?: string;
+    run?: RunPowerShell;
+    /** Reads a Mac's access list; none on another system. */
+    acl?: ReadAcl | undefined;
+  } = {},
 ): void {
   if (rigLine(line) === undefined) {
     throw refused(
@@ -87,6 +97,8 @@ export function storeRigKey(
   const temp = `${path}.${process.pid}.tmp`;
   // Looked up again right before: a person may take minutes to type the key.
   requirePrivateHome(home, { platform, run, fresh: true });
+  const open = macListProblem(home, acl, { shut: true });
+  if (open !== undefined) throw refused(open);
   rmSync(temp, { force: true });
   try {
     writeFileSync(temp, `${line}\n${to.url}\n`, { mode: 0o600, flag: "wx" });

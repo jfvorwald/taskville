@@ -313,3 +313,74 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
     }
   });
 });
+
+// The lines of a Mac in the two hooks, with a stand-in for its chmod.
+describe.skipIf(process.platform === "win32").each(["claude-code-shim.sh", "codex-shim.sh"])(
+  "a home that %s makes on a Mac",
+  (name) => {
+    /** Runs the hook once where there is no home. `chmod` stands in for the Mac's own, by a name
+     * the hook's other calls don't use; `first` runs right before the home itself is made. */
+    async function hook(chmod: string, first?: string) {
+      const { real } = made();
+      const programs = join(real, "programs");
+      mkdirSync(programs, { mode: 0o700 });
+      const calls = join(real, "calls");
+      const macs = join(programs, "mac-chmod");
+      writeFileSync(macs, `#!/bin/sh\necho "$@" >>"${calls}"\n${chmod}\n`, { mode: 0o755 });
+      if (first !== undefined) {
+        const mkdir = `for last; do :; done\ncase $last in */home) ${first} ;; esac\nexec /bin/mkdir "$@"`;
+        writeFileSync(join(programs, "mkdir"), `#!/bin/sh\n${mkdir}\n`, { mode: 0o755 });
+      }
+      const source = readFileSync(join(dirname(SHIM), name), "utf8");
+      const script = join(programs, name);
+      const here = source.replaceAll("/System/Library", "/").replaceAll("/bin/chmod", macs);
+      expect(here).not.toBe(source);
+      writeFileSync(script, here, { mode: 0o755 });
+      const home = join(real, "between", "home");
+      const run = async () => {
+        const { code } = await runShim({
+          shell: "/bin/sh",
+          script,
+          input: JSON.stringify(hookPayload(1)),
+          env: {
+            PATH: `${programs}:/usr/bin:/bin`,
+            HOME: real,
+            TASKVILLE_HOME: home,
+            TASKVILLE_URL: await deadUrl(),
+          },
+        });
+        expect(code).toBe(0);
+      };
+      await run();
+      const spooled = () =>
+        existsSync(join(home, "spool"))
+          ? readdirSync(join(home, "spool")).filter((file) => file.endsWith(".jsonl"))
+          : [];
+      const asked = () => (existsSync(calls) ? readFileSync(calls, "utf8") : "");
+      return { home, run, spooled, asked };
+    }
+
+    it("has its list taken off once, and then holds the event", async () => {
+      const at = await hook("exit 0");
+      expect(at.asked()).toBe(`-N ${at.home}\n`);
+      expect(at.spooled()).toHaveLength(1);
+      await at.run();
+      expect(at.asked()).toBe(`-N ${at.home}\n`);
+    });
+
+    it("goes again, with nothing written, where the list cannot be taken off", async () => {
+      const at = await hook("exit 1");
+      expect(at.spooled()).toEqual([]);
+      expect(existsSync(at.home)).toBe(false);
+      // Nor does the next hook take it for one that was there.
+      await at.run();
+      expect(at.spooled()).toEqual([]);
+    });
+
+    it("keeps its list where another process made it first", async () => {
+      const at = await hook("exit 0", '/bin/mkdir -p "$last"');
+      expect(at.asked()).toBe("");
+      expect(at.spooled()).toHaveLength(1);
+    });
+  },
+);
