@@ -542,6 +542,7 @@ appendFileSync(${JSON.stringify(runs)}, "run\\n");`,
     const page = await openConnect(app);
     await says(page, /by its link alone\. Connect its projects where it runs, with taskville init/);
     expect(await page.getByRole("button", { name: "Choose a folder..." }).isVisible()).toBe(false);
+    // The window closes under the key.
     await closing(page.keyboard.press("Enter"));
     await until("the window to be gone", () => connectPages(app).length === 0);
     await app.close();

@@ -14,9 +14,23 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    strategy:
+      # One system's failure must not hide what the others say.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, run: pnpm check }
+          - { name: macOS, os: macos-latest, run: pnpm check }
+          # In parts, side by side: Windows takes three times as long to start a program.
+          - { name: Windows 1, os: windows-latest, run: pnpm exec vitest run --shard=1/3 }
+          - { name: Windows 2, os: windows-latest, run: pnpm exec vitest run --shard=2/3 }
+          - { name: Windows 3, os: windows-latest, run: pnpm exec vitest run --shard=3/3 }
+    name: check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
+      # Windows would turn line ends into its own, and fixtures are compared byte for byte.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -29,14 +43,21 @@ jobs:
       # The hooks refuse to run under a Node that other accounts could replace, and the runner's
       # folder of tools is open to everybody. So the tests get a copy in a folder that is not.
       - name: Use a Node that only this account can change
+        if: runner.os != 'Windows'
         run: |
           umask 022
           mkdir "$HOME/node-private"
           cp "$(command -v node)" "$HOME/node-private/node"
           chmod 755 "$HOME/node-private/node"
           echo "$HOME/node-private" >> "$GITHUB_PATH"
+      - name: Use a Node that only this account can change (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory "$env:USERPROFILE\node-private" | Out-Null
+          Copy-Item (Get-Command node).Source "$env:USERPROFILE\node-private\node.exe"
+          "$env:USERPROFILE\node-private" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: ${{ matrix.run }}
 
   # The web client end to end: builds apps/web, starts a real engine that hosts it, and drives
   # Chromium through the pairing smoke. Kept out of `pnpm check` (the task-tier gate) because it
@@ -56,6 +77,26 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @taskville/web exec playwright install --with-deps chromium
       - run: pnpm --filter @taskville/web test:e2e
+
+  # The watch-only live view on one machine, with invented rigs: that nothing leaves which is not on
+  # the list, that a broken copy which leaks is caught, and the built page in a browser.
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.8.2
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm rehearse:watch --check
+      - run: pnpm --filter @taskville/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @taskville/web build:watch
+      - run: pnpm rehearse:watch --browser --page apps/web/dist-watch
 
   # The vitest browser suite (React Aria, R3F component tests that need a real browser) on
   # Chromium. Kept out of `pnpm check` (the task-tier gate) because it needs a browser.

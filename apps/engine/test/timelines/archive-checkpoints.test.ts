@@ -425,7 +425,8 @@ describe("archive checkpoint upkeep (roborev 7753)", () => {
       other.exec("ROLLBACK");
       other.close();
     }
-    expect(maxGap).toBeLessThan(BUSY_TIMEOUT_MS / 5);
+    // A virtual Mac draws SQLite's short waits out: on GitHub's runners 250 ms take 0.5 to 1.2 s.
+    expect(maxGap).toBeLessThan(BUSY_TIMEOUT_MS / (process.platform === "darwin" ? 2 : 5));
 
     // Lock released: later seeks complete the build.
     await vi.waitFor(

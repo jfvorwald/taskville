@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { RequestListener } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,12 @@ export const GOLDEN = join(import.meta.dirname, "golden");
 export function tempDir(prefix = "tv-cli-"): { path: string; remove: () => void } {
   const path = mkdtempSync(join(tmpdir(), prefix));
   return { path, remove: () => rmSync(path, { recursive: true, force: true }) };
+}
+
+/** `tempDir` by its real path, which the rules for Windows settle on: a Mac's lies behind a link. */
+export function realTempDir(prefix?: string): ReturnType<typeof tempDir> {
+  const { path, remove } = tempDir(prefix);
+  return { path: realpathSync.native(path), remove };
 }
 
 /** The key in the record of a scripted engine. */
