@@ -21,11 +21,12 @@ import { direct, oneConnection } from "../runtime-info.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { pathProblem } from "../watch/keep/format.ts";
 import {
+  ASIDE_FILE,
+  asideFile,
   clearAside,
   fileState,
   foldersProblem,
   homeProblem,
-  KEEP_ASIDE_FILE,
   KEEP_FILE,
   KEEP_LOCK_FILE,
   type Kept,
@@ -721,10 +722,16 @@ async function keepOn(
   unlock: () => void,
 ): Promise<number> {
   const { services, plan } = keep;
+  // Whether the scheduler took the task. What is of its name without that came in between.
+  let made = plan.task === undefined;
   // Nothing was there before, so all of it is this attempt's to take back.
   const undo = async () => {
-    const byHand = await takeAway(home, plan, services, io.checkWindows);
-    return byHand.length === 0 ? "" : ` To finish by hand:\n  ${byHand.join("\n  ")}`;
+    const byHand = await takeAway(home, plan, services, io.checkWindows, made);
+    if (byHand.length === 0) return "";
+    const how = made
+      ? "To finish by hand:"
+      : "This command cannot tell that it made what is there now of this name. See that it is yours, then remove it:";
+    return ` ${how}\n  ${byHand.join("\n  ")}`;
   };
   let since: string;
   let written = false;
@@ -739,6 +746,7 @@ async function keepOn(
       if (!ok) fail(`\`${shownCommand(plan, argv)}\` failed (${visible(out.trim())})`);
       // Before it is started: what the scheduler holds is what runs, and what `off` will remove.
       if (plan.task !== undefined && argv[1] === "/Create") {
+        made = true;
         const task = readTask(plan.name, io.checkWindows);
         if (task === undefined || task === "none" || !isWritten(task, plan.task)) {
           return fail("The Task Scheduler does not hold the task as it was written");
@@ -1083,6 +1091,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   // the home sees the file with its own access list. It is read only after that. Elsewhere each
   // file's owner and mode are checked as it is read.
   const windows = onWindows(io);
+  const staged = asideFile();
   if (windows) clearAside(home);
   let kept = windows ? undefined : readKept(home);
   let setAside = false;
@@ -1093,7 +1102,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   const end = async (read: () => Kept | undefined) => {
     const stuck = [join(home, KEEP_FILE), lock].flatMap((path) => {
       try {
-        if (windows && path !== lock) setAside = setRecordAside(home) || setAside;
+        if (windows && path !== lock) setAside = setRecordAside(home, staged) || setAside;
         else rmSync(path, { force: true });
         return [];
       } catch (error) {
@@ -1119,7 +1128,25 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     );
   };
   /** What this run set aside, for a home that has passed. */
-  const aside = () => (setAside ? readKept(home, KEEP_ASIDE_FILE) : undefined);
+  const aside = () => (setAside ? readKept(home, staged) : undefined);
+  /** Nothing is shared, and what a home that does not pass says is not acted on. */
+  const leftToThePerson = (why: string): number => {
+    // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
+    io.stdout("Sharing is off.\n");
+    // The task is left to the person, and named by this home's own name and file alone: what a
+    // home that does not pass says is neither acted on, printed nor looked up.
+    const own = setAside ? planFor(io, home) : undefined;
+    if (own !== undefined && typeof own !== "string") {
+      io.stdout(
+        `The task ${own.name} may still be in the Task Scheduler. It shares nothing without its record. This home cannot be trusted, so look at the task yourself before you remove it:\n  ${removal(own, true).map(visible).join("\n  ")}\n`,
+      );
+    }
+    // By the name that the person knows it by. Moving the home away would be for nothing.
+    const said = why.replace(ASIDE_FILE, KEEP_FILE);
+    const gone = `${KEEP_FILE} is removed now, so the home need not be moved away for it. \`taskville doctor\` says whether more is wrong.\n`;
+    io.stderr(`${said}\n${said === why ? "" : gone}`);
+    return EXIT.ok;
+  };
   let refusal: string | undefined;
   try {
     // The record is still where it was if it could not be renamed.
@@ -1134,22 +1161,9 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     if (windows && refusal === undefined) kept = aside();
   } finally {
     // Whatever the check said.
-    if (windows) clearAside(home);
+    if (windows) clearAside(home, staged);
   }
-  if (refusal !== undefined) {
-    // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
-    io.stdout("Sharing is off.\n");
-    // The task is left to the person, and named by this home's own name and file alone: what a
-    // home that does not pass says is neither acted on, printed nor looked up.
-    const own = setAside ? planFor(io, home) : undefined;
-    if (own !== undefined && typeof own !== "string") {
-      io.stdout(
-        `The task ${own.name} may still be in the Task Scheduler. It shares nothing without its record. This home cannot be trusted, so look at the task yourself before you remove it:\n  ${removal(own, true).map(visible).join("\n  ")}\n`,
-      );
-    }
-    io.stderr(`${refusal}\n`);
-    return EXIT.ok;
-  }
+  if (refusal !== undefined) return leftToThePerson(refusal);
 
   // One that `--keep` is writing just now sees its record gone and takes back what it wrote.
   const nothing = kept === undefined && keptHere(io, home, kept) === undefined;
@@ -1167,14 +1181,21 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     // One written while this waited counts too.
     let written = kept;
     if (release !== undefined) {
-      written = readKept(home) ?? kept;
+      if (!windows) written = readKept(home) ?? kept;
       // The one that was waited for may have started a service, with a lock of its own.
       const later = sharing(home);
       if (later !== undefined) {
         running = later;
         record = readRecord(home);
       }
-      await end(() => written);
+      setAside = false;
+      await end(() => (windows ? (readKept(home) ?? aside() ?? kept) : written));
+      if (setAside) {
+        // Judged as the first was: what was found for the home before says nothing of this one.
+        const why = failedHome(io, home, true);
+        if (why !== undefined) return leftToThePerson(why);
+        written = aside() ?? kept;
+      }
     }
 
     const there = () =>
@@ -1195,7 +1216,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     }
     return keeping ? await takeKept(io, home, written) : EXIT.ok;
   } finally {
-    if (windows) clearAside(home);
+    if (windows) clearAside(home, staged);
     release?.();
   }
 }

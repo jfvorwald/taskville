@@ -18,7 +18,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+import { acquireLock } from "../../src/commands/serve.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { planKeep } from "../../src/watch/keep/service.ts";
 import { windowsShown } from "../../src/watch/keep/windows.ts";
@@ -565,6 +567,27 @@ describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
     expect(sharing(on.at.engine.home)).toBeUndefined();
   });
 
+  it("leaves a task that came between the last look and its own, and names it", async () => {
+    const on = await windows();
+    // The same task, by another's hand: the scheduler then refuses this one.
+    on.scheduler.refuses = (argv) => {
+      if (argv[1] !== "/Create") return false;
+      on.scheduler.tasks.set(argv[3] as string, register(argv[5] as string));
+      return true;
+    };
+
+    const command = on.keep();
+
+    expect(await command.done).toBe(1);
+    expect(on.verbs()).toEqual(["/Create"]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(command.said.err).toMatch(/nothing is kept/);
+    expect(command.said.err).toContain("See that it is yours");
+    expect(command.said.err).toContain(`/Delete /TN ${on.name()} /F`);
+    expect(existsSync(on.record())).toBe(false);
+    expect(existsSync(on.file())).toBe(false);
+  });
+
   it("leaves a task that is not what it wrote, and names it", async () => {
     const on = await windows();
     on.scheduler.alters = (task) => ({ ...task, arguments: '"-e" "1"' });
@@ -838,7 +861,8 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     const home = join(on.at.user.path, "kept-home");
     mkdirSync(home, { mode: 0o700 });
     const name = on.left(home, join(on.at.user.path, "other-node.exe"));
-    const aside = join(home, "watch-keep.off");
+    // What an `off` left that is no more: no process has this number.
+    const aside = join(home, "watch-keep.999999999.0.off");
     return { on, home, name, aside };
   }
 
@@ -849,7 +873,7 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
 
   function expectLeftToThePerson(
     said: { code: number; out: string; err: string },
-    { on, home, name, aside }: Awaited<ReturnType<typeof matched>>,
+    { on, home, name }: Awaited<ReturnType<typeof matched>>,
   ) {
     expect(said.code, said.err).toBe(0);
     expect(said.out).toContain("Sharing is off.\n");
@@ -859,18 +883,21 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(on.scheduler.calls).toEqual([]);
     expect(on.scheduler.tasks.size).toBe(1);
     expect(existsSync(on.record(home))).toBe(false);
-    expect(existsSync(aside)).toBe(false);
+    expect(asides(home)).toEqual([]);
   }
 
+  /** The records that are set aside in the home just now. */
+  const asides = (home: string) => readdirSync(home).filter((name) => name.endsWith(".off"));
+
   it("is believed where the home and the file pass", async () => {
-    const { on, home, aside } = await matched();
+    const { on, home } = await matched();
 
     const said = await off(on, home);
 
     expect(said.code, said.out + said.err).toBe(0);
     expect(on.scheduler.tasks.size).toBe(0);
     expect(existsSync(on.record(home))).toBe(false);
-    expect(existsSync(aside)).toBe(false);
+    expect(asides(home)).toEqual([]);
   });
 
   it("counts for nothing where another account may write to it, in a private home", async () => {
@@ -890,8 +917,8 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
   });
 
   it("is under no name that a publisher reads while the home is checked", async () => {
-    const { on, home, aside } = await matched();
-    const during: { record: boolean; lock: boolean; aside: boolean }[] = [];
+    const { on, home } = await matched();
+    const during: { record: boolean; lock: boolean; aside: number }[] = [];
     writeFileSync(join(home, "watch.lock"), "999999999\n", { mode: 0o600 });
 
     await off(on, home, {
@@ -900,14 +927,14 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
           during.push({
             record: existsSync(on.record(home)),
             lock: existsSync(join(home, "watch.lock")),
-            aside: existsSync(aside),
+            aside: asides(home).length,
           });
         }
         return (on.check as NonNullable<WatchIo["checkWindows"]>)(script, env);
       },
     });
 
-    expect(during[0]).toEqual({ record: false, lock: false, aside: true });
+    expect(during[0]).toEqual({ record: false, lock: false, aside: 1 });
   });
 
   it("is not read from what an `off` that was stopped left, which is cleared away", async () => {
@@ -939,9 +966,74 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(readFileSync(other, "utf8")).toBe("another's\n");
   });
 
+  it.each<[string, (on: Awaited<ReturnType<typeof windows>>, home: string) => void]>([
+    ["`off`", (on, home) => void on.win(["off"], {}, home)],
+    ["`--keep`", (on, home) => void on.win(["on", "--keep", "--relay", on.at.relay.url], {}, home)],
+  ])("stays where another %s starts while the home is checked", async (_, start) => {
+    const { on, home } = await matched();
+    let started = false;
+
+    const said = await off(on, home, {
+      checkWindows: (script, env) => {
+        if (env.TASKVILLE_CHECK_DIR === home && !started) {
+          started = true;
+          expect(asides(home)).toHaveLength(1);
+          start(on, home);
+          expect(asides(home)).toHaveLength(1);
+        }
+        return (on.check as NonNullable<WatchIo["checkWindows"]>)(script, env);
+      },
+    });
+
+    expect(started).toBe(true);
+    expect(said.code, said.out + said.err).toBe(0);
+    expect(on.scheduler.tasks.size).toBe(0);
+    expect(asides(home)).toEqual([]);
+  });
+
+  it.each([
+    ["counts for nothing where another account may write to it", true],
+    ["is believed where the home passes with it", false],
+  ])("written while `off` waits for the other command, %s", async (_, open) => {
+    const kept = await matched();
+    const { on, home, name } = kept;
+    // Nothing is kept yet, and another command is at work.
+    for (const file of ["watch-keep.json", "watch-task.xml"]) rmSync(join(home, file));
+    on.scheduler.tasks.clear();
+    const release = await acquireLock(home, { file: "watch-keep.lock" });
+
+    const command = on.win(["off"], {}, home);
+    await vi.waitFor(() => expect(looked).toContain(home), WAIT);
+    await sleep(300);
+    expect(command.code()).toBeUndefined();
+    on.left(home, join(on.at.user.path, "other-node.exe"));
+    if (open) on.openFile(on.record(home));
+    release();
+
+    const said = { code: await command.done, ...command.said };
+    if (open) return expectLeftToThePerson(said, kept);
+    expect(said.code, said.out + said.err).toBe(0);
+    expect(said.out).toContain(`removed the task ${name}`);
+    expect(on.scheduler.tasks.size).toBe(0);
+    expect(asides(home)).toEqual([]);
+  });
+
+  it("is named by its own name where it is what fails the check, and said to be gone", async () => {
+    const { on, home } = await matched();
+    on.openFile(on.record(home));
+
+    const said = await off(on, home);
+
+    expect(said.err).toContain("watch-keep.json may be opened by another account");
+    expect(said.err).toContain("is removed now");
+    expect(said.err).not.toContain(".off");
+  });
+
   it("is said to be there still where it cannot be renamed", async () => {
-    const { on, home, aside } = await matched();
-    mkdirSync(join(aside, "full"), { recursive: true });
+    const { on, home } = await matched();
+    // A folder of its name is no record, and is not removed.
+    rmSync(on.record(home));
+    mkdirSync(join(on.record(home), "full"), { recursive: true });
     writeFileSync(join(home, "watch.lock"), "999999999\n", { mode: 0o600 });
 
     const said = await off(on, home);
@@ -954,7 +1046,7 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
 
   it("is cleared away, unread, by --keep too", async () => {
     const on = await windows();
-    const aside = join(on.at.engine.home, "watch-keep.off");
+    const aside = join(on.at.engine.home, "watch-keep.999999999.0.off");
     // With a list that would fail the home for as long as it is there.
     writeFileSync(aside, "not a record\n");
     on.openFile(aside);

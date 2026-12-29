@@ -9,12 +9,13 @@
 // no other account can replace, and no file taken for this home's that is not.
 
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -36,7 +37,7 @@ import {
 } from "../../commands/install-files.ts";
 import { relayAddress } from "../address.ts";
 import { keyOfAnotherRelay } from "../secrets.ts";
-import { readPlain } from "../state.ts";
+import { ownProcessAlive, readPlain } from "../state.ts";
 import { plistText, shellWord, taskText, unitText, windowsArguments } from "./format.ts";
 import {
   isWritten,
@@ -49,8 +50,12 @@ import {
 } from "./windows.ts";
 
 export const KEEP_FILE = "watch-keep.json";
-/** Where `off` has the record on Windows until the home is checked. Nothing starts from it. */
-export const KEEP_ASIDE_FILE = "watch-keep.off";
+/**
+ * Where an `off` on Windows has the record until the home is checked. Nothing starts from it. Each
+ * has a name of its own with its process in it, as two may run at once.
+ */
+export const asideFile = (): string => `watch-keep.${process.pid}.${randomUUID()}.off`;
+export const ASIDE_FILE = /watch-keep\.([1-9]\d*)\.[\w-]+\.off/;
 /** Held while what keeps the sharing is written or taken away. */
 export const KEEP_LOCK_FILE = "watch-keep.lock";
 /** How long the service manager gets for one command before it counts as not answering. */
@@ -129,26 +134,39 @@ function put(path: string, content: string | Buffer, mode: number): void {
 export const writeKept = (home: string, kept: Kept): void =>
   put(join(home, KEEP_FILE), keptText(kept), 0o600);
 
-/** Removes what an `off` that was stopped left set aside, unread. A link goes, not its target. */
-export function clearAside(home: string): void {
+/**
+ * Removes what an `off` set aside and left as it was stopped, unread, and `own`. That of one
+ * which is still at work is left to it. A link goes, not its target.
+ */
+export function clearAside(home: string, own?: string): void {
+  let names: string[];
   try {
-    rmSync(join(home, KEEP_ASIDE_FILE), { force: true });
+    names = readdirSync(home);
   } catch {
-    // A folder of that name, or a file that cannot go: the next rename onto it says so.
+    return;
+  }
+  for (const name of names) {
+    const [whole, pid] = ASIDE_FILE.exec(name) ?? [];
+    if (whole !== name || (name !== own && ownProcessAlive(Number(pid)))) continue;
+    try {
+      rmSync(join(home, name), { force: true });
+    } catch {
+      // A folder of that name, or a file that cannot go: it is never read.
+    }
   }
 }
 
 /**
- * Renames the record, which ends what it allows as removing it would, and keeps its access list
- * for the check of the home to see. False where there is none.
+ * Renames the record to `aside`, which ends what it allows as removing it would, and keeps its
+ * access list for the check of the home to see. False where there is none.
  */
-export function setRecordAside(home: string): boolean {
+export function setRecordAside(home: string, aside: string): boolean {
   const record = join(home, KEEP_FILE);
   const found = lstatSync(record, { throwIfNoEntry: false });
   if (found === undefined) return false;
   // A folder is no record: removing it fails, which is said.
   if (found.isDirectory()) rmSync(record, { force: true });
-  else replaceFile(record, join(home, KEEP_ASIDE_FILE));
+  else replaceFile(record, join(home, aside));
   return true;
 }
 
@@ -498,6 +516,8 @@ export async function takeAway(
   services: Services | undefined,
   /** Reads the task on Windows. */
   check?: RunPowerShell,
+  /** False where the scheduler did not take the task: one of its name is then another's. */
+  made = true,
 ): Promise<string[]> {
   const byHand: string[] = [];
   const remove = (path: string) => {
@@ -513,7 +533,7 @@ export async function takeAway(
     const task = readTask(plan.name, check);
     if (task !== "none") {
       // Only the task that was written is ended and removed.
-      const ours = task !== undefined && isWritten(task, plan.task);
+      const ours = made && task !== undefined && isWritten(task, plan.task);
       if (ours) for (const argv of plan.stop) await run(argv);
       if (!ours || readTask(plan.name, check) !== "none") {
         byHand.push(...plan.stop.map((argv) => shownCommand(plan, argv)));
