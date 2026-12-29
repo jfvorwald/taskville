@@ -1,15 +1,18 @@
-// `pnpm desktop [--home <dir>] [--port N]`: starts the app from this checkout.
+// `pnpm desktop [--home <dir>] [--port N]`: starts the app from this checkout. Nothing else is
+// passed on.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { launchArgs } from "../src/rules/launch.ts";
 import { APP_DIR, electronPath } from "./electron.ts";
 
 // pnpm runs scripts from the checkout: a relative --home is meant from where the person is.
 const from = process.env.INIT_CWD ?? process.cwd();
-const args = process.argv.slice(2).map((arg, i, all) => {
-  if (all[i - 1] === "--home") return resolve(from, arg);
-  return arg.startsWith("--home=") ? `--home=${resolve(from, arg.slice("--home=".length))}` : arg;
-});
+const { args, ignored } = launchArgs(process.argv.slice(2), from);
+if (ignored.length > 0) {
+  console.error(
+    `taskville desktop: left out ${ignored.join(" ")}: only --home and --port are passed on.`,
+  );
+}
 
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE; // Some editors' terminals set it; Electron would be plain Node.

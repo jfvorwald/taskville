@@ -6,8 +6,10 @@ export type PageState =
   | "unpaired"
   /** The engine turned the link's code down. */
   | "refused"
-  /** The exchange, or the check of a kept session, could not be finished. */
+  /** The exchange could not be finished. */
   | "failed"
+  /** The page keeps a pairing and could not check it. */
+  | "unchecked"
   /** No page: an HTTP error, or nothing loads there. */
   | "absent"
   /** A page that never said whether it is paired. */
@@ -18,7 +20,7 @@ const MARKS: ReadonlyMap<string, PageState> = new Map([
   ["unpaired", "unpaired"],
   ["invalid_code", "refused"],
   ["pairing_network", "failed"],
-  ["network", "failed"],
+  ["network", "unchecked"],
   ["storage", "failed"],
 ]);
 
@@ -30,6 +32,8 @@ export function pageState(mark: string): PageState | "loading" {
 const SENTENCES = {
   refused: "That link was not accepted: it was used already, or it is older than 10 minutes.",
   failed: "Pairing did not finish. Get a new link and try again.",
+  unchecked:
+    "The page there could not check the pairing it keeps, so nothing was changed. Taskville may be busy or starting: try again in a moment.",
   absent:
     "That engine has no page to show. Its web client may not be built: run pnpm taskville start where it runs, then use a new link.",
   silent:

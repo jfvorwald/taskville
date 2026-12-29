@@ -51,15 +51,12 @@ export async function answersAsTaskville(origin: string): Promise<boolean> {
   }
 }
 
-/**
- * A live engine recorded in `<home>/engine.json`: its process is alive and what listens there
- * answers as Taskville. A process that may not be signalled (EPERM) belongs to another account,
- * so the record is stale; on Windows the account's own engine, run as administrator, says so too.
- */
-export async function liveEngine(
+/** What `<home>/engine.json` names, whether or not that engine still runs. */
+export function readRecord(
   home: string,
-  platform: NodeJS.Platform = process.platform,
-): Promise<{ origin: string; keyListener: boolean | undefined } | undefined> {
+):
+  | { origin: string; pid: number; startedAt: string; keyListener: boolean | undefined }
+  | undefined {
   let info: Partial<RuntimeInfo>;
   try {
     const parsed: unknown = JSON.parse(readFileSync(join(home, RUNTIME_FILE), "utf8"));
@@ -72,14 +69,38 @@ export async function liveEngine(
   const origin = loopbackOrigin(info.url);
   if (origin === undefined) return undefined;
   if (!Number.isInteger(info.pid) || info.pid < 1 || info.pid > 2147483647) return undefined;
-  try {
-    process.kill(info.pid, 0);
-  } catch (error) {
-    if (platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") return undefined;
-  }
-  if (!(await answersAsTaskville(origin))) return undefined;
   return {
     origin,
+    pid: info.pid,
+    startedAt: String(info.startedAt),
     keyListener: typeof info.keyListener === "boolean" ? info.keyListener : undefined,
   };
+}
+
+/**
+ * Whether a recorded process is still alive. One that may not be signalled (EPERM) belongs to
+ * another account, so its record is stale; on Windows the account's own engine, run as
+ * administrator, says so too.
+ */
+export function processRuns(pid: number, platform: NodeJS.Platform = process.platform): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * A live engine recorded in `<home>/engine.json`: its process is alive and what listens there
+ * answers as Taskville.
+ */
+export async function liveEngine(
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ origin: string; keyListener: boolean | undefined } | undefined> {
+  const record = readRecord(home);
+  if (record === undefined || !processRuns(record.pid, platform)) return undefined;
+  if (!(await answersAsTaskville(record.origin))) return undefined;
+  return { origin: record.origin, keyListener: record.keyListener };
 }

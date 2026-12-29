@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ import {
   startApp,
   startFromTerminal,
   until,
+  writeRecord,
 } from "./harness.ts";
 
 afterAll(cleanUp);
@@ -104,8 +105,15 @@ describe("with no engine running", () => {
   it("ends cleanly on Ctrl-C in the terminal it was started from", async () => {
     const home = folder("home");
     const port = await freePort();
-    const terminal = startFromTerminal({ home, port, profile: folder("profile") });
+    const profile = folder("profile");
+    // Not one of the app's options: it does not get to Chromium this way.
+    const terminal = startFromTerminal({ home, port, profile }, ["--remote-debugging-port=0"]);
     await until("the app to pair", () => pairings(home) === 1);
+    const electron = processList()
+      .split("\n")
+      .filter((line) => line.includes(profile));
+    expect(electron.join("\n")).toContain("--home");
+    expect(electron.join("\n")).not.toContain("remote-debugging");
     await new Promise((done) => setTimeout(done, 1000));
     expect(record(home)).toBeDefined();
     await terminal.ctrlC();
@@ -225,6 +233,78 @@ describe("with an engine that is running", () => {
     await again.close();
     await engine.stop();
   });
+});
+
+describe("an engine that this home records", () => {
+  const paste = async (app: App, link: string) => {
+    const ask = await app.ownPage("ask");
+    await ask.getByLabel("Pairing link").fill(link);
+    await ask.getByLabel("Pairing link").press("Enter");
+  };
+
+  // Once that engine stops, its record goes; a saved address would outlive it, and the app would
+  // load whoever takes the port, with the pairing it keeps.
+  it("is not remembered by the address of a link", async () => {
+    const home = folder("home");
+    const profile = folder("profile");
+    const settings = join(profile, "taskville-desktop.json");
+    const port = await freePort();
+    const engine = await serve(home, port);
+    const launch = { home, port, profile };
+    const app = await startApp(launch);
+    await paste(app, engine.link);
+    await app.city(engine.origin);
+    await app.close();
+    expect(readFileSync(settings, "utf8")).not.toContain("linkOrigin");
+
+    // Saved before the record was there: dropped once the record shows that engine.
+    writeFileSync(settings, JSON.stringify({ linkOrigin: engine.origin, linkKeys: false }));
+    const again = await startApp(launch);
+    await again.city(engine.origin);
+    await again.close();
+    expect(readFileSync(settings, "utf8")).not.toContain("linkOrigin");
+
+    await engine.stop();
+    const other = await impostor(undefined, port);
+    const elsewhere = await freePort();
+    const after = await startApp({ home, port: elsewhere, profile });
+    await after.city(`http://127.0.0.1:${elsewhere}`);
+    expect(other.asked).toEqual([]);
+    await after.close();
+    await other.close();
+  });
+
+  it("gets nothing more from its page once it stops, and the page comes back with it", async () => {
+    const home = folder("home");
+    const port = await freePort();
+    let engine = await serve(home, port);
+    const app = await startApp({ home, port, profile: folder("profile") });
+    await paste(app, engine.link);
+    const page = await app.city(engine.origin);
+    await engine.stop();
+
+    // Another program takes the port, while the page goes on trying.
+    const other = await impostor(undefined, port);
+    const sessions: unknown[] = [];
+    other.server.on("request", (request) => sessions.push(request.headers["x-taskville-session"]));
+    const tried: string[] = [];
+    page.on("request", (request) => tried.push(request.url()));
+    await until("the page to try again", () => tried.length > 0, 60_000);
+    await new Promise((done) => setTimeout(done, 3000));
+    expect(sessions).toEqual([]);
+    expect(other.asked).toEqual([]);
+    await other.close();
+
+    const back = page.waitForResponse(
+      (response) => response.url().startsWith(`${engine.origin}/v1/`) && response.ok(),
+      { timeout: 90_000 },
+    );
+    engine = await serve(home, port);
+    await back;
+    expect(pairings(home)).toBe(1);
+    await app.close();
+    await engine.stop();
+  }, 240_000);
 });
 
 describe("the city's window refuses", () => {
@@ -401,12 +481,20 @@ describe("the city's window refuses", () => {
     await put("button", "https://example.com/key");
     await page.evaluate(() => document.getElementById("t")?.focus());
     await page.keyboard.press("Enter");
+    // A key held down is one press, however long it repeats.
+    await put("button", "https://example.com/held");
+    await page.evaluate(() => document.getElementById("t")?.focus());
+    await page.keyboard.down("Enter");
+    await new Promise((done) => setTimeout(done, 2500));
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     await stillThere();
     expect((await opened()).slice(before)).toEqual([
       "https://example.com/https",
       "vscode://file/tmp/a%20file.ts:3",
       "https://example.com/click-0",
       "https://example.com/key-0",
+      "https://example.com/held-0",
     ]);
 
     // The page's copy buttons work; reading the clipboard stays refused (above).
@@ -478,8 +566,12 @@ describe("the city's window refuses", () => {
         () => "written",
         (e) => e.name,
       );
+    // Not without a press, and not long after one.
+    expect(await page.evaluate(write)).toBe("NotAllowedError");
     await page.locator("p").click();
     expect(await page.evaluate(write)).toBe("written");
+    await new Promise((done) => setTimeout(done, 2500));
+    expect(await page.evaluate(write)).toBe("NotAllowedError");
     const frame = page.frames().find((one) => one.url().endsWith("/frame-of-its-own"));
     await frame?.locator("p").click();
     expect(await frame?.evaluate(write)).toBe("NotAllowedError");
@@ -523,7 +615,10 @@ describe("a program that answers as Taskville does", () => {
       port: other.port,
       profile: folder("profile"),
     });
-    await app.ownPage("ask");
+    const ask = await app.ownPage("ask");
+    // Nothing says this engine reads keys, so the page does not say to press one.
+    expect(await ask.locator("#where").textContent()).not.toMatch(/press p/);
+    expect(await ask.locator("#where").textContent()).toMatch(/link is printed/);
     await new Promise((done) => setTimeout(done, 1000));
     expect(other.asked).toEqual(["/health"]);
     await app.close();
@@ -589,7 +684,7 @@ describe("a program that answers as Taskville does", () => {
   });
 
   it("is told apart by what is wrong with its page, and its link is not printed", async () => {
-    let mode: "missing" | "exchange" | "silent" | "endless" | "drops" = "missing";
+    let mode: "missing" | "exchange" | "silent" | "endless" | "loops" | "drops" = "missing";
     let drops = 0;
     const other = await impostor((request, response) => {
       const page = (mark: string | undefined, body = "") => {
@@ -610,6 +705,9 @@ describe("a program that answers as Taskville does", () => {
       } else if (mode === "endless") {
         // A picture that never comes: the page never finishes loading.
         if (request.url !== "/never") page("paired", '<img src="/never">');
+      } else if (mode === "loops") {
+        // Busy for ever once loaded: it answers no question.
+        page(undefined, "<script>setTimeout(() => { for (;;); }, 50);</script>");
       } else if (++drops === 1) {
         page("unpaired");
       } else {
@@ -636,11 +734,41 @@ describe("a program that answers as Taskville does", () => {
     await says("exchange", /did not finish/);
     await says("silent", /did not say/);
     await says("endless", /did not say/);
+    await says("loops", /did not say/);
     await says("drops", /did not finish|no page/);
     expect(app.output()).not.toContain(code);
     await app.close();
     await other.close();
-  }, 120_000);
+  }, 180_000);
+
+  // The page keeps a pairing it could not check (503, say): the code is not spent on it.
+  it("is handed no link where it could not check what it keeps, and the app says so", async () => {
+    let mark = "network";
+    const other = await impostor((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(html(mark, '<script>if (location.hash) void fetch("/handed-a-link");</script>'));
+    });
+    const home = folder("home");
+    writeRecord(home, other.origin);
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    expect(await ask.locator("#body").textContent()).toMatch(/could not check/);
+    for (const [said, sentence] of [
+      ["network", /could not check/],
+      ["storage", /did not finish/],
+    ] as const) {
+      mark = said;
+      await ask.getByLabel("Pairing link").fill(`${other.origin}/#pair=abc`);
+      await ask.getByLabel("Pairing link").press("Enter");
+      await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(sentence);
+    }
+    expect(other.asked).not.toContain("/handed-a-link");
+    mark = "paired";
+    await ask.getByRole("button", { name: "Try again" }).click();
+    await app.city(other.origin);
+    await app.close();
+    await other.close();
+  });
 
   it("can be connected to although the app cannot write its settings", async () => {
     const home = folder("home");

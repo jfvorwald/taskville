@@ -7,7 +7,7 @@ no token and hands out no pairing code.
 
 | Command | Behavior |
 | --- | --- |
-| `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; a relative path is meant from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
+| `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. Only these two options are passed on; anything else is left out, and the command says so. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; a relative path is meant from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
 | `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`, with no window on any screen. `TASKVILLE_DESKTOP_SHOW=1` shows the windows |
 
 A second start with the same profile brings the first window forward, says on the terminal that its
@@ -31,7 +31,8 @@ In this order:
 
 1. The engine recorded in the home (`engine.json`), if it is live: the rule of `taskville start`,
    the same code (see [cli.md](cli.md)).
-2. The engine whose link was last given to the app, if it answers as Taskville.
+2. The engine whose saved link address it is (see below what is saved), if it answers as
+   Taskville.
 3. If something answers as Taskville on the port and neither of the above vouches for it, the app
    loads nothing from it and asks for its link.
 4. Otherwise the app starts `taskville start --no-open` under Electron's Node as a utility process.
@@ -48,8 +49,25 @@ for a link.
 An engine the app started ends with the app. If it dies, the page says so and offers to start it
 again. An engine that was running already is never stopped by the app.
 
-**Known limit:** A remembered address with no record in the home (an engine in WSL2 seen from
-Windows) cannot be checked: whoever holds that port gets the page's session, as in a browser.
+## Keeping the session from whoever takes the port
+
+The page reconnects by itself and sends its session with every request. For an engine that the
+home's record names, the app therefore looks at the record again before each request and cancels
+it while the record is gone, its process is dead or it names another address. A new start under
+the record is asked once whether it answers as Taskville; then the page carries on, also after a
+restart of the engine.
+
+The address of a link is saved only where no record of this home names it and it is not the app's
+own engine, and a saved one is dropped as soon as such an engine is at that address.
+
+**Known limits**
+
+- An engine known only by its link (an engine in WSL2 seen from Windows) is found again by its
+  address, as in a browser: whoever takes that port gets the page's session.
+- A record left by an engine that crashed counts again if another program of the same user was
+  given its process number (see [hooks-security.md](../../../apps/cli/docs/hooks-security.md)).
+  The app does not compare it with the time of the last boot: that would refuse a live engine
+  after the clock jumps, as when a computer sleeps.
 
 ## Pairing
 
@@ -60,18 +78,23 @@ held the port answers in the engine's place; `localStorage`, where the pairing i
 The page says what it is in `data-session` on the document (`apps/web`): `checking`, `paired`,
 `unpaired`, `invalid_code`, `network`, `pairing_network` or `storage`. Content alone never counts.
 The app loads the engine's page without a link first, and hands a link only to a page that says it
-holds no session. When a link does not pair, the app's page says which of these it was:
+holds no session: where a kept session could not be checked (`/health` answers 503, say), the
+session stays and the code stays unused. When a page does not end up paired, the app's page says
+which of these it was:
 
 | What happened | Said |
 | --- | --- |
 | An HTTP error or nothing to load | that engine has no page to show |
 | No mark within 20 s, also a page that never finishes loading | the page did not say whether it is paired |
-| The exchange or the check of a session could not finish | pairing did not finish |
+| The exchange could not finish | pairing did not finish |
+| A kept session could not be checked | it could not be checked, and nothing was changed; with a button to try again |
 | The engine refused the code | the link was not accepted |
 
 When the engine refuses a pairing that was in use, the app restarts its own engine and pairs again,
-or asks for a link if the engine is not its own. It says to press `p` only where that engine's
-terminal reads the key.
+or asks for a link if the engine is not its own. It says to press `p` only where that engine is
+known to read the key, from its record or its link; else it says where a link is printed.
+
+No read of the page is waited for without end, so a page that loops does not stop the app.
 
 ## The pairing link
 
@@ -90,24 +113,28 @@ The city window refuses: any other address (navigation, redirect, frame, request
 every permission but the two below, downloads, webviews.
 
 Permissions, for the engine's own page only: notifications, and writing to the clipboard from the
-main frame (the page's copy buttons). Reading the clipboard is refused.
+main frame just after a click or key press (the page's copy buttons). Reading the clipboard is
+refused.
 
-A link of the page goes to the system only just after a click or key press, one for each press,
-and only in these forms:
+A link of the page goes to the system only just after a click or key press, one for each press (a
+key held down is one press), and only in these forms:
 
 - `https:` without credentials;
 - `vscode`, `vscode-insiders`, `vscodium`, `cursor`, `windsurf`, `zed`: `<scheme>://file/<path>`;
 - `idea`: `idea://open?file=<path>`; `subl` and `txmt`: `<scheme>://open?url=file:///<path>`; each
   with `line` and `column` or without.
 
-A path on another computer (`//server/...`) is not a file of this one and is refused. The app asks
-nothing of any other computer: Chromium's spelling dictionaries are turned off.
+The path is judged as the editor will read it, decoded once: one on another computer
+(`//server/...`, `/\server\...`), one with a malformed escape and one that is still encoded
+afterwards are refused.
+
+The app asks nothing of any other computer: Chromium's spelling dictionaries are turned off.
 
 ## Files the app writes
 
 Electron's profile in its `userData` folder (`--user-data-dir` moves it) and, inside it,
-`taskville-desktop.json` (mode 0600): the origin of the last link given and whether that engine
-reads the `p` key, the window's place and size, and whether it was maximized. A write that fails
+`taskville-desktop.json` (mode 0600): the origin of the last link given for an engine known only
+by it, and whether that engine reads the `p` key, the window's place and size, and whether it was maximized. A write that fails
 is reported on the terminal and stops nothing.
 
 ## Graphics under WSL

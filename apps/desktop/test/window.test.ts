@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { placeWindow } from "../src/rules/place.ts";
-import { loadSettings, saveSettings } from "../src/rules/settings.ts";
+import { forgetLink, keepLink, loadSettings, saveSettings } from "../src/rules/settings.ts";
 
 const left = { x: 0, y: 0, width: 1920, height: 1040 };
 const right = { x: 1920, y: 0, width: 2560, height: 1400 };
@@ -135,5 +135,33 @@ describe("settings", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
       linkOrigin: "http://127.0.0.1:4807",
     });
+  });
+});
+
+// Only an address nothing else vouches for is saved: once the home's engine stops, its record is
+// gone, and a saved address would have the app load whoever takes the port.
+describe("the address of a link", () => {
+  const link = { origin: "http://127.0.0.1:4807", keys: true };
+  const other = "http://127.0.0.1:5000";
+
+  it("is kept where this home names no engine there", () => {
+    expect(keepLink({ maximized: true }, link, [undefined, other])).toEqual({
+      maximized: true,
+      linkOrigin: link.origin,
+      linkKeys: true,
+    });
+  });
+
+  it("is not kept, and an older one is dropped, where a record or the own engine names it", () => {
+    const saved = { linkOrigin: link.origin, linkKeys: false, maximized: true };
+    expect(keepLink(saved, link, [link.origin, undefined])).toEqual({ maximized: true });
+    expect(keepLink({}, link, [undefined, link.origin])).toEqual({});
+  });
+
+  it("leaves a saved address of another engine alone", () => {
+    const saved = { linkOrigin: other, linkKeys: false };
+    expect(keepLink(saved, link, [link.origin])).toEqual(saved);
+    expect(forgetLink(saved, link.origin)).toEqual(saved);
+    expect(forgetLink(saved, other)).toEqual({});
   });
 });

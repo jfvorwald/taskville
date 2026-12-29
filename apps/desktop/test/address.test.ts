@@ -47,6 +47,11 @@ describe("outsideLink: what goes to the system", () => {
     "cursor://file/home/a.ts",
     "windsurf://file/home/a.ts",
     "zed://file/home/a.ts:12",
+    "vscode://file/home/my%20files/%C3%BCber/a%23b.ts:3",
+    "vscode://file/home/50%25%20off.ts",
+    "vscode://file/C:/Users/a/b.ts",
+    "idea://open?file=/home/my%20files/%C3%BCber/a%23b%26c.ts&line=3",
+    "subl://open?url=file:///home/my%20files/%C3%BC%23.ts",
     "idea://open?file=/home/a.ts",
     "idea://open?file=/home/a%20b.ts&line=3&column=2",
     "subl://open?url=file:///home/a.ts",
@@ -68,6 +73,21 @@ describe("outsideLink: what goes to the system", () => {
     "cursor://anysphere.cursor-deeplink/mcp/install",
     "vscode://file",
     "vscode://file//server/share/a.ts",
+    "vscode://file/%2Fserver/share/x.ts",
+    "vscode://file%2F%2Fserver/share/x.ts",
+    "vscode://file/%5Cserver%5Cshare",
+    "vscode://file/\\\\server\\share",
+    "vscode://file/%252Fserver/share/x.ts",
+    "vscode://file/home/%zz.ts",
+    "vscode://file/home/%C3.ts",
+    "idea://open?file=/%2Fserver/share/x.ts",
+    "idea://open?file=%2F%5Cserver%5Cshare",
+    "idea://open?file=/%5Cserver%5Cshare",
+    "idea://open?file=/%252Fserver/share",
+    "idea://open?file=/home/%zz.ts",
+    "subl://open?url=file:///%2Fserver/share/x.ts",
+    "subl://open?url=file:///%5Cserver%5Cshare",
+    "txmt://open?url=file:///%252Fserver/share",
     "vscode://user@file/home/a.ts",
     "vscode://file:8080/home/a.ts",
     "vscode://file/home/a.ts?windowId=_blank",
@@ -98,10 +118,13 @@ describe("permits", () => {
   });
 
   // The page's two copy buttons. Electron asks for this one only shortly after a click.
-  it("lets the engine's own page write to the clipboard, in its main frame only", () => {
-    expect(permits("clipboard-sanitized-write", `${origin}/`, origin, true)).toBe(true);
-    expect(permits("clipboard-sanitized-write", `${origin}/`, origin, false)).toBe(false);
-    expect(permits("clipboard-sanitized-write", "https://example.com/", origin, true)).toBe(false);
+  it("lets the engine's own page write to the clipboard, in its main frame, after a press", () => {
+    const write = (requester: string, mainFrame: boolean, pressed: boolean) =>
+      permits("clipboard-sanitized-write", requester, origin, mainFrame, pressed);
+    expect(write(`${origin}/`, true, true)).toBe(true);
+    expect(write(`${origin}/`, true, false)).toBe(false);
+    expect(write(`${origin}/`, false, true)).toBe(false);
+    expect(write("https://example.com/", true, true)).toBe(false);
   });
 
   it.each([

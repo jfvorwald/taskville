@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { liveEngine } from "../src/runtime-info.ts";
+import { liveEngine, processRuns, readRecord } from "../src/runtime-info.ts";
 
 const servers: Server[] = [];
 const homes: string[] = [];
@@ -93,5 +93,24 @@ describe("liveEngine", () => {
     const port = await listen(refuses);
     signalling("ESRCH");
     expect(await liveEngine(record(`http://127.0.0.1:${port}`), "win32")).toBeUndefined();
+  });
+});
+
+// The desktop app reads the record by itself too: what it names, running or not.
+describe("readRecord", () => {
+  it("is what the record names, without asking whether that engine runs", () => {
+    expect(readRecord(record("http://localhost:4807", 2147483647))).toEqual({
+      origin: "http://127.0.0.1:4807",
+      pid: 2147483647,
+      startedAt: "x",
+      keyListener: undefined,
+    });
+    expect(processRuns(2147483647)).toBe(false);
+    expect(processRuns(process.pid)).toBe(true);
+  });
+
+  it("is nothing without a record, or where it names another computer", () => {
+    expect(readRecord(join(tmpdir(), "tv-no-such-home"))).toBeUndefined();
+    expect(readRecord(record("http://example.com:4807"))).toBeUndefined();
   });
 });

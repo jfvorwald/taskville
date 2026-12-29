@@ -1,17 +1,20 @@
 // What the app's own page says, by the state the app gives it in the address.
 const query = new URLSearchParams(location.search);
 
-const WHERE =
-  query.get("keys") === "no"
-    ? "Restart Taskville in its terminal: it prints a link when it starts."
-    : "To get a link, press p in the terminal where Taskville runs.";
+// The p key is named only where the engine is known to listen for keys.
+const WHERE = {
+  yes: "To get a link, press p in the terminal where Taskville runs.",
+  no: "Restart Taskville in its terminal: it prints a link when it starts.",
+  unknown: "The link is printed in the terminal where Taskville runs, when it starts.",
+}[query.get("keys") ?? "unknown"];
 
 const STATES = {
   starting: { title: "Starting Taskville", body: "Starting an engine on this computer." },
   ask: {
     title: "Connect to Taskville",
-    body: "Taskville is running already. Paste its pairing link.",
+    body: query.get("message") ?? "Taskville is running already. Paste its pairing link.",
     form: true,
+    retry: query.has("message") ? "Try again" : undefined,
   },
   revoked: {
     title: "Pair again",

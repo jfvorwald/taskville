@@ -26,22 +26,43 @@ export function mayRequest(url: string, origin: string): boolean {
   return url.startsWith("data:") || url.startsWith("blob:") || isEngineAddress(url, origin);
 }
 
-/** A local path, not a share on another computer (`//server/...`). */
-const localPath = (path: string) => path.startsWith("/") && !path.startsWith("//");
+/** A local path, not a share on another computer (`//server/...` or `/\\server\...`). */
+const localPath = (path: string) => /^\/(?![/\\])/.test(path);
+
+/** `raw` as the editor will read it: decoded once, with nothing still encoded afterwards. */
+function decoded(raw: string): string | undefined {
+  try {
+    const text = decodeURIComponent(raw);
+    return /%[0-9a-f]{2}/i.test(text) ? undefined : text;
+  } catch {
+    return undefined;
+  }
+}
 
 function opensAFile(url: URL, scheme: string): boolean {
   if (url.username !== "" || url.password !== "" || url.port !== "" || url.hash !== "")
     return false;
   const form = BY_QUERY.get(scheme);
   if (form === undefined) {
+    const path = decoded(url.pathname);
     return (
-      url.host === "file" && url.search === "" && url.pathname !== "/" && localPath(url.pathname)
+      url.host === "file" &&
+      url.search === "" &&
+      path !== undefined &&
+      path !== "/" &&
+      localPath(path)
     );
   }
   if (url.host !== "open" || url.pathname !== "") return false;
   const known = [form.parameter, "line", "column"];
-  if ([...url.searchParams.keys()].some((key) => !known.includes(key))) return false;
-  const file = url.searchParams.get(form.parameter);
+  let file: string | undefined;
+  // Read by hand: `searchParams` passes a malformed escape on, and reads a plus as a space.
+  for (const pair of url.search.slice(1).split("&")) {
+    const [key = "", ...rest] = pair.split("=");
+    const value = decoded(rest.join("="));
+    if (!known.includes(key) || value === undefined) return false;
+    if (key === form.parameter) file ??= value;
+  }
   return file?.startsWith(form.prefix) === true && localPath(file.slice(form.prefix.length - 1));
 }
 
@@ -57,16 +78,17 @@ export function outsideLink(url: string): string | undefined {
 }
 
 /**
- * The page's permissions: notifications, and writing to the clipboard from the main frame (its
- * copy buttons; reading stays refused). Both for the engine's own page only.
+ * The page's permissions: notifications, and writing to the clipboard from the main frame just
+ * after a press (its copy buttons; reading stays refused). Both for the engine's own page only.
  */
 export function permits(
   permission: string,
   requester: string,
   origin: string,
   mainFrame: boolean,
+  pressed = false,
 ): boolean {
   if (!isEngineAddress(requester, origin)) return false;
   if (permission === "notifications") return true;
-  return permission === "clipboard-sanitized-write" && mainFrame;
+  return permission === "clipboard-sanitized-write" && mainFrame && pressed;
 }

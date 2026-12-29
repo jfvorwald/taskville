@@ -2,7 +2,7 @@
 // specs/001-headless-foundation/contracts/desktop.md). `pnpm desktop` starts it.
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { liveEngine } from "@taskville/cli/src/runtime-info.ts";
+import { liveEngine, processRuns, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { DEFAULT_PORT, loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
@@ -10,7 +10,14 @@ import { answersAsTaskville, chooseEngine } from "../rules/engine.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
-import { loadSettings, type Settings, saveSettings } from "../rules/settings.ts";
+import { createRecordGuard } from "../rules/record.ts";
+import {
+  forgetLink,
+  keepLink,
+  loadSettings,
+  type Settings,
+  saveSettings,
+} from "../rules/settings.ts";
 import { createCityWindow, loadCity, lockCitySession, readPage } from "./city.ts";
 import { type OwnEngine, startOwnEngine } from "./own-engine.ts";
 import { createPageWindow, loadPage, type Page, servePage } from "./page.ts";
@@ -51,6 +58,11 @@ let keys: boolean | undefined;
 let own: OwnEngine | undefined;
 let checking = false;
 let quitting = false;
+const guard = createRecordGuard({
+  read: () => readRecord(home),
+  runs: (pid) => processRuns(pid),
+  answers: answersAsTaskville,
+});
 
 /** Whatever changes what the window shows runs one after another. */
 let work: Promise<unknown> = Promise.resolve();
@@ -129,6 +141,7 @@ async function showPage(page: Page): Promise<void> {
 async function showCity(at: string, link?: string): Promise<PageState> {
   const before = origin;
   origin = at;
+  guard.note(at);
   const window = createCityWindow(at, windowOptions());
   const state = await loadCity(window, link ?? `${at}/`);
   if (state === "paired") reveal(window);
@@ -145,8 +158,16 @@ async function showCity(at: string, link?: string): Promise<PageState> {
  */
 async function pairWith(link: PairingLink): Promise<PageState> {
   const kept = await showCity(link.origin);
-  if (kept !== "unpaired" && kept !== "failed") return kept;
+  if (kept !== "unpaired") return kept;
   return showCity(link.origin, link.url);
+}
+
+/** Drops a saved link address that a record, or the app itself, names now. */
+function forget(at: string | undefined): void {
+  const kept = forgetLink(settings, at);
+  if (kept === settings) return;
+  settings = kept;
+  remember();
 }
 
 async function stopOwn(): Promise<void> {
@@ -173,6 +194,7 @@ async function startAndShow(): Promise<void> {
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
+  forget(own.link.origin);
   keys = own.link.keys;
   const state = await pairWith(own.link);
   if (state === "paired") return;
@@ -186,6 +208,7 @@ async function startAndShow(): Promise<void> {
 /** Which engine to show, and shows it. */
 async function decide(): Promise<void> {
   await stopOwn();
+  forget(readRecord(home)?.origin);
   const choice = await chooseEngine({
     recorded: () => liveEngine(home),
     remembered: settings.linkOrigin,
@@ -194,12 +217,16 @@ async function decide(): Promise<void> {
   });
   if (choice.kind === "start") return startAndShow();
   keys = undefined;
+  let message: string | undefined;
   if (choice.kind === "show") {
     keys =
       choice.keyListener ?? (choice.origin === settings.linkOrigin ? settings.linkKeys : undefined);
-    if ((await showCity(choice.origin)) === "paired") return;
+    const state = await showCity(choice.origin);
+    if (state === "paired") return;
+    // A pairing that could not be checked is kept: say so, and offer to try again.
+    if (state === "unchecked" || state === "failed") message = whyNotPaired(state);
   }
-  await showPage({ state: "ask", keys });
+  await showPage({ state: "ask", keys, message });
 }
 
 /** A link from the person. Returns what was wrong with it, or nothing. */
@@ -211,12 +238,12 @@ async function useLink(given: string): Promise<string | undefined> {
   if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
+  guard.release(link.origin);
   const state = await pairWith(link);
   if (state !== "paired") return whyNotPaired(state);
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
   keys = link.keys;
-  settings.linkOrigin = link.origin;
-  settings.linkKeys = link.keys;
+  settings = keepLink(settings, link, [readRecord(home)?.origin, own?.link.origin]);
   remember();
   return undefined;
 }
@@ -224,8 +251,9 @@ async function useLink(given: string): Promise<string | undefined> {
 /** The engine turned the shown page away: if its pairing has ended, pair again. */
 async function pairAgain(window: BrowserWindow): Promise<void> {
   // The page hears of it a moment after the request does.
-  for (let tries = 0; tries < 25 && window === shown; tries++) {
-    if ((await readPage(window)) === "unpaired") {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && window === shown) {
+    if ((await readPage(window, deadline - Date.now())) === "unpaired") {
       if (own !== undefined && own.link.origin === origin) {
         await stopOwn();
         return startAndShow();
@@ -247,6 +275,7 @@ function start(): void {
   lockCitySession(
     session.defaultSession,
     () => origin,
+    guard,
     (contents) => {
       const window = shown;
       if (checking || window === undefined || window === pageWindow) return;

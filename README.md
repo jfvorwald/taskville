@@ -106,7 +106,7 @@ Full setup, pairing, privacy, and troubleshooting are in the **[user guide](docs
 
 From a checkout, `pnpm desktop` opens the city in a window of its own. It uses the engine that is running or starts one, and pairs as a browser does. The first run downloads Electron; `pnpm install` does not. On Linux it needs `libnss3` and `libasound2t64`. After pulling new code, rebuild the web client (`pnpm --filter @taskville/web build`). Details: [the desktop app's contract](specs/001-headless-foundation/contracts/desktop.md).
 
-Known limit: A remembered address with no record in the home (an engine in WSL2 seen from Windows) cannot be checked: whoever holds that port gets the page's session, as in a browser.
+Known limit: an engine the app knows only by its pairing link (one in WSL2 seen from Windows) is found again by its address, as in a browser, so whoever takes that port gets the page's session. The other limits are in the contract.
 
 Run the project checks with `pnpm check` (typecheck, lint, and unit tests).
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGesture } from "../src/rules/gesture.ts";
 import { pageState, whyNotPaired } from "../src/rules/page.ts";
+import { within } from "../src/rules/within.ts";
 
 describe("pageState: what the engine's page says of itself", () => {
   it.each([
@@ -8,7 +9,8 @@ describe("pageState: what the engine's page says of itself", () => {
     ["unpaired", "unpaired"],
     ["invalid_code", "refused"],
     ["pairing_network", "failed"],
-    ["network", "failed"],
+    // The kept session could not be checked: the link's code must stay unused.
+    ["network", "unchecked"],
     ["storage", "failed"],
   ])("reads %j as %s", (mark, state) => {
     expect(pageState(mark)).toBe(state);
@@ -21,13 +23,16 @@ describe("pageState: what the engine's page says of itself", () => {
 });
 
 describe("whyNotPaired: what the person is told after giving a link", () => {
-  it("tells a missing page, a failed exchange, a refused code and a silent page apart", () => {
-    const sentences = (["absent", "failed", "refused", "silent"] as const).map(whyNotPaired);
+  it("tells each way of not pairing apart", () => {
+    const sentences = (["absent", "failed", "refused", "silent", "unchecked"] as const).map(
+      whyNotPaired,
+    );
     expect(sentences[0]).toMatch(/no page/);
     expect(sentences[1]).toMatch(/did not finish/);
     expect(sentences[2]).toMatch(/not accepted/);
     expect(sentences[3]).toMatch(/did not say/);
-    expect(new Set(sentences).size).toBe(4);
+    expect(sentences[4]).toMatch(/could not check/);
+    expect(new Set(sentences).size).toBe(5);
   });
 });
 
@@ -61,5 +66,35 @@ describe("gesture: one opening for each click or key press", () => {
     gesture.input("mouseDown");
     pass(2001);
     expect(gesture.take()).toBe(false);
+  });
+});
+
+describe("gesture: what a press allows without being used up", () => {
+  it("is recent for a moment, however often it is asked", () => {
+    let now = 1000;
+    const gesture = createGesture(() => now);
+    expect(gesture.recent()).toBe(false);
+    gesture.input("keyDown");
+    expect([gesture.recent(), gesture.recent(), gesture.take()]).toEqual([true, true, true]);
+    now += 2001;
+    expect(gesture.recent()).toBe(false);
+  });
+
+  // A key held down is one press.
+  it("does not count a key that only repeats", () => {
+    const gesture = createGesture(() => 1000);
+    gesture.input("rawKeyDown", ["isautorepeat"]);
+    gesture.input("keyDown", ["shift", "isAutoRepeat"]);
+    expect(gesture.take()).toBe(false);
+  });
+});
+
+describe("within: no wait without an end", () => {
+  it("gives the answer that comes in time", async () => {
+    expect(await within(Promise.resolve("here"), 1000, "late")).toBe("here");
+  });
+
+  it("gives up on one that does not come", async () => {
+    expect(await within(new Promise<string>(() => {}), 10, "late")).toBe("late");
   });
 });

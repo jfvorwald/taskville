@@ -37,3 +37,24 @@ export function saveSettings(path: string, settings: Settings): void {
   writeFileSync(temp, `${JSON.stringify(settings)}\n`, { mode: 0o600 });
   renameSync(temp, path);
 }
+
+/** The saved address of a link, dropped where it is `origin`. */
+export function forgetLink(settings: Settings, origin: string | undefined): Settings {
+  if (origin === undefined || settings.linkOrigin !== origin) return settings;
+  const { linkOrigin: _origin, linkKeys: _keys, ...rest } = settings;
+  return rest;
+}
+
+/**
+ * Saves the address of a link, except where this home's record or the app's own engine names it
+ * (`named`): such an engine is found by its record. A saved address would outlive the record, and
+ * the app would then load whoever takes the port.
+ */
+export function keepLink(
+  settings: Settings,
+  link: { origin: string; keys: boolean },
+  named: readonly (string | undefined)[],
+): Settings {
+  if (named.includes(link.origin)) return forgetLink(settings, link.origin);
+  return { ...settings, linkOrigin: link.origin, linkKeys: link.keys };
+}

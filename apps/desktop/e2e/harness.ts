@@ -1,10 +1,10 @@
 // The real app and real engines, each with a home of its own under a temporary folder.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
@@ -101,6 +101,14 @@ export function pairings(home: string): number {
   }
 }
 
+/** An `engine.json` as an engine at `origin` would write it, naming this test's own process. */
+export function writeRecord(home: string, origin: string): void {
+  writeFileSync(
+    join(home, "engine.json"),
+    JSON.stringify({ url: origin, pid: process.pid, startedAt: "a test" }),
+  );
+}
+
 export function record(home: string): { pid: number; url: string } | undefined {
   try {
     return JSON.parse(readFileSync(join(home, "engine.json"), "utf8"));
@@ -184,14 +192,33 @@ export async function impostor(
 }
 
 /**
- * `pnpm desktop` in a terminal of its own. `ctrlC` signals its whole process group, as a terminal
- * does, and resolves when the command has ended.
+ * The launcher passes no switch on, so these reach Electron through a stand-in that the `electron`
+ * package is told to start: it becomes Electron, with the test's profile and screen.
  */
-export function startFromTerminal({ home, port, profile }: Launch) {
+function standIn(profile: string): string {
+  const dir = folder("electron");
+  const executable = ELECTRON.slice(ELECTRON.lastIndexOf("/dist/") + "/dist/".length);
+  const switches = [`--user-data-dir=${profile}`, ...SCREEN].map((one) => `'${one}'`).join(" ");
+  mkdirSync(dirname(join(dir, executable)), { recursive: true });
+  writeFileSync(join(dir, executable), `#!/bin/sh\nexec '${ELECTRON}' "$@" ${switches}\n`, {
+    mode: 0o700,
+  });
+  return dir;
+}
+
+/**
+ * `pnpm desktop` in a terminal of its own, with `more` on its command line. `ctrlC` signals its
+ * whole process group, as a terminal does, and resolves when the command has ended.
+ */
+export function startFromTerminal({ home, port, profile }: Launch, more: string[] = []) {
   const child = spawn(
     process.execPath,
-    [LAUNCHER, "--home", home, "--port", String(port), `--user-data-dir=${profile}`, ...SCREEN],
-    { detached: true, stdio: "ignore" },
+    [LAUNCHER, "--home", home, "--port", String(port), ...more],
+    {
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, ELECTRON_OVERRIDE_DIST_PATH: standIn(profile) },
+    },
   );
   const exited = new Promise((done) => child.once("exit", done));
   const signal = (name: NodeJS.Signals) => {
@@ -267,10 +294,11 @@ export async function startApp(launch: Launch) {
   const city = (origin: string): Promise<Page> =>
     until(`the paired city of ${origin}`, async () => {
       const page = await shownPage((url) => url.origin === origin);
+      // The page's own word that it is paired, and something of the city on the screen.
       const paired = await page?.evaluate(
         () =>
-          document.getElementById("root")?.firstElementChild !== null &&
-          document.querySelector('[data-testid="pairing-notice"]') === null,
+          document.documentElement.dataset.session === "paired" &&
+          [...document.querySelectorAll("#root *")].some((one) => one.getClientRects().length > 0),
       );
       return paired ? page : undefined;
     });

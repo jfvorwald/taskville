@@ -9,7 +9,7 @@ const PARTITION = "taskville-page";
 
 export type Page =
   | { state: "starting" }
-  | { state: "ask"; keys?: boolean | undefined }
+  | { state: "ask"; keys?: boolean | undefined; message?: string | undefined }
   | { state: "revoked"; keys?: boolean | undefined }
   | { state: "failed"; message: string }
   | { state: "stopped" };
@@ -57,7 +57,11 @@ export function createPageWindow(options: Electron.BrowserWindowConstructorOptio
 
 export async function loadPage(window: BrowserWindow, page: Page): Promise<void> {
   const query: Record<string, string> = { state: page.state };
-  if (page.state === "failed") query.message = page.message;
-  if ((page.state === "ask" || page.state === "revoked") && page.keys === false) query.keys = "no";
+  if ((page.state === "failed" || page.state === "ask") && page.message !== undefined) {
+    query.message = page.message;
+  }
+  if ((page.state === "ask" || page.state === "revoked") && page.keys !== undefined) {
+    query.keys = page.keys ? "yes" : "no";
+  }
   await window.loadFile(FILE, { query }).catch(() => {});
 }
