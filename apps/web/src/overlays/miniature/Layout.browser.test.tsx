@@ -736,6 +736,8 @@ it("keeps a long name on one row, shortened before the folder that tells it apar
     const row = told.parentElement as HTMLElement;
     // One row: two would be twice as high.
     expect(row.getBoundingClientRect().height).toBeLessThan(30);
+    // It has the width of a request, more than the 320 of a card whose name fits.
+    expect(card.getBoundingClientRect().width).toBeCloseTo(368, 0);
     // The whole name the card has is in its text, for whoever cannot see it cut.
     expect(told.textContent).toMatch(/^Release preparation a\.\.\. harbour-(lights|masts)$/u);
     // The folder is on screen in full, and what comes before it gave way.

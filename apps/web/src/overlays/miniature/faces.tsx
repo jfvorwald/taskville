@@ -71,6 +71,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
     settings.getSnapshot,
   );
   const key = singleKeys && request !== undefined && request.number <= 9 ? request.number : null;
+  const long = card.name.length > LONG_NAME ? "" : undefined;
   const note = breakTime ? breakNote(card.action, card.onBreak) : null;
   return (
     <button
@@ -92,6 +93,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
       data-refs={request?.refs}
       aria-keyshortcuts={key === null ? undefined : String(key)}
       data-lit={lit ? "true" : undefined}
+      data-long={long}
       onClick={() => onPick(card)}
       onPointerEnter={() => onPoint(card.key)}
       onPointerLeave={() => onPoint(null)}
@@ -104,7 +106,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
         ) : (
           <span className={styles.number}>{request.number}</span>
         )}
-        <bdi className={styles.name} data-long={card.name.length > LONG_NAME ? "" : undefined}>
+        <bdi className={styles.name} data-long={long}>
           <Name name={card.name} />
         </bdi>
         {card.time !== undefined && <span className={styles.time}>{card.time}</span>}

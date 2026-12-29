@@ -124,6 +124,11 @@
   outline-offset: 2px;
 }
 
+/* A long name gets the width of a request, so that more of it is read (M11.50). */
+.card[data-long] {
+  max-width: calc(368 * var(--tv-u, 1px));
+}
+
 /* Amber and dark ink in every theme; the dark edge carries the outline on a pale city. */
 .need {
   color: var(--tv-need-ink);
