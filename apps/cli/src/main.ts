@@ -5,10 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  type RunPowerShell,
-  runPowerShell,
-} from "@taskville/engine/src/config/private-files.ts";
+import { type RunPowerShell, runPowerShell } from "@taskville/engine/src/config/private-files.ts";
 import { pnpmStart, searchPathOnly } from "@taskville/engine/src/config/programs.ts";
 import { demo } from "./commands/demo.ts";
 import { doctor } from "./commands/doctor.ts";
@@ -295,11 +292,16 @@ if ($id -match '^[A-Za-z0-9._+-]+$') {
  * The program and arguments of a Windows open command, with `url` where it takes one; undefined
  * unless it names a program on a drive.
  */
-function browserCommand(line: string, url: string): { command: string; args: string[] } | undefined {
+function browserCommand(
+  line: string,
+  url: string,
+): { command: string; args: string[] } | undefined {
   const [, quoted, bare, rest = ""] = /^\s*(?:"([^"]*)"|(\S+))(.*)$/s.exec(line) ?? [];
   const command = quoted ?? bare;
   if (command === undefined || !/^[A-Za-z]:\\.*\.exe$/i.test(command)) return undefined;
-  const given = [...rest.matchAll(/"([^"]*)"|(\S+)/g)].map(([, inQuotes, plain]) => inQuotes ?? plain);
+  const given = [...rest.matchAll(/"([^"]*)"|(\S+)/g)].map(
+    ([, inQuotes, plain]) => inQuotes ?? plain,
+  );
   const args = given.filter((arg): arg is string => arg !== undefined && arg !== "%*");
   const slot = /%[1lL]/g;
   return args.some((arg) => arg.search(slot) !== -1)

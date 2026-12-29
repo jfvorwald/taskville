@@ -317,14 +317,17 @@ describe("the folders above the home, on Windows", () => {
   it.each<[string, Above]>([
     ["create folders there", { entries: entry("S-1-5-11", 0x4, 0) }],
     ["write by the generic right", { entries: entry(EVERYONE, GENERIC_WRITE) }],
-  ])("refuses a folder holding the home where somebody may %s, and passes one higher up", (_what, held) => {
-    const { home, problem } = below(held);
-    expect(problem).toContain(`does not start: ${dirname(home)} lets another account`);
-    expect(problem).toContain("add folders");
-    expect(problem).toContain("your own user profile");
+  ])(
+    "refuses a folder holding the home where somebody may %s, and passes one higher up",
+    (_what, held) => {
+      const { home, problem } = below(held);
+      expect(problem).toContain(`does not start: ${dirname(home)} lets another account`);
+      expect(problem).toContain("add folders");
+      expect(problem).toContain("your own user profile");
 
-    expect(below(held, (at) => dirname(dirname(at))).problem).toBeUndefined();
-  });
+      expect(below(held, (at) => dirname(dirname(at))).problem).toBeUndefined();
+    },
+  );
 
   it("makes no home where the folder that would hold it lets somebody add folders", () => {
     const asked: Record<string, string>[] = [];
@@ -412,10 +415,7 @@ describe.runIf(process.platform !== "win32")("a link above the home, on Windows"
   const windows = (run: RunPowerShell) => ({ platform: "win32", run });
 
   it("judges the folders of the path as given, too", () => {
-    const { held, run, home } = through((at) => [
-      at.held,
-      { entries: entry(OTHER, 0x40) },
-    ]);
+    const { held, run, home } = through((at) => [at.held, { entries: entry(OTHER, 0x40) }]);
 
     expect(privateHomeProblem(home, windows(run))).toContain(`does not start: ${held} lets`);
     // And through the real folder, which is all that a command holds after resolving.
@@ -453,9 +453,7 @@ describe.runIf(process.platform !== "win32")("a link above the home, on Windows"
     symlinkSync(second, first);
     mkdirSync(join(real, "home"));
     const bad = { entries: entry(OTHER, 0x40) };
-    const run = answering(
-      report([{}], { above: (path) => (path === dirname(second) ? bad : {}) }),
-    );
+    const run = answering(report([{}], { above: (path) => (path === dirname(second) ? bad : {}) }));
 
     expect(privateHomeProblem(join(first, "home"), windows(run))).toContain(dirname(second));
   });
