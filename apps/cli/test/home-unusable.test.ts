@@ -1,0 +1,193 @@
+// M11.57 (#788): a Taskville folder that cannot be made or used. The commands that make it or write
+// in it say which path and why in one sentence with what to do, and print no stack. Each remedy is
+// carried out here. Everything lives in a temporary folder.
+
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { run as main } from "../src/main.ts";
+import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
+
+// Windows gives the folder an access list instead, and root may write anywhere.
+const skip = process.platform === "win32" || process.getuid?.() === 0;
+
+let dir: ReturnType<typeof realTempDir>;
+let web: string;
+const closed: string[] = [];
+beforeEach(() => {
+  dir = realTempDir("tv-unusable-");
+  web = join(dir.path, "web");
+  mkdirSync(web);
+  writeFileSync(join(web, "index.html"), "<!doctype html>");
+});
+afterEach(() => {
+  for (const path of closed.splice(0)) if (existsSync(path)) chmodSync(path, 0o700);
+  dir.remove();
+});
+
+function folder(name: string, mode: number): string {
+  const path = join(dir.path, name);
+  mkdirSync(path, { recursive: true });
+  chmodSync(path, mode);
+  closed.push(path);
+  return path;
+}
+
+function file(name: string): string {
+  const path = join(dir.path, name);
+  writeFileSync(path, "synthetic\n");
+  return path;
+}
+
+/** `start` or `serve`, until it listens (then stopped) or gives up. */
+async function engine(command: string, home: string) {
+  const controller = new AbortController();
+  let stderr = "";
+  let listened = false;
+  const flags = command === "start" ? ["--no-open"] : ["--headless"];
+  const code = await main([command, ...flags, "--home", home, "--port", String(await freePort())], {
+    cwd: dir.path,
+    env: { TASKVILLE_WEB_DIR: web },
+    sourceCheckout: false,
+    signal: controller.signal,
+    stdout: (s) => {
+      if (s.includes("#pair=")) {
+        listened = true;
+        controller.abort();
+      }
+    },
+    stderr: (s) => {
+      stderr += s;
+    },
+  });
+  return { code, stderr, listened };
+}
+
+/** What makes a home unusable, the reason said of it, and what a person then does. */
+const CASES: [string, () => { home: string; why: string; mend: () => void }][] = [
+  [
+    "is a file",
+    () => {
+      const home = file("home");
+      return { home, why: "a file is where a folder has to be", mend: () => rmSync(home) };
+    },
+  ],
+  [
+    "lies under a file",
+    () => {
+      const above = file("above");
+      const home = join(above, "home");
+      return { home, why: "a file is where a folder has to be", mend: () => rmSync(above) };
+    },
+  ],
+  [
+    "cannot be made",
+    () => {
+      const above = folder("readonly", 0o500);
+      return {
+        home: join(above, "home"),
+        why: "permission denied",
+        mend: () => chmodSync(above, 0o700),
+      };
+    },
+  ],
+  [
+    "cannot be written",
+    () => {
+      const home = folder("home", 0o500);
+      return { home, why: "permission denied", mend: () => chmodSync(home, 0o700) };
+    },
+  ],
+  [
+    "cannot be opened",
+    () => {
+      const home = folder("home", 0o000);
+      return { home, why: "permission denied", mend: () => chmodSync(home, 0o700) };
+    },
+  ],
+];
+
+const oneSentence = (stderr: string) => {
+  expect(stderr.trimEnd().split("\n")).toHaveLength(1);
+  expect(stderr).not.toContain("    at ");
+};
+
+describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
+  describe.each(CASES)("because it %s", (_, make) => {
+    it.each(["start", "serve"])("%s says so, and starts once it is put right", async (command) => {
+      const { home, why, mend } = make();
+      const refused = await engine(command, home);
+      expect(refused.code).toBe(1);
+      oneSentence(refused.stderr);
+      expect(refused.stderr).toContain(
+        `Cannot start the engine: cannot use the Taskville folder ${home} (${why})`,
+      );
+      expect(refused.stderr).toContain("or name another with --home or TASKVILLE_HOME");
+      // One remedy that it names: another folder. The other: this one, put right.
+      expect((await engine(command, join(dir.path, "other"))).listened).toBe(true);
+      mend();
+      expect((await engine(command, home)).listened).toBe(true);
+    });
+
+    it("watch name says so", async () => {
+      const { home, why } = make();
+      const result = await cli(["watch", "name", "--sessions", "--name", "Abc", "--home", home], {
+        cwd: dir.path,
+      });
+      expect(result.code).toBe(1);
+      oneSentence(result.stderr);
+      expect(result.stderr).toContain(`cannot use the Taskville folder ${home} (${why})`);
+    });
+  });
+
+  it("says which path in it is in the way, where the folder itself is well", async () => {
+    const home = folder("home", 0o700);
+    writeFileSync(join(home, "spool"), "synthetic\n");
+    const refused = await engine("start", home);
+    expect(refused.code).toBe(1);
+    oneSentence(refused.stderr);
+    expect(refused.stderr).toContain(join(home, "spool"));
+    rmSync(join(home, "spool"));
+    expect((await engine("start", home)).listened).toBe(true);
+  });
+
+  it("is not said by `watch status` to be sharing nothing, where it cannot be opened", async () => {
+    const home = folder("home", 0o000);
+    const result = await cli(["watch", "status", "--home", home], { cwd: dir.path });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(
+      `Cannot tell whether this computer is shared: cannot use the Taskville folder ${home}`,
+    );
+  });
+
+  it("`watch name` says so of a names file in a folder that cannot be opened", async () => {
+    const home = folder("home", 0o000);
+    const result = await cli(["watch", "name", "--home", home], { cwd: dir.path });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stderr).toContain(`cannot use the Taskville folder ${home} (permission denied)`);
+  });
+
+  it("`watch on` says so where the folder stopped being writable under a running engine", async () => {
+    const home = join(dir.path, "home");
+    const running = await startServe(home, await freePort(), () => new Date());
+    try {
+      chmodSync(home, 0o500);
+      closed.push(home);
+      const result = await cli(
+        ["watch", "on", "--relay", "http://127.0.0.1:9", "--yes", "--home", home],
+        { cwd: dir.path },
+      );
+      expect(result.code).toBe(1);
+      oneSentence(result.stderr);
+      expect(result.stderr).toContain(
+        `cannot use the Taskville folder ${home} (permission denied)`,
+      );
+    } finally {
+      chmodSync(home, 0o700);
+      await running.stop();
+    }
+  });
+});

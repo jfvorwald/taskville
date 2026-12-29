@@ -59,7 +59,7 @@ import { bootEngine, type Engine } from "@taskville/engine/src/stream/index.ts";
 import pino from "pino";
 import packageJson from "../../package.json" with { type: "json" };
 import type { Io, KeyInput } from "../context.ts";
-import { type Context, parseCommand } from "../context.ts";
+import { type Context, homeUnusable, parseCommand } from "../context.ts";
 import { openingDatabase } from "../database.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { PACKAGE_ROOT } from "../package-root.ts";
@@ -572,7 +572,14 @@ export async function runEngine(
   // home without its access list.
   const refusal = openPrivateHome(home, { platform: io.platform });
   if (refusal !== undefined) throw new CliError(EXIT.failure, refusal);
-  const release = await acquireLock(home);
+  // A folder that cannot be made or used is said in a sentence, whatever first failed on it.
+  const named = (error: unknown): unknown => {
+    const unusable = homeUnusable(home, error);
+    return unusable === undefined ? error : new CliError(EXIT.failure, `${CANNOT}: ${unusable}.`);
+  };
+  const release = await acquireLock(home).catch((error: unknown) => {
+    throw named(error);
+  });
   try {
     const running = await liveEngine(home);
     if (running !== undefined && "refused" in running) {
@@ -595,7 +602,7 @@ export async function runEngine(
     await prepare?.();
   } catch (error) {
     release();
-    throw error;
+    throw named(error);
   }
   const now = io.now ?? (() => new Date());
   const quiet = io.stdoutIsTTY === true;
@@ -750,7 +757,8 @@ export async function runEngine(
     if (wroteRuntime) removeRuntimeInfo(home);
     await server?.close().catch(() => {});
     removePage();
-    if (error instanceof CliError) throw error;
+    const said = named(error);
+    if (said instanceof CliError) throw said;
     throw new CliError(EXIT.failure, `${CANNOT}: ${(error as Error).message}`);
   }
 }

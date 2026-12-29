@@ -15,7 +15,14 @@ import {
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { EngineClient, isAbort, NoToken } from "../client.ts";
-import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
+import {
+  discover,
+  discoverUrl,
+  homeUnusable,
+  type Io,
+  parseCommand,
+  printJson,
+} from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { direct, oneConnection } from "../runtime-info.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
@@ -134,6 +141,21 @@ const fail = (message: string, code: number = EXIT.failure): never => {
 
 /** A home the door turns away, as a `watch` command says it. */
 const turnedAway = (why: string) => new CliError(EXIT.auth, why);
+
+/** A failure of the Taskville folder as a `watch` command says it; any other as it was. */
+const ofHome = (home: string, error: unknown): unknown => {
+  const unusable = homeUnusable(home, error);
+  return unusable === undefined ? error : new CliError(EXIT.failure, unusable);
+};
+
+/** The chosen names; a folder that cannot be looked into is said so. */
+function namesOf(home: string): Names {
+  try {
+    return readNames(home);
+  } catch (error) {
+    throw ofHome(home, error);
+  }
+}
 
 /** An engine's own text on the terminal, with nothing in it that acts on the terminal. */
 const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");
@@ -296,7 +318,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
     } catch (error) {
       if (io.signal?.aborted || isAbort(error)) return notShared(io);
-      throw error;
+      throw ofHome(home, error);
     }
     if (keep === undefined) return await share(io, home, context.given, relay, at);
     // The service takes the lock itself.
@@ -315,7 +337,7 @@ async function takeKeepLock(home: string, waitMs: number, busy: string): Promise
   try {
     return await acquireLock(home, { file: KEEP_LOCK_FILE, waitMs });
   } catch (error) {
-    if (!(error instanceof CliError)) throw error;
+    if (!(error instanceof CliError)) throw ofHome(home, error);
     return fail(busy);
   }
 }
@@ -484,7 +506,7 @@ async function takeLock(home: string): Promise<() => void> {
   } catch (error) {
     const running = sharing(home);
     if (running !== undefined) alreadyOn(running);
-    if (!(error instanceof CliError)) throw error;
+    if (!(error instanceof CliError)) throw ofHome(home, error);
     return fail(
       `Another \`taskville watch on\` holds ${join(home, WATCH_LOCK_FILE)}; end it, or try again.`,
     );
@@ -1215,6 +1237,15 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const { home } = context;
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
+  // A folder that cannot be looked into says nothing about what runs from it.
+  try {
+    lstatSync(join(home, WATCH_LOCK_FILE));
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "EACCES" || code === "EPERM") {
+      fail(`Cannot tell whether this computer is shared: ${homeUnusable(home, error)}`);
+    }
+  }
   const { on, record } = await lookForSharing(home, io.signal);
   // Where the clock is why it cannot be told more, that is said in one sentence.
   const ahead = on !== true && record !== undefined && isAhead(record.at);
@@ -1315,7 +1346,7 @@ async function saveName(
   try {
     release = await acquireLock(home, { file: NAMES_LOCK_FILE, waitMs: NAMES_WAIT_MS });
   } catch (error) {
-    if (!(error instanceof CliError)) throw error;
+    if (!(error instanceof CliError)) throw ofHome(home, error);
     return fail(
       `Another \`taskville watch name\` holds ${join(home, NAMES_LOCK_FILE)}; try again.`,
     );
@@ -1348,7 +1379,7 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
 
   if (chosen === undefined) {
-    const names = readNames(home);
+    const names = namesOf(home);
     const known = await projects(io, home);
     io.stdout(
       `Main sessions: ${JSON.stringify(names.session ?? "Session")}${
