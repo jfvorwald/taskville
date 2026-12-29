@@ -342,10 +342,9 @@ export function planKeep(
       [schtasks, "/Create", "/TN", name, "/XML", file],
       [schtasks, "/Run", "/TN", name],
     ],
-    stop: [
-      [schtasks, "/End", "/TN", name],
-      [schtasks, "/Delete", "/TN", name, "/F"],
-    ],
+    // Nothing to end first: the task's process has left the publisher, which `/End` does not
+    // reach, and which ends by itself once its record is gone.
+    stop: [[schtasks, "/Delete", "/TN", name, "/F"]],
     forget: [],
     quiet: [],
     why: "`taskville watch on` without --keep says what stops a sharing",

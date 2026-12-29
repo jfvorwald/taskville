@@ -4,7 +4,15 @@
 // wrote. No program of Windows is ever run: the commands and the scripts go to the stand-ins, and
 // every file lives in a temporary home.
 
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { WatchIo } from "../../src/commands/watch.ts";
@@ -159,7 +167,6 @@ async function windows(options?: Parameters<typeof rig>[0]) {
         scheduler.launcher = win(words.slice(3, -2), {}, words.at(-1) as string);
       }
       if (verb === "/Delete") scheduler.tasks.delete(name);
-      // `/End` does not reach a process that was detached.
       return { ok: true, out: "SUCCESS\n" };
     },
     detach: async (argv: string[]) => {
@@ -174,7 +181,7 @@ async function windows(options?: Parameters<typeof rig>[0]) {
       stdoutIsTTY: true,
       ...io,
     });
-  const record = () => join(at.engine.home, "watch-keep.json");
+  const record = (home = at.engine.home) => join(home, "watch-keep.json");
   const file = () => join(at.engine.home, "watch-task.xml");
   const name = () => [...scheduler.tasks.keys()][0] as string;
   const verbs = () => scheduler.calls.map((argv) => argv[1]);
@@ -184,28 +191,28 @@ async function windows(options?: Parameters<typeof rig>[0]) {
     expect(scheduler.calls).toEqual([]);
     expect(scheduler.service).toBeUndefined();
   };
-  /** What an earlier `--keep` left, without one having run: no check of the home is cached. */
-  const left = () => {
+  /** What an earlier `--keep` left, without one having run. */
+  const left = (home = at.engine.home) => {
     const input = {
       platform: "win32",
       env: { SystemRoot: SYSTEM_ROOT },
       uid: undefined,
       node: at.node,
       script: at.script,
-      home: at.engine.home,
+      home,
       user: ME,
     };
     const plan = planKeep(input);
     if (typeof plan === "string") throw new Error(plan);
     const kept = {
-      home: at.engine.home,
+      home,
       relay: at.relay.url,
       file: plan.file,
       node: at.node,
       script: at.script,
       user: ME,
     };
-    writeFileSync(record(), JSON.stringify(kept), { mode: 0o600 });
+    writeFileSync(record(home), JSON.stringify(kept), { mode: 0o600 });
     writeFileSync(plan.file, Buffer.from(`\u{FEFF}${plan.text}`, "utf16le"), { mode: 0o600 });
     scheduler.tasks.set(plan.name, register(plan.file));
     return plan.name;
@@ -346,7 +353,7 @@ describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
         rmSync(on.file());
         expect([...on.scheduler.tasks.keys()]).toEqual([name]);
       },
-      /schtasks\.exe \/End \/TN taskville-watch-\S+\n {2}\S+schtasks\.exe \/Delete \/TN \S+ \/F/,
+      /schtasks\.exe \/Delete \/TN taskville-watch-\S+ \/F/,
     ],
   ])("refuses where %s is there already", async (_, put, said) => {
     const on = await windows();
@@ -481,10 +488,8 @@ describe("watch off on Windows", { timeout: 60_000 }, () => {
     expect(off.said.out).toContain("Sharing is off.\n");
     expect(off.said.out).toContain(`removed the task ${name} and ${on.file()}`);
     expect(off.said.out).not.toMatch(/by hand/);
-    expect(on.scheduler.calls).toEqual([
-      [SCHTASKS, "/End", "/TN", name],
-      [SCHTASKS, "/Delete", "/TN", name, "/F"],
-    ]);
+    // No `/End`: the task's own process has ended long since, and the record ends the publisher.
+    expect(on.scheduler.calls).toEqual([[SCHTASKS, "/Delete", "/TN", name, "/F"]]);
     expect(on.scheduler.tasks.size).toBe(0);
     expect(existsSync(on.file())).toBe(false);
     expect(existsSync(on.record())).toBe(false);
@@ -562,17 +567,20 @@ describe("watch off on Windows", { timeout: 60_000 }, () => {
 
   it("reads the record of a home that fails the check, and names the task", async () => {
     const on = await windows();
-    const name = on.left();
-    on.open.add(on.at.engine.home);
+    // A home that no engine serves: on Windows the engine's own check of it would be remembered.
+    const home = join(on.at.user.path, "kept-home");
+    mkdirSync(home, { mode: 0o700 });
+    const name = on.left(home);
+    on.open.add(home);
 
-    const off = on.win(["off"]);
+    const off = on.win(["off"], {}, home);
 
     expect(await off.done, off.said.err).toBe(0);
     expect(off.said.out).toContain("Sharing is off.\n");
     expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
     expect(off.said.err).toContain(EVERYONE);
     expect(on.scheduler.calls).toEqual([]);
-    expect(existsSync(on.record())).toBe(false);
+    expect(existsSync(on.record(home))).toBe(false);
   });
 });
 
