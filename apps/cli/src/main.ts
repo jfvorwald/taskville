@@ -5,6 +5,10 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  type RunPowerShell,
+  runPowerShell,
+} from "@taskville/engine/src/config/private-files.ts";
 import { pnpmStart, searchPathOnly } from "@taskville/engine/src/config/programs.ts";
 import { demo } from "./commands/demo.ts";
 import { doctor } from "./commands/doctor.ts";
@@ -233,20 +237,29 @@ export function appleScriptOpenLocation(url: string): string {
 /**
  * Opens a URL in the default browser. On macOS the URL goes to `osascript` on stdin, never on
  * argv, because argv is visible to other local users and the http link carries the one-time
- * pairing code (roborev 7127). Elsewhere the platform opener gets `url`, which `start` makes the
- * file:// URL of a private redirect page.
+ * pairing code (roborev 7127). Elsewhere the program gets `url`, which `start` makes the file://
+ * URL of a private redirect page: on Linux `xdg-open`, on Windows the default browser itself.
  */
 export function openUrl(
   url: string,
   platform: string = process.platform,
   spawnFn: typeof spawn = spawn,
+  run: RunPowerShell = runPowerShell,
 ): Promise<void> {
-  if (platform !== "darwin") {
-    const { command, args } = openerCommand(platform, url);
-    return spawnOpener(command, args, spawnFn);
+  const opener = openerCommand(platform, url, run);
+  if (opener === undefined) return Promise.reject(new Error("no default browser was found"));
+  const { command, args } = opener;
+  if (platform === "win32") {
+    // A browser that was not running stays running, so having started is all there is to wait for.
+    return new Promise((resolve, reject) => {
+      const child = spawnFn(command, args, { detached: true, stdio: "ignore" });
+      child.unref();
+      child.once("error", reject);
+      child.once("spawn", () => resolve());
+    });
   }
+  if (platform !== "darwin") return spawnOpener(command, args, spawnFn);
   return new Promise((resolve, reject) => {
-    const { command, args } = openerCommand(platform, url);
     const child = spawnFn(command, args, { detached: true, stdio: ["pipe", "ignore", "ignore"] });
     child.unref();
     child.once("error", reject);
@@ -259,12 +272,52 @@ export function openUrl(
   });
 }
 
-/** The program and argv that open a URL on a platform. macOS reads its script from stdin. */
-export function openerCommand(platform: string, url: string): { command: string; args: string[] } {
+/**
+ * Prints the command that opens a web link: the program the person chose for `http`. Windows would
+ * open the redirect page, a file, with whatever it has for `.html` instead, which need not be a
+ * browser, and may be nothing.
+ */
+const DEFAULT_BROWSER = `
+$ErrorActionPreference = 'Stop'
+$read = { param($key, $name) [Microsoft.Win32.Registry]::GetValue($key, $name, $null) }
+$http = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\'
+$id = & $read ($http + 'UserChoiceLatest\\ProgId') 'ProgId'
+if (-not $id) { $id = & $read ($http + 'UserChoice') 'ProgId' }
+if ($id -match '^[A-Za-z0-9._+-]+$') {
+  $command = & $read ('HKEY_CLASSES_ROOT\\' + $id + '\\shell\\open\\command') ''
+  $out = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
+  $out.Write([string]$command)
+  $out.Flush()
+}
+`;
+
+/**
+ * The program and arguments of a Windows open command, with `url` where it takes one; undefined
+ * unless it names a program on a drive.
+ */
+function browserCommand(line: string, url: string): { command: string; args: string[] } | undefined {
+  const [, quoted, bare, rest = ""] = /^\s*(?:"([^"]*)"|(\S+))(.*)$/s.exec(line) ?? [];
+  const command = quoted ?? bare;
+  if (command === undefined || !/^[A-Za-z]:\\.*\.exe$/i.test(command)) return undefined;
+  const given = [...rest.matchAll(/"([^"]*)"|(\S+)/g)].map(([, inQuotes, plain]) => inQuotes ?? plain);
+  const args = given.filter((arg): arg is string => arg !== undefined && arg !== "%*");
+  const slot = /%[1lL]/g;
+  return args.some((arg) => arg.search(slot) !== -1)
+    ? { command, args: args.map((arg) => arg.replace(slot, () => url)) }
+    : { command, args: [...args, url] };
+}
+
+/**
+ * The program and argv that open a URL on a platform; macOS reads its script from stdin.
+ * Undefined on Windows where there is no default browser to start.
+ */
+export function openerCommand(
+  platform: string,
+  url: string,
+  run: RunPowerShell = runPowerShell,
+): { command: string; args: string[] } | undefined {
   if (platform === "darwin") return { command: "osascript", args: ["-"] };
-  if (platform === "win32") {
-    return { command: "rundll32", args: ["url.dll,FileProtocolHandler", url] };
-  }
+  if (platform === "win32") return browserCommand(run(DEFAULT_BROWSER, {}) ?? "", url);
   return { command: "xdg-open", args: [url] };
 }
 

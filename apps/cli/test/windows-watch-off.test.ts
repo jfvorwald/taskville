@@ -1,42 +1,121 @@
 // M13.02: the check of the home can take half a minute on Windows. `watch off` ends the sharing
-// first and checks afterwards.
+// first and checks afterwards. The check is stood in for here, so that the home passes, or holds
+// what it must not while the way to it passes.
 
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cli, tempDir } from "./helpers.ts";
 
-/** At each check of the home, whether the lock was still there. */
-const lockedAtCheck = vi.hoisted(() => [] as boolean[]);
+const check = vi.hoisted(() => ({
+  /** At each check of the home, whether the lock was still there. */
+  lockedAt: [] as boolean[],
+  /** What is wrong with what the home holds; the way to it passes. */
+  held: undefined as string | undefined,
+}));
 vi.mock("@taskville/engine/src/config/private-files.ts", async (original) => {
   const fs = await import("node:fs");
   const path = await import("node:path");
-  const check = (home: string) => {
-    lockedAtCheck.push(fs.existsSync(path.join(home, "watch.lock")));
-    return undefined;
+  const look = (home: string) => {
+    check.lockedAt.push(fs.existsSync(path.join(home, "watch.lock")));
+  };
+  const inFolder = (home: string) => {
+    look(home);
+    return check.held;
   };
   return {
     ...(await original<typeof import("@taskville/engine/src/config/private-files.ts")>()),
-    privateHomeProblem: check,
-    presentHomeProblem: check,
+    privateHomeProblem: inFolder,
+    presentHomeProblem: inFolder,
+    untrustedWay: (home: string) => {
+      look(home);
+      return undefined;
+    },
   };
 });
 
+const dirs: { remove: () => void }[] = [];
+afterEach(() => {
+  check.lockedAt.length = 0;
+  check.held = undefined;
+  for (const d of dirs.splice(0)) d.remove();
+});
+
+/** A home that says it is shared, by this process. */
+const shared = () => {
+  const dir = tempDir("taskville-off-");
+  dirs.push(dir);
+  const record = {
+    pid: process.pid,
+    run: "01234567-0123-0123-0123-0123456789ab",
+    since: new Date().toISOString(),
+    relay: "http://127.0.0.1:9",
+    engine: "following",
+    problems: [],
+  };
+  writeFileSync(join(dir.path, "watch.lock"), `${process.pid}\n`, { mode: 0o600 });
+  writeFileSync(join(dir.path, "watch-state.json"), `${JSON.stringify(record)}\n`, {
+    mode: 0o600,
+  });
+  return dir.path;
+};
+const off = (home: string, platform = "win32") =>
+  cli(["watch", "off", "--home", home], { platform });
+
 describe("watch off", () => {
   it("removes the lock before anything checks the home", async () => {
-    const dir = tempDir("taskville-off-");
-    try {
-      const lock = join(dir.path, "watch.lock");
-      writeFileSync(lock, `${process.pid}\n`, { mode: 0o600 });
-      writeFileSync(join(dir.path, "watch-state.json"), "{}\n", { mode: 0o600 });
+    const home = shared();
 
-      const off = await cli(["watch", "off", "--home", dir.path], { platform: "win32" });
+    const result = await off(home);
 
-      expect([off.code, existsSync(lock)]).toEqual([0, false]);
-      expect(lockedAtCheck).not.toEqual([]);
-      expect(lockedAtCheck).not.toContain(true);
-    } finally {
-      dir.remove();
+    expect([result.code, existsSync(join(home, "watch.lock"))]).toEqual([0, false]);
+    expect(check.lockedAt).not.toEqual([]);
+    expect(check.lockedAt).not.toContain(true);
+  });
+
+  it('says "off" and what is wrong where only what the home holds fails', async () => {
+    check.held = "something in the folder is open to others";
+    const home = shared();
+
+    const result = await off(home);
+
+    expect([result.code, result.stdout]).toEqual([0, "Sharing is off.\n"]);
+    expect(result.stderr).toContain(check.held);
+  });
+
+  it("exits 5 on Windows for any lock it cannot remove", async () => {
+    for (const [platform, code] of [
+      ["win32", 5],
+      ["linux", 1],
+    ] as const) {
+      const home = shared();
+      // A folder where the lock belongs: a removal that fails for every account.
+      const lock = join(home, "watch.lock");
+      rmSync(lock);
+      mkdirSync(lock);
+
+      const result = await off(home, platform);
+
+      expect([result.code, result.stdout], platform).toEqual([code, ""]);
+      expect(result.stderr, platform).toContain("cannot be removed");
+      expect(result.stderr, platform).not.toContain(String(process.pid));
     }
   });
+
+  // Windows has no modes, and root may remove all the same.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "names the process that is still sharing, in a home that passes",
+    async () => {
+      const home = shared();
+      chmodSync(home, 0o500);
+      try {
+        const result = await off(home);
+        expect([result.code, result.stdout]).toEqual([5, ""]);
+        expect(result.stderr).toContain("Sharing is still on");
+        expect(result.stderr).toContain(`or end process ${process.pid}`);
+      } finally {
+        chmodSync(home, 0o700);
+      }
+    },
+  );
 });

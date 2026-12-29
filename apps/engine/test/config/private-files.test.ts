@@ -16,8 +16,10 @@ import { loadConfig } from "../../src/config/config.ts";
 import { ensureHome, resolveHome } from "../../src/config/home.ts";
 import {
   openPrivateHome,
+  presentHomeProblem,
   privateHomeProblem,
   type RunPowerShell,
+  untrustedWay,
 } from "../../src/config/private-files.ts";
 
 // M13.02, decision #710 (D2): on Windows only this account, the system and administrators may
@@ -222,7 +224,8 @@ describe("the rule for private files on Windows", () => {
   it("says to move a folder away, and gives no command that would open the tokens", () => {
     for (const items of [[{}, { path: "\\token", allowed: [ME, OTHER] }], [{ owner: OTHER }]]) {
       const problem = check(listing(...items));
-      expect(problem).toMatch(/Move .* away; Taskville makes a new one\./);
+      // The hooks run what lies at the old place, so they go first.
+      expect(problem).toMatch(/Uninstall the hooks first .*, then move .* away;/);
       expect(problem).not.toContain("icacls");
     }
   });
@@ -250,6 +253,8 @@ describe("the rule for private files on Windows", () => {
     expect(asked.map((env) => env.TASKVILLE_CHECK_SET)).toEqual(["0", "1", "0"]);
     expect(asked[0]?.TASKVILLE_CHECK_ABOVE?.split("\n")[0]).toBe(there);
     expect(asked[1]?.TASKVILLE_CHECK_DIR).toBe(made);
+    // The folder it makes on the way is judged once it is there.
+    expect(asked[1]?.TASKVILLE_CHECK_ABOVE?.split("\n")[0]).toBe(join(there, "new"));
     // PowerShell makes it, with its list, in one step: nothing is made here before.
     expect(existsSync(join(there, "new"))).toBe(false);
   });
@@ -305,13 +310,38 @@ describe("the folders above the home, on Windows", () => {
 
     expect(problem).toContain(`does not start: ${dirname(home)} `);
     expect(problem).toContain("your own user profile");
-    // A profile that was moved to another drive may itself be refused.
-    expect(problem).toContain("a new folder directly below the drive");
+    // A folder there can be made again by anybody, once it was moved away.
+    expect(problem).not.toContain("below the drive");
   });
 
   it.each<[string, Above]>([
     ["create folders there", { entries: entry("S-1-5-11", 0x4, 0) }],
-    ["read and write by the generic right", { entries: entry(EVERYONE, GENERIC_WRITE) }],
+    ["write by the generic right", { entries: entry(EVERYONE, GENERIC_WRITE) }],
+  ])("refuses a folder holding the home where somebody may %s, and passes one higher up", (_what, held) => {
+    const { home, problem } = below(held);
+    expect(problem).toContain(`does not start: ${dirname(home)} lets another account`);
+    expect(problem).toContain("add folders");
+    expect(problem).toContain("your own user profile");
+
+    expect(below(held, (at) => dirname(dirname(at))).problem).toBeUndefined();
+  });
+
+  it("makes no home where the folder that would hold it lets somebody add folders", () => {
+    const asked: Record<string, string>[] = [];
+    const there = temp();
+    const held = { entries: entry(OTHER, 0x4, 0) };
+    const run = answering(report([{}], { above: (path) => (path === there ? held : {}) }), asked);
+
+    expect(openPrivateHome(join(there, "home"), { platform: "win32", run })).toContain(
+      "add folders",
+    );
+    expect(asked.map((env) => env.TASKVILLE_CHECK_SET)).toEqual(["0"]);
+    // Where Taskville makes the folder between, with its list, the one above may be added to.
+    expect(openPrivateHome(join(there, "new", "home"), { platform: "win32", run })).toBeUndefined();
+  });
+
+  it.each<[string, Above]>([
+    ["add files there", { entries: entry("S-1-5-11", 0x2, 0) }],
     ["inherit everything, only", { entries: entry(EVERYONE, GENERIC_ALL, 0x0b) }],
     ["be denied everything", { entries: entry(EVERYONE, FULL, 3, "D") }],
     ["be the installer that owns it", { owner: INSTALLER, entries: entry(INSTALLER) }],
@@ -365,6 +395,85 @@ describe.runIf(process.platform !== "win32")("a link above the home, on Windows"
     expect(resolveHome({ flag: join(link, "home"), env: {}, platform: "linux" })).toBe(
       join(link, "home"),
     );
+  });
+
+  /** `held/link` leads to `real`; `bad` says what a folder or link on the way holds. */
+  const through = (bad: (at: { held: string; link: string; real: string }) => [string, Above]) => {
+    const real = temp();
+    const held = join(temp(), "held");
+    mkdirSync(held);
+    const link = join(held, "link");
+    symlinkSync(real, link);
+    mkdirSync(join(real, "home"));
+    const [at, what] = bad({ held, link, real });
+    const run = answering(report([{}], { above: (path) => (path === at ? what : {}) }));
+    return { held, link, real, run, home: join(link, "home") };
+  };
+  const windows = (run: RunPowerShell) => ({ platform: "win32", run });
+
+  it("judges the folders of the path as given, too", () => {
+    const { held, run, home } = through((at) => [
+      at.held,
+      { entries: entry(OTHER, 0x40) },
+    ]);
+
+    expect(privateHomeProblem(home, windows(run))).toContain(`does not start: ${held} lets`);
+    // And through the real folder, which is all that a command holds after resolving.
+    const used = resolveHome({ flag: home, env: {}, platform: "win32" });
+    expect(privateHomeProblem(used, windows(run))).toContain(`does not start: ${held} lets`);
+    expect(untrustedWay(used, windows(run))).toContain(held);
+  });
+
+  it("refuses a link of the path that another account may point elsewhere", () => {
+    // Write attributes alone is enough to give a junction another target.
+    for (const mask of [0x2, 0x100, 0x40000000]) {
+      const { link, run, home } = through((at) => [
+        at.link,
+        { link: true, entries: entry(OTHER, mask, 0) },
+      ]);
+      const problem = privateHomeProblem(home, windows(run));
+      expect(problem, `${mask}`).toContain(`does not start: ${link} is a link that another`);
+      expect(problem, `${mask}`).toContain(OTHER);
+    }
+    const owned = through((at) => [at.link, { link: true, owner: OTHER }]);
+    expect(privateHomeProblem(owned.home, windows(owned.run))).toContain(owned.link);
+  });
+
+  it("uses a link of the path that only trusted accounts may change", () => {
+    const { run, home } = through((at) => [at.link, { link: true }]);
+    expect(privateHomeProblem(home, windows(run))).toBeUndefined();
+    expect(untrustedWay(home, windows(run))).toBeUndefined();
+  });
+
+  it("judges every link of a chain", () => {
+    const real = temp();
+    const second = join(temp(), "second");
+    symlinkSync(real, second);
+    const first = join(temp(), "first");
+    symlinkSync(second, first);
+    mkdirSync(join(real, "home"));
+    const bad = { entries: entry(OTHER, 0x40) };
+    const run = answering(
+      report([{}], { above: (path) => (path === dirname(second) ? bad : {}) }),
+    );
+
+    expect(privateHomeProblem(join(first, "home"), windows(run))).toContain(dirname(second));
+  });
+
+  it("is judged also where nothing is at the end of it", () => {
+    const { held, real, run, home } = through((at) => [at.held, { owner: OTHER }]);
+    // As a link that was pointed at an empty place after sharing began.
+    rmSync(join(real, "home"), { recursive: true });
+
+    expect(presentHomeProblem(home, windows(run))).toContain(held);
+    expect(untrustedWay(home, windows(run))).toContain(held);
+  });
+
+  it("is not the way that fails where only the folder holds what it must not", () => {
+    const home = temp();
+    const run = answering(listing({ allowed: [ME, EVERYONE] }));
+    expect(privateHomeProblem(home, windows(run))).toContain(EVERYONE);
+    expect(untrustedWay(home, windows(run))).toBeUndefined();
   });
 
   it("that leads to a share is refused before anything is asked or made", () => {
@@ -445,9 +554,28 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
       expect(problem, right).toContain(EVERYONE);
       expect(existsSync(join(shared, "home")), right).toBe(false);
     }
+    // Adding folders: not to the folder that holds the home, and fine further up.
     const shared = temp();
     icacls(shared, "/grant", `*${EVERYONE}:(AD)`);
-    expect(openPrivateHome(join(shared, "home"))).toBeUndefined();
+    expect(openPrivateHome(join(shared, "home"))).toContain(`does not start: ${shared} lets`);
+    expect(existsSync(join(shared, "home"))).toBe(false);
+    mkdirSync(join(shared, "between"));
+    icacls(join(shared, "between"), "/inheritance:r", "/grant:r", `*${SYSTEM}:(OI)(CI)F`);
+    icacls(join(shared, "between"), "/grant", `${process.env.USERNAME}:(OI)(CI)F`);
+    expect(openPrivateHome(join(shared, "between", "home"))).toBeUndefined();
+  });
+
+  it("refuses a junction on the way that others may point elsewhere", () => {
+    const real = temp();
+    const held = temp();
+    const junction = join(held, "junction");
+    symlinkSync(real, junction, "junction");
+    expect(openPrivateHome(join(junction, "home"))).toBeUndefined();
+
+    icacls(junction, "/L", "/grant", `*${EVERYONE}:(WA)`);
+
+    const problem = privateHomeProblem(join(junction, "home"), { fresh: true });
+    expect(problem).toContain(`does not start: ${junction} is a link that another account`);
   });
 
   it("refuses an object entry, which Windows honours", () => {

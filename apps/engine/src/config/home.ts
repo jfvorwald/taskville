@@ -36,15 +36,20 @@ export interface ResolveHomeOptions {
 }
 
 /**
- * `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`; always an absolute path. On Windows it is
- * the real folder behind any link above it (`private-files.ts`).
+ * `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`, as an absolute path. On Windows it is the
+ * real folder behind any link above it (`private-files.ts`).
  */
 export function resolveHome(options: ResolveHomeOptions = {}): string {
+  return usedHome(givenHome(options), options.platform);
+}
+
+/** The home as it was given, with any link still in its path. */
+export function givenHome(options: ResolveHomeOptions = {}): string {
   const homedir = options.homedir ?? osHomedir();
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   const raw = nonEmpty(options.flag) ?? nonEmpty(env.TASKVILLE_HOME) ?? join(homedir, ".taskville");
-  return usedHome(resolve(cwd, expandTilde(raw, homedir)), options.platform);
+  return resolve(cwd, expandTilde(raw, homedir));
 }
 
 export function homePaths(home: string): HomePaths {

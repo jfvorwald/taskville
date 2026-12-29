@@ -60,10 +60,17 @@ start: ..." when:
   Windows follows it, and Taskville does not read it;
 - a folder above the Taskville folder, up to the drive, belongs to an account other than this one,
   the system, administrators or TrustedInstaller, or lets one rename or replace what is on the way
-  (delete what is below, delete, change the list, take ownership; adding to it is fine), or is
-  still a link or a mounted drive. The message names that folder and says to use a folder in your
-  own user profile, or a new folder directly below the drive (a profile that was moved to another
-  drive may itself be refused);
+  (delete what is below, delete, change the list, take ownership), or is still a link or a mounted
+  drive;
+- a folder or link on the path as it was given (`--home`, `TASKVILLE_HOME` or the profile) fails
+  the same test, or is a link that such an account may point elsewhere (write to it). A link there
+  that only this account, the system and administrators may replace is used;
+- the folder that holds the Taskville folder lets another account add folders: once the Taskville
+  folder was moved away, that account could make it anew, and installed hooks run what lies there.
+  Further up, adding is fine. A folder directly below the drive is refused where the drive lets
+  everybody add, as `C:\` does. Each of these three messages names the folder or link and says to
+  use a folder in your own user profile (a profile that was moved to another drive may itself be
+  refused);
 - the folder is a file;
 - the folder or something in it is a link, or a link above it leads nowhere. A link above the
   folder is followed first: the real folder is checked and used;
@@ -71,16 +78,25 @@ start: ..." when:
   drive that keeps no access lists (FAT, exFAT);
 - PowerShell is missing, blocked, slower than 30 s or answers in part.
 
-Where the list is what fails, the message says to move the folder away, and Taskville makes a new
-one. It names no command: one that resets a list gives the folder's parent's rights to the tokens.
+Where the list is what fails, the message says to uninstall the hooks and then move the folder
+away, and Taskville makes a new one. It names no command: one that resets a list gives the
+folder's parent's rights to the tokens.
 A file copied back into the new folder takes the new folder's list, while a moved one keeps its old
 one and is refused. Do not copy the old tokens back: somebody may have read them.
 
 The `watch` commands fail with the same sentence and exit 5. `watch off` ends the sharing first: it
-removes the lock, then checks, prints "Sharing is off." and the sentence, and exits 0. Two cases
-exit 5 and never say "off": the way to the folder ends in a link to nothing (nothing is touched,
-because what was behind it may be in use elsewhere), and the lock cannot be removed (a process is
-named only where the folder passes the check).
+removes the lock, then checks. Where only what is in the folder fails, it prints "Sharing is off."
+and the sentence, and exits 0. Three cases exit 5 and never say "off":
+
+- the way to the folder cannot be trusted or checked (the rules above for folders and links on the
+  way, the drive, and PowerShell): the lock that was removed may not be the publisher's, and the
+  message says that Taskville cannot confirm that sharing stopped;
+- the way ends in a link to nothing: the same message, and nothing is touched, because what was
+  behind it may be in use elsewhere;
+- the lock cannot be removed (a process is named only where the folder passes the check).
+
+A running `watch on` holds the folder it started in, and ends within about a second when the path as
+it was given no longer leads there.
 
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.
@@ -93,6 +109,11 @@ not be made private, and refuses `--otel`. A settings file with CRLF line ends k
 `uninstall` gives it back byte for byte. `init` tries the hooks before it adds the project: where
 they cannot work it adds nothing, says why and names `--no-hooks`. `doctor` looks for these hooks,
 that their Node is there, for the program and for a home that passes; `curl` is not needed.
+
+`start` opens the pairing link by starting the program chosen for `http` (read from the registry)
+on the redirect page in the folder, so its arguments hold the page's path and never the code, and
+whatever opens `.html` files plays no part. Where there is no such program to start, it says so and
+prints the link.
 
 Folders follow the rules of Windows wherever two are compared (which project a session belongs
 to, `init`, `doctor`, `import`):
