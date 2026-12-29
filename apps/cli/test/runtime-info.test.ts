@@ -28,10 +28,10 @@ const refuses: RequestListener = (_request, response) => {
   response.end('{"error":{"code":"unauthorized","message":"no"}}');
 };
 
-function record(url: string, pid = process.pid): string {
+function record(url: string, pid = process.pid, startedAt: unknown = "x"): string {
   const home = mkdtempSync(join(tmpdir(), "tv-record-"));
   homes.push(home);
-  writeFileSync(join(home, "engine.json"), JSON.stringify({ url, pid, startedAt: "x" }));
+  writeFileSync(join(home, "engine.json"), JSON.stringify({ url, pid, startedAt }));
   return home;
 }
 
@@ -112,5 +112,19 @@ describe("readRecord", () => {
   it("is nothing without a record, or where it names another computer", () => {
     expect(readRecord(join(tmpdir(), "tv-no-such-home"))).toBeUndefined();
     expect(readRecord(record("http://example.com:4807"))).toBeUndefined();
+  });
+});
+
+// The file is anybody's to write: what is not as the engine writes it is no record, never a throw.
+describe("a record whose startedAt is not a string", () => {
+  it.each([
+    ["an object that cannot be a string", { toString: null }],
+    ["a number", 5],
+    ["null", null],
+  ])("is none: %s", async (_what, startedAt) => {
+    const port = await listen(refuses);
+    const home = record(`http://127.0.0.1:${port}`, process.pid, startedAt);
+    expect(readRecord(home)).toBeUndefined();
+    await expect(liveEngine(home)).resolves.toBeUndefined();
   });
 });

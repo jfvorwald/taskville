@@ -65,14 +65,17 @@ export function readRecord(
   } catch {
     return undefined;
   }
-  if (typeof info.url !== "string" || typeof info.pid !== "number") return undefined;
-  const origin = loopbackOrigin(info.url);
+  const { url, pid, startedAt } = info;
+  if (typeof url !== "string" || typeof pid !== "number" || typeof startedAt !== "string") {
+    return undefined;
+  }
+  const origin = loopbackOrigin(url);
   if (origin === undefined) return undefined;
-  if (!Number.isInteger(info.pid) || info.pid < 1 || info.pid > 2147483647) return undefined;
+  if (!Number.isInteger(pid) || pid < 1 || pid > 2147483647) return undefined;
   return {
     origin,
-    pid: info.pid,
-    startedAt: String(info.startedAt),
+    pid,
+    startedAt,
     keyListener: typeof info.keyListener === "boolean" ? info.keyListener : undefined,
   };
 }

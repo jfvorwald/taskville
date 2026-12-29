@@ -313,6 +313,15 @@ describe("an engine already running", () => {
     await expect(fetch(`http://127.0.0.1:${spare}/health`)).rejects.toThrow();
   });
 
+  it("an engine.json whose startedAt cannot be a string is no record: a new engine starts", async () => {
+    const s = setup();
+    const old = await fakeEngine(s.home, process.pid);
+    writeFileSync(engineJson(s.home), JSON.stringify({ ...old, startedAt: { toString: null } }));
+    const { r, port } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+    await until(() => readEngine(s.home).url === `http://127.0.0.1:${port}`, "new engine.json");
+    expect(await r.stop()).toBe(0);
+  });
+
   it("a stale engine.json (dead pid) does not block a new start, which replaces it", async () => {
     const s = setup();
     const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
