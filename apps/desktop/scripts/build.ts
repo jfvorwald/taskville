@@ -19,10 +19,10 @@ buildDesktop(root, out).then(
     console.log(`Folder:   ${folder}`);
     console.log(`Archive:  ${archive} (${mb(statSync(archive).size)})`);
     console.log(`Manifest: ${manifest}`);
-    const why = othersMayChange(join(folder, "Taskville.exe"));
+    const why = othersMayChange(archive);
     if (why === undefined) return;
     console.warn(
-      `Note: do not start the app from this folder: ${why}\n  The archive can be changed there as well. Build it again in your own user folder, with pnpm desktop:build --out <folder>.`,
+      `Note: do not start this build: ${why}\n  Build it again in your own user folder, with pnpm desktop:build --out <folder>.`,
     );
   },
   (error: Error) => {

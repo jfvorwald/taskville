@@ -81,7 +81,10 @@ const windows = (app: ElectronApplication) =>
     }),
   );
 
-/** The window that shows the paired city, drawn. */
+/**
+ * The window that shows the paired city, drawn. A computer that gives a window no WebGL, as GitHub's
+ * Macs with an Intel chip do not, shows the lists alone: that is said and not taken for the city.
+ */
 async function city(app: ElectronApplication, port: number): Promise<Page> {
   try {
     return await until(
@@ -92,9 +95,18 @@ async function city(app: ElectronApplication, port: number): Promise<Page> {
           const paired = await page.evaluate(
             () => document.documentElement.dataset.session === "paired",
           );
-          if (paired && (await page.locator('[data-testid="scene-root"] canvas').count()) > 0) {
-            return page;
-          }
+          if (!paired) continue;
+          if ((await page.locator('[data-testid="scene-root"] canvas').count()) > 0) return page;
+          const without = await page.evaluate(
+            () =>
+              document.createElement("canvas").getContext("webgl2") === null &&
+              document.body.textContent?.includes("The city cannot be drawn.") === true,
+          );
+          if (!without) continue;
+          say(
+            "    NOT SHOWN: the city. This computer gives a window no WebGL, and the app says so",
+          );
+          return page;
         }
         return undefined;
       },
@@ -253,11 +265,12 @@ export async function driven(
   const app = await open(linked, who, port);
   try {
     const page = await city(app, port);
-    say(`    from start to the city: ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    say(`    from start to the city's page: ${((Date.now() - started) / 1000).toFixed(1)} s`);
     const drawnBy = await page.evaluate(() => {
       const gl = document.createElement("canvas").getContext("webgl2");
-      const info = gl?.getExtension("WEBGL_debug_renderer_info");
-      return gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "unknown";
+      const info = gl?.getExtension("WEBGL_debug_renderer_info") ?? null;
+      if (gl === null) return "nothing, no WebGL";
+      return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "unknown";
     });
     say(`    drawn by: ${drawnBy}`);
     const engine = record(who.home);
