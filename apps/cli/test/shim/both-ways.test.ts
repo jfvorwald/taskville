@@ -688,12 +688,14 @@ describe("taskville-hook.mjs, where it may not signal a process", () => {
     ...args,
   ];
 
-  it("takes the engine for running", async () => {
-    const w = await world();
+  // A process of another account is not this home's engine, so it gets no token.
+  it("sends nothing to the recorded engine, and spools", async () => {
+    const w = await world(status(200, "{}"));
 
     await run(w, unsignalled(node.tool(w, "claude-code")), pretty);
+    await run(w, unsignalled(node.permission(w)), '{"hook_event_name":"PermissionRequest"}');
 
-    expect([w.engine.requests.length, spooled(w).length]).toEqual([1, 0]);
+    expect([w.engine.requests, spooled(w).map((l) => l.payload)]).toEqual([[], [tool]]);
   });
 
   it("leaves the lock of its holder", async () => {

@@ -196,13 +196,17 @@ function enginePort(home) {
   return isRunning(pid) ? Number(port) : undefined;
 }
 
-function isRunning(pid) {
+/**
+ * Whether the process is there. `unsignalled`: what one that this account may not signal (EPERM)
+ * counts as. A lock's holder counts, and its lock stays. The engine does not: the token is this
+ * home's, and a process of another account is not its engine.
+ */
+function isRunning(pid, unsignalled = false) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    // EPERM: it is there, and belongs to somebody else.
-    return error.code === "EPERM";
+    return unsignalled && error.code === "EPERM";
   }
 }
 
@@ -290,7 +294,7 @@ function breakStaleLock(lock) {
     const held = owner(lock);
     let stale = false;
     if (held === "") stale = Date.now() - (stats(lock)?.mtimeMs ?? Date.now()) > 60_000;
-    else if (/^[0-9]+$/.test(held)) stale = !isRunning(Number(held));
+    else if (/^[0-9]+$/.test(held)) stale = !isRunning(Number(held), true);
     // The holder may have released and a live hook taken a new lock since the read.
     if (!stale || owner(lock) !== held) return false;
     const aside = `${lock}.${randomUUID()}`;
