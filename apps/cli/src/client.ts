@@ -143,7 +143,10 @@ export class EngineClient {
       throw new CliError(EXIT.failure, record.refused);
     }
     const nothing = (why: string) =>
-      new CliError(EXIT.unreachable, `${why}, so nothing was sent; start it with \`taskville start\``);
+      new CliError(
+        EXIT.unreachable,
+        `${why}, so nothing was sent; start it with \`taskville start\``,
+      );
     const file = join(this.#home, RUNTIME_FILE);
     if (record === undefined || !(this.#io.isAlive ?? processRuns)(record.pid)) {
       throw nothing(`No running engine is recorded in ${this.#home}`);

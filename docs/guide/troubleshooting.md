@@ -6,7 +6,7 @@ Start with:
 taskville doctor
 ```
 
-It prints one line per check, `ok` or `fail`, and a `fix:` line under each failure. Run `taskville doctor --json` for the same checks as JSON. The exit code is nonzero when any check fails. Pass `--home <dir>` or `--url <base>` if you use a non-default home or engine address.
+It prints one line per check, `ok` or `fail`, and a `fix:` line under each failure. Run `taskville doctor --json` for the same checks as JSON. The exit code is nonzero when any check fails. Pass `--home <dir>` if you use a non-default home. A command sends your token only to the engine that the home records as running, so `--url <base>` can only name that one.
 
 Each check, with its fix:
 

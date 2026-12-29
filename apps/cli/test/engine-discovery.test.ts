@@ -296,17 +296,17 @@ describe("demo defaults (M7.09)", () => {
     const batches: { events: { projectId: string; sourceId?: string }[] }[] = [];
     const server: Server = createServer(
       proving((req, res) => {
-      let body = "";
-      req.on("data", (chunk) => {
-        body += chunk;
-      });
-      req.on("end", () => {
-        if (req.method === "POST" && req.url === "/v1/events/batch") {
-          batches.push(JSON.parse(body));
-        }
-        res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { code: "unknown_project", message: "unknown" } }));
-      });
+        let body = "";
+        req.on("data", (chunk) => {
+          body += chunk;
+        });
+        req.on("end", () => {
+          if (req.method === "POST" && req.url === "/v1/events/batch") {
+            batches.push(JSON.parse(body));
+          }
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { code: "unknown_project", message: "unknown" } }));
+        });
       }),
     );
     const [port] = await freePorts(1);

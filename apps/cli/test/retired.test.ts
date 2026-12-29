@@ -111,20 +111,20 @@ describe("requests --all", () => {
     writeFileSync(join(home.path, "token"), "tok\n", { mode: 0o600 });
     server = createServer(
       proving((req, res) => {
-      res.setHeader("content-type", "application/json");
-      const match = /^\/v1\/projects\/([^/]+)\/snapshot$/.exec(req.url ?? "");
-      if (req.url === "/v1/projects") {
-        res.end(
-          JSON.stringify({
-            projects: Object.keys(retiredByProject).map((id) => ({ id, name: id })),
-          }),
-        );
-      } else if (match?.[1] !== undefined && retiredByProject[match[1]] !== undefined) {
-        res.end(JSON.stringify({ ...snapshot(retiredByProject[match[1]]), projectId: match[1] }));
-      } else {
-        res.statusCode = 404;
-        res.end(JSON.stringify({ error: { code: "not_found", message: "no" } }));
-      }
+        res.setHeader("content-type", "application/json");
+        const match = /^\/v1\/projects\/([^/]+)\/snapshot$/.exec(req.url ?? "");
+        if (req.url === "/v1/projects") {
+          res.end(
+            JSON.stringify({
+              projects: Object.keys(retiredByProject).map((id) => ({ id, name: id })),
+            }),
+          );
+        } else if (match?.[1] !== undefined && retiredByProject[match[1]] !== undefined) {
+          res.end(JSON.stringify({ ...snapshot(retiredByProject[match[1]]), projectId: match[1] }));
+        } else {
+          res.statusCode = 404;
+          res.end(JSON.stringify({ error: { code: "not_found", message: "no" } }));
+        }
       }),
     );
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

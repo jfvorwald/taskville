@@ -282,31 +282,31 @@ async function relayTo(target: string) {
   let open: () => void = () => {};
   const server = createServer(
     proving((req, res) => {
-    const path = req.url ?? "/";
-    requests.push(path);
-    const city = path.startsWith("/v1/attention/events");
-    void (city ? gate : Promise.resolve()).then(() => {
-      if (city) {
-        streams.add(res);
-        res.on("close", () => streams.delete(res));
-      }
-      const forwarded = request(
-        {
-          host: engine.hostname,
-          port: engine.port,
-          path,
-          method: req.method,
-          headers: { ...req.headers, host: engine.host },
-        },
-        (answer) => {
-          res.writeHead(answer.statusCode ?? 502, answer.headers);
-          answer.pipe(res);
-          res.on("close", () => answer.destroy());
-        },
-      );
-      forwarded.on("error", () => res.destroy());
-      req.pipe(forwarded);
-    });
+      const path = req.url ?? "/";
+      requests.push(path);
+      const city = path.startsWith("/v1/attention/events");
+      void (city ? gate : Promise.resolve()).then(() => {
+        if (city) {
+          streams.add(res);
+          res.on("close", () => streams.delete(res));
+        }
+        const forwarded = request(
+          {
+            host: engine.hostname,
+            port: engine.port,
+            path,
+            method: req.method,
+            headers: { ...req.headers, host: engine.host },
+          },
+          (answer) => {
+            res.writeHead(answer.statusCode ?? 502, answer.headers);
+            answer.pipe(res);
+            res.on("close", () => answer.destroy());
+          },
+        );
+        forwarded.on("error", () => res.destroy());
+        req.pipe(forwarded);
+      });
     }),
   );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

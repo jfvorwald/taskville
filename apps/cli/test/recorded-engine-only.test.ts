@@ -60,10 +60,7 @@ let added = 0;
 /** Every command that reads the token, as it is typed. */
 const COMMANDS: [name: string, args: () => string[]][] = [
   // A new name each time: a real engine takes a project once.
-  [
-    "project add",
-    () => ["project", "add", "--name", `Invented ${++added}`, "--root", repository],
-  ],
+  ["project add", () => ["project", "add", "--name", `Invented ${++added}`, "--root", repository]],
   ["project list", () => ["project", "list"]],
   ["status", () => ["status", "--project", "unsorted"]],
   ["events ingest", () => ["events", "ingest", "--file", events]],
@@ -318,6 +315,25 @@ describe("a command that sends several requests", () => {
     expect(connections).toBe(1);
   });
 
+  it("asks for a new proof where the engine closed the kept connection, and goes on", async () => {
+    const paths: string[] = [];
+    const answer = scripted(paths);
+    const engine = await listener((request, response) => {
+      // The proof's answer leaves the connection open; every other one closes it.
+      response.shouldKeepAlive = request.headers["taskville-challenge"] !== undefined;
+      answer(request, response);
+    });
+    const at = home();
+    recordEngine(at, engine.url);
+    const result = await cli(["import", "git", "--home", at], {
+      cwd: repository,
+      importPollMs: 1,
+    });
+    expect(result.code).toBe(0);
+    const proofs = engine.seen.filter((s) => s.path === "/health");
+    expect(proofs).toHaveLength(paths.length);
+  });
+
   it("sends nothing more once the engine has ended and another has its port", async () => {
     let ended = false;
     const list = proving((_, response) => {
@@ -328,9 +344,7 @@ describe("a command that sends several requests", () => {
       response.end(JSON.stringify({ projects }));
     });
     // What the next connection finds at the port is another program.
-    const port = await listener((request, response) =>
-      (ended ? posing : list)(request, response),
-    );
+    const port = await listener((request, response) => (ended ? posing : list)(request, response));
     const at = home();
     recordEngine(at, port.url);
     const result = await cli(["import", "git", "--home", at], {
@@ -350,7 +364,16 @@ describe("with a real engine", () => {
   beforeAll(async () => {
     mkdirSync(at, { mode: 0o700 });
     serve = await startServe(at, await freePort(), () => new Date("2026-10-30T09:05:00Z"));
-    const repo = await cli(["project", "add", "--name", "Repo", "--home", at, "--root", repository]);
+    const repo = await cli([
+      "project",
+      "add",
+      "--name",
+      "Repo",
+      "--home",
+      at,
+      "--root",
+      repository,
+    ]);
     expect(repo.code).toBe(0);
   });
   afterAll(async () => {
@@ -378,25 +401,29 @@ describe("with a real engine", () => {
     "import transcripts": /No project root contains/,
   };
 
-  it.each(COMMANDS)("`taskville %s` reaches it", async (name, args) => {
-    let out = "";
-    const stop = new AbortController();
-    const say = (text: string) => {
-      out += text;
-      if (GOES_ON[name]?.test(out)) setTimeout(() => stop.abort(), 100);
-    };
-    const code = await run([...args(), "--home", at], {
-      stdout: say,
-      stderr: say,
-      env: { HOME: dir.path },
-      cwd: name === "import transcripts" ? files.path : repository,
-      signal: stop.signal,
-      doctor: { nodeVersion: "26.8.2", webClientBuilt: () => true, onPath: () => true },
-    });
-    expect({ code, out }).toMatchObject({ code: ENDS[name] ?? 0 });
-    if (SAYS[name] !== undefined) expect(out).toMatch(SAYS[name]);
-    expect(out).not.toMatch(/unreachable|no running engine/i);
-  }, 30_000);
+  it.each(COMMANDS)(
+    "`taskville %s` reaches it",
+    async (name, args) => {
+      let out = "";
+      const stop = new AbortController();
+      const say = (text: string) => {
+        out += text;
+        if (GOES_ON[name]?.test(out)) setTimeout(() => stop.abort(), 100);
+      };
+      const code = await run([...args(), "--home", at], {
+        stdout: say,
+        stderr: say,
+        env: { HOME: dir.path },
+        cwd: name === "import transcripts" ? files.path : repository,
+        signal: stop.signal,
+        doctor: { nodeVersion: "26.8.2", webClientBuilt: () => true, onPath: () => true },
+      });
+      expect({ code, out }).toMatchObject({ code: ENDS[name] ?? 0 });
+      if (SAYS[name] !== undefined) expect(out).toMatch(SAYS[name]);
+      expect(out).not.toMatch(/unreachable|no running engine/i);
+    },
+    30_000,
+  );
 
   /** The command in a process of its own, as a person's is, told to use a proxy. */
   async function behindProxy(name: string, args: string[], proxy: string, more = "") {
@@ -432,13 +459,17 @@ describe("with a real engine", () => {
     return { code, out, wentOn: goesOn?.test(out) === true };
   }
 
-  it.each(COMMANDS)("`taskville %s` passes a proxy of the environment by", async (name, args) => {
-    const proxy = await listener((_, response) => response.writeHead(502).end());
-    const result = await behindProxy(name, args(), proxy.url);
-    expect(proxy.seen, result.out).toEqual([]);
-    if (GOES_ON[name] !== undefined) expect(result.wentOn, result.out).toBe(true);
-    else expect(result.code, result.out).toBe(ENDS[name] ?? 0);
-  }, 30_000);
+  it.each(COMMANDS)(
+    "`taskville %s` passes a proxy of the environment by",
+    async (name, args) => {
+      const proxy = await listener((_, response) => response.writeHead(502).end());
+      const result = await behindProxy(name, args(), proxy.url);
+      expect(proxy.seen, result.out).toEqual([]);
+      if (GOES_ON[name] !== undefined) expect(result.wentOn, result.out).toBe(true);
+      else expect(result.code, result.out).toBe(ENDS[name] ?? 0);
+    },
+    30_000,
+  );
 
   it("`taskville serve` passes it by as it looks for a running engine", async () => {
     const proxy = await listener((_, response) => response.writeHead(502).end());

@@ -228,37 +228,37 @@ export async function between(engine: TestEngine, change: Change = {}) {
   const server = createServer(
     proving((req, res) => {
       asked.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers });
-    held.add(res);
-    const instead = change.answer?.(req.url ?? "");
-    if (instead === "never") return;
-    if (instead !== undefined) {
-      res.writeHead(instead.status, instead.headers).end(instead.body);
-      return;
-    }
-    const headers: Record<string, string> = {
-      ...(req.headers as Record<string, string>),
-      host: `127.0.0.1:${engine.port}`,
-    };
-    if (change.session !== undefined) {
-      delete headers.authorization;
-      headers["x-taskville-session"] = change.session;
-    }
-    const path = change.dropObserver ? (req.url ?? "").replace("&observer=true", "") : req.url;
-    const forward = request(
-      { host: "127.0.0.1", port: engine.port, method: req.method, path, headers },
-      (incoming) => {
-        const forced = req.url === "/health" ? change.healthStatus : undefined;
-        res.writeHead(forced ?? incoming.statusCode ?? 502, incoming.headers);
-        res.flushHeaders();
-        incoming.pipe(res);
-      },
-    );
-    forward.on("error", () => res.destroy());
-    res.on("close", () => {
-      held.delete(res);
-      forward.destroy();
-    });
-    forward.end();
+      held.add(res);
+      const instead = change.answer?.(req.url ?? "");
+      if (instead === "never") return;
+      if (instead !== undefined) {
+        res.writeHead(instead.status, instead.headers).end(instead.body);
+        return;
+      }
+      const headers: Record<string, string> = {
+        ...(req.headers as Record<string, string>),
+        host: `127.0.0.1:${engine.port}`,
+      };
+      if (change.session !== undefined) {
+        delete headers.authorization;
+        headers["x-taskville-session"] = change.session;
+      }
+      const path = change.dropObserver ? (req.url ?? "").replace("&observer=true", "") : req.url;
+      const forward = request(
+        { host: "127.0.0.1", port: engine.port, method: req.method, path, headers },
+        (incoming) => {
+          const forced = req.url === "/health" ? change.healthStatus : undefined;
+          res.writeHead(forced ?? incoming.statusCode ?? 502, incoming.headers);
+          res.flushHeaders();
+          incoming.pipe(res);
+        },
+      );
+      forward.on("error", () => res.destroy());
+      res.on("close", () => {
+        held.delete(res);
+        forward.destroy();
+      });
+      forward.end();
     }),
   );
   const port = await listen(server, 0, "127.0.0.1");
@@ -309,41 +309,44 @@ export async function scriptedEngine(heads: Record<string, number>) {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   const server = createServer(
     proving((req, res) => {
-    const path = req.url ?? "";
-    script.asked.push(path);
-    if (path.startsWith("/v1/attention/events")) {
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      const projects = Object.entries(script.heads).map(([id, head]) => ({
-        id,
-        name: id,
-        builtin: script.builtin.has(id),
-        head,
-      }));
-      frame(res, "registry", { projects, computedAt: "2026-01-15T12:00:00.000Z" });
-      streams.add(res);
-      res.on("close", () => streams.delete(res));
-      return;
-    }
-    const id = /^\/v1\/projects\/([a-z-]+)\/snapshot$/.exec(path)?.[1] ?? "";
-    const answer = () => {
-      const head = script.heads[id] ?? 0;
-      const state = { ...replay(id, eventsOf(id).slice(0, head)), reducerVersion: script.version };
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          projectId: id,
-          cursor: head,
+      const path = req.url ?? "";
+      script.asked.push(path);
+      if (path.startsWith("/v1/attention/events")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const projects = Object.entries(script.heads).map(([id, head]) => ({
+          id,
+          name: id,
+          builtin: script.builtin.has(id),
+          head,
+        }));
+        frame(res, "registry", { projects, computedAt: "2026-01-15T12:00:00.000Z" });
+        streams.add(res);
+        res.on("close", () => streams.delete(res));
+        return;
+      }
+      const id = /^\/v1\/projects\/([a-z-]+)\/snapshot$/.exec(path)?.[1] ?? "";
+      const answer = () => {
+        const head = script.heads[id] ?? 0;
+        const state = {
+          ...replay(id, eventsOf(id).slice(0, head)),
           reducerVersion: script.version,
-          stateHash: "x",
-          state: script.nullState ? null : state,
-          attention: [],
-          computedAt: "2026-01-15T12:00:00.000Z",
-        }),
-      );
-    };
-    if (script.hold === true || (script.hold !== false && script.hold.has(id))) held.push(answer);
-    else if (script.delayMs > 0) setTimeout(answer, script.delayMs);
-    else answer();
+        };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            projectId: id,
+            cursor: head,
+            reducerVersion: script.version,
+            stateHash: "x",
+            state: script.nullState ? null : state,
+            attention: [],
+            computedAt: "2026-01-15T12:00:00.000Z",
+          }),
+        );
+      };
+      if (script.hold === true || (script.hold !== false && script.hold.has(id))) held.push(answer);
+      else if (script.delayMs > 0) setTimeout(answer, script.delayMs);
+      else answer();
     }),
   );
   const port = await listen(server, 0, "127.0.0.1");

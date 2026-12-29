@@ -60,39 +60,39 @@ function fakeEngine(connections: Connection[]) {
   let next = 0;
   const server: Server = createServer(
     proving((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    requests.push(`${url.pathname}${url.search}`);
-    if (url.pathname === "/v1/attention/events") {
-      const script = connections[Math.min(next++, connections.length - 1)] as Connection;
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      for (const frame of script.frames) {
-        res.write(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      requests.push(`${url.pathname}${url.search}`);
+      if (url.pathname === "/v1/attention/events") {
+        const script = connections[Math.min(next++, connections.length - 1)] as Connection;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        for (const frame of script.frames) {
+          res.write(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+        }
+        open.add(res);
+        res.on("close", () => open.delete(res));
+        if (script.ending === "end") res.end();
+        if (script.ending === "drop") setTimeout(() => res.destroy(), 30);
+        return;
       }
-      open.add(res);
-      res.on("close", () => open.delete(res));
-      if (script.ending === "end") res.end();
-      if (script.ending === "drop") setTimeout(() => res.destroy(), 30);
-      return;
-    }
-    const match = /^\/v1\/timelines\/live(?::|%3A)([a-z0-9-]+)\/events$/.exec(url.pathname);
-    if (match === null) {
-      res.writeHead(404).end();
-      return;
-    }
-    const to = Number(url.searchParams.get("to"));
-    const from = Number(url.searchParams.get("cursor") ?? url.searchParams.get("from"));
-    const last = Math.min(to, from + 1);
-    const events = Array.from({ length: Math.max(0, last - from + 1) }, (_, i) =>
-      envelope(match[1] as string, from + i),
-    );
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        timelineId: `live:${match[1]}`,
-        events,
-        nextCursor: last < to ? String(last + 1) : null,
-      }),
-    );
+      const match = /^\/v1\/timelines\/live(?::|%3A)([a-z0-9-]+)\/events$/.exec(url.pathname);
+      if (match === null) {
+        res.writeHead(404).end();
+        return;
+      }
+      const to = Number(url.searchParams.get("to"));
+      const from = Number(url.searchParams.get("cursor") ?? url.searchParams.get("from"));
+      const last = Math.min(to, from + 1);
+      const events = Array.from({ length: Math.max(0, last - from + 1) }, (_, i) =>
+        envelope(match[1] as string, from + i),
+      );
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          timelineId: `live:${match[1]}`,
+          events,
+          nextCursor: last < to ? String(last + 1) : null,
+        }),
+      );
     }),
   );
   return {

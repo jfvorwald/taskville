@@ -11,15 +11,31 @@ malformed, stale or non-loopback `engine.json` is ignored silently. The file is 
 read it is a refusal that names the file. A file that is read and is not a record (no JSON, over
 64 KiB, no loopback URL) is ignored: the engine writes a record whole, by a rename, so a broken one
 is nothing it left, and refusing it would stop every command until someone removed it. One that `start` would refuse is not taken for a missing one: a command that would send the
-token stops with the reason (exit 1) and sends nothing, and `doctor` says the reason; `--url` and
-`$TASKVILLE_URL` are taken as given. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
-and the message names the base URL and `taskville start`. `--url` and `$TASKVILLE_URL` must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (no userinfo, path or query); anything else exits 1 before any request, so the CLI token is never sent off the machine (M7.10). Under `pnpm taskville`, the working directory is `$INIT_CWD` (the folder pnpm was run from) when the process runs in the checkout root; elsewhere `INIT_CWD` is ignored.
+token stops with the reason (exit 1) and sends nothing, also where `--url` or `$TASKVILLE_URL`
+names the address, and `doctor` says the reason. Only the URL's origin is used. An address found
+this way is no permission to send: that is the rule below. An unreachable engine exits 3
+and the message names `taskville start`. `--url` and `$TASKVILLE_URL` must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (no userinfo, path or query); anything else exits 1 before any request, so the CLI token is never sent off the machine (M7.10). Under `pnpm taskville`, the working directory is `$INIT_CWD` (the folder pnpm was run from) when the process runs in the checkout root; elsewhere `INIT_CWD` is ignored.
 `--piped`, first of all arguments, is for a program that shows a command to a person and passes on
 the answer (the desktop app, M13.05): stdout is JSON lines, `{"text": ...}` for what is printed and
 `{"ask": ...}` for the question, so nothing shown can pass for the question. Only the line `yes` on
 stdin is a yes; the end of stdin is a no. stderr stays plain text.
 Human output to stdout, diagnostics to stderr. Every request sends
 `Authorization: Bearer <token>` from `<home>/token` ([http-api.md](http-api.md)).
+
+**Who gets the token (M13.10, decision #612).** Every command sends it only to the live engine
+recorded in the home, once that engine has proven itself. Before each request the command reads
+`<home>/engine.json` as `start` does. The record has to be one as `serve` writes it (below), with
+`startedAt` and `proof`; its address has to be the command's (`localhost` counts as `127.0.0.1`);
+its process has to run, as for `start`; and what listens there has to prove that it holds the
+record's `proof` ([desktop.md](desktop.md#the-proof)), asked with no token. The request then goes
+over the same connection. A connection that has proven itself is kept for the next request for 2 s; a new one
+is proven first. Otherwise nothing is sent and the command exits 3 and says to run
+`taskville start`: no record, or one whose process is gone; one for another address, which the
+sentence names, so `--url` and `$TASKVILLE_URL` can only name the recorded engine; one with no
+`proof`, from an engine that an older Taskville started (end it and start it again); or no valid
+proof. Every request goes straight to 127.0.0.1, past any proxy of the environment
+(`NODE_USE_ENV_PROXY`, `HTTP_PROXY`), and follows no redirect. So do the questions that `start`,
+`serve` and the desktop app ask of a recorded engine.
 
 | Command | Behavior | Exit codes |
 | --- | --- | --- |
@@ -40,11 +56,12 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. A settings file that is not UTF-8 text is refused, here and by `uninstall`, and the backup is written from the bytes that were read. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
 | `taskville uninstall claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | Removes only the hook entries install wrote, recognized by their exact command. Restores the original byte for byte from `<settings>.taskville-backup` when nothing else changed since install, and otherwise rewrites the file without Taskville's entries. Leaves the shim copy in place | 0 ok or not installed, 1 refused or declined |
 | `taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later. `--ask-first` (M13.05): the new project is part of what is shown and asked for, and a no, or nobody to ask, writes nothing at all and exits 1 (with `--yes` it shows everything first and then writes) | 0 ok, 1 not a Git repository or, with `--ask-first`, declined, 3 unreachable or 5 auth failure (points at `taskville start`) |
-| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL; `localhost` and 127.0.0.1, and a last slash, are the same address. A project's `.claude` or `settings.local.json` that is a link is not read, and the line says so | 0 no check failed, 1 any failed |
+| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL; `localhost` and 127.0.0.1, and a last slash, are the same address. A project's `.claude` or `settings.local.json` that is a link is not read, and the line says so. The `engine` check asks `/health` by the rule above; where nothing was sent, its line says why | 0 no check failed, 1 any failed |
 | `taskville demo [start] [--project <id>] [--seed <n>] [--pace <pace>] [--speed <x>] [--duration <sim-time>]` | Runs the seeded producer against the engine; `--speed` multiplies the virtual clock. `--project` defaults to `unsorted`; `--seed` defaults to a random safe integer, printed as `Demo seed <n>` (batches carry sourceId `demo:<seed>`, so the printed seed reproduces the run). `demo` alone or with only options runs `demo start`; an unknown subcommand exits 1 | 0 when duration ends or SIGINT, 2 unknown project, 3 unreachable |
 | `taskville demo run --seed <n> --duration <sim-time> --offline [--pace <pace>]` | Runs the scenario through the reducer in-process without an engine and prints the final `stateHash` (determinism check) | 0 |
 
-Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host).
+Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host). A home with
+no token and no recorded engine exits 3.
 
 ## Windows
 
@@ -61,8 +78,7 @@ is one: a home or a record that another account may open or owns, a home that is
 record that is no plain file are refused with why, as on Linux and macOS, and nothing is sent to an
 address from it. So each such command starts PowerShell once while an engine is recorded. With
 nothing recorded, or a record longer than 65,536 bytes, which is none, nothing is checked, also
-where the folder is another account's, which Linux and macOS refuse. Where no engine is looked up, the CLI token is read without the check, as it is read
-without a mode check elsewhere.
+where the folder is another account's, which Linux and macOS refuse. A command reads the CLI token only for an engine that has proven itself.
 
 Before any command reads from the folder, the way to it is looked at, once. Every command turns
 away there, `install`, `uninstall` and `doctor` too, with nothing looked up past it: a folder on a
@@ -181,7 +197,7 @@ it says so in one sentence and exits 1. `taskville watch` publishes from Windows
 
 What may be sent is the safe list of `packages/protocol/src/watch.ts`; nothing else leaves the
 engine. `watch` reads the engine found in `<home>/engine.json`, as an observer and under the CLI
-token; `--url` is not used. The publisher never counts as somebody who could answer a permission
+token, by the rule above; `--url` is not used. The publisher never counts as somebody who could answer a permission
 prompt.
 
 ### Where it may send
@@ -304,10 +320,8 @@ A project created while following is printed from its first event. After a dropp
 `GET /v1/timelines/live:<projectId>/events`, a page at a time, and never prints an event twice. A
 project whose log now ends below what was printed (another database) is followed from its new end.
 A stream that ends is opened again after a short pause; if the engine is then unreachable, the
-command exits 3. Every request follows the live engine rule of the hook shim
-(`apps/cli/docs/hooks-security.md`): the CLI token goes only to an engine that
-`<home>/engine.json` records as running at this address (`localhost` counts as `127.0.0.1`), so
-nothing else that takes the port of an engine that ended gets it; otherwise the command exits 3.
+command exits 3. Every request follows the rule above, as every command's does, so nothing that
+takes the port of an engine that ended gets the token.
 While stdout is full it reads nothing more, and an engine that cuts it off for that is followed
 again as above. When the reader of stdout has gone it ends with exit 0. Without `--json`, control
 characters are printed as U+FFFD. An engine that answers the city view with an attention `snapshot` predates it:

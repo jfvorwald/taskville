@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mode as modeOf } from "../../../engine/test/access.ts";
 import { type PublisherOptions, start } from "../../src/watch/publisher.ts";
+import { recordEngine } from "../helpers.ts";
 import {
   between,
   permissionHook,
@@ -15,7 +16,6 @@ import {
   testEngine,
   testRelay,
 } from "./helpers.ts";
-import { recordEngine } from "../helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
