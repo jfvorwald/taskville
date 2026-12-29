@@ -58,6 +58,12 @@ describe("answersAsTaskville", () => {
     expect(await answersAsTaskville(await listen(status, body))).toBe(false);
   });
 
+  // A refusal is a few dozen bytes: more than 4 KB is not read.
+  it("does not read an answer of any size", async () => {
+    const long = `{"error":{"code":"unauthorized","message":"${"x".repeat(5000)}"}}`;
+    expect(await answersAsTaskville(await listen(401, long))).toBe(false);
+  });
+
   it("is false when nothing listens", async () => {
     expect(await answersAsTaskville(`http://127.0.0.1:${await freePort()}`)).toBe(false);
   });

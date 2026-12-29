@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Io, run } from "../src/main.ts";
 import { freePort, tempDir } from "./helpers.ts";
+import { reapAll, unreaped } from "./zombie.ts";
 
 // M7.08 (#380): `taskville start`, a quiet terminal, and <home>/engine.json. Red-phase tests.
 //
@@ -321,6 +322,30 @@ describe("an engine already running", () => {
     await until(() => readEngine(s.home).url === `http://127.0.0.1:${port}`, "new engine.json");
     expect(await r.stop()).toBe(0);
   });
+
+  async function replaces(pid: number, spoil: (path: string) => void = () => {}) {
+    const s = setup();
+    await fakeEngine(s.home, pid);
+    spoil(engineJson(s.home));
+    const { r, port } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+    await until(() => readEngine(s.home).url === `http://127.0.0.1:${port}`, "new engine.json");
+    expect(await r.stop()).toBe(0);
+  }
+
+  it.skipIf(process.platform !== "linux")(
+    "an engine that died and was not reaped does not block a new start",
+    async () => {
+      await replaces(await unreaped());
+      reapAll();
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "an engine.json another account can write is no record: a new engine starts",
+    async () => {
+      await replaces(process.pid, (path) => chmodSync(path, 0o620));
+    },
+  );
 
   it("a stale engine.json (dead pid) does not block a new start, which replaces it", async () => {
     const s = setup();

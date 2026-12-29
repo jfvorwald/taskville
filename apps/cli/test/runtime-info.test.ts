@@ -1,17 +1,19 @@
 // When `engine.json` counts as a running engine: `taskville start`, `serve` and the desktop app
 // all ask this.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { liveEngine, processRuns, readRecord } from "../src/runtime-info.ts";
+import { reapAll, unreaped } from "./zombie.ts";
 
 const servers: Server[] = [];
 const homes: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
+  reapAll();
   for (const server of servers.splice(0)) server.close();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
@@ -31,7 +33,8 @@ const refuses: RequestListener = (_request, response) => {
 function record(url: string, pid = process.pid, startedAt: unknown = "x"): string {
   const home = mkdtempSync(join(tmpdir(), "tv-record-"));
   homes.push(home);
-  writeFileSync(join(home, "engine.json"), JSON.stringify({ url, pid, startedAt }));
+  const text = JSON.stringify({ url, pid, startedAt });
+  writeFileSync(join(home, "engine.json"), text, { mode: 0o600 });
   return home;
 }
 
@@ -126,5 +129,50 @@ describe("a record whose startedAt is not a string", () => {
     const home = record(`http://127.0.0.1:${port}`, process.pid, startedAt);
     expect(readRecord(home)).toBeUndefined();
     await expect(liveEngine(home)).resolves.toBeUndefined();
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("an engine that died and was not reaped", () => {
+  it("does not run", async () => {
+    const pid = await unreaped();
+    const port = await listen(refuses);
+    expect(processRuns(pid)).toBe(false);
+    await expect(liveEngine(record(`http://127.0.0.1:${port}`, pid))).resolves.toBeUndefined();
+  });
+});
+
+// Whoever can write the record says where the next request with a secret goes.
+describe.skipIf(process.platform === "win32")("a record another account can have written", () => {
+  const origin = "http://127.0.0.1:4807";
+  const file = (home: string) => join(home, "engine.json");
+  /** A home of its own with the record moved there and a link left in its place. */
+  const moved = (from: string, link: string) => {
+    renameSync(from, `${from}-moved`);
+    symlinkSync(`${from}-moved`, link);
+    homes.push(`${from}-moved`);
+  };
+
+  it("is one of this account alone, to begin with", () => {
+    expect(readRecord(record(origin))).toBeDefined();
+  });
+
+  it.each([
+    ["a file the group can write", (home: string) => chmodSync(file(home), 0o620)],
+    ["a file others can write", (home: string) => chmodSync(file(home), 0o602)],
+    ["a home the group can write", (home: string) => chmodSync(home, 0o770)],
+    ["a home others can write", (home: string) => chmodSync(home, 0o707)],
+    ["a link in the file's place", (home: string) => moved(file(home), file(home))],
+    ["a link in the home's place", (home: string) => moved(home, home)],
+  ])("is none: %s", (_what, spoil) => {
+    const home = record(origin);
+    spoil(home);
+    expect(readRecord(home)).toBeUndefined();
+  });
+
+  it("is none where the home or the file belongs to another account", () => {
+    const home = record(origin);
+    const mine = process.getuid?.() ?? 0;
+    vi.spyOn(process, "getuid").mockReturnValue(mine + 1);
+    expect(readRecord(home)).toBeUndefined();
   });
 });
