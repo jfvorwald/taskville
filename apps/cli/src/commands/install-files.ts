@@ -383,6 +383,41 @@ export function programProblem(
   }
 }
 
+function hookPathProblem(
+  path: string,
+  allowSticky: boolean,
+  executable: boolean,
+): string | undefined {
+  if (!isAbsolute(path)) return `${path} is not absolute`;
+  const parent = parentDirProblem(path, realView, process.getuid?.(), allowSticky);
+  if (parent !== undefined) return parent;
+  try {
+    const resolved = realpathSync(path);
+    const file = lstatSync(resolved);
+    if (!file.isFile()) return `${path} is not a file`;
+    if (!(file.uid === 0 || file.uid === process.getuid?.())) {
+      return `${path} is owned by another user`;
+    }
+    if ((file.mode & GROUP_OTHER_WRITE) !== 0) {
+      return `${path} is writable by group or other (mode ${(file.mode & 0o777).toString(8)})`;
+    }
+    accessSync(resolved, executable ? constants.X_OK : constants.R_OK);
+    return undefined;
+  } catch {
+    return `${path} is missing or cannot be read`;
+  }
+}
+
+/** Why the Node executable or its path is unsafe for context hooks, or undefined when safe. */
+export function hookRuntimeProblem(path: string): string | undefined {
+  return hookPathProblem(path, false, true);
+}
+
+/** Why the context filter path is missing or unsafe, or undefined when safe. */
+export function hookFilterProblem(path: string): string | undefined {
+  return hookPathProblem(path, true, false);
+}
+
 /** Verify the executable and its path before the installer gives them to context hooks. */
 export function checkHookRuntime(path: string): void {
   if (programProblem(path) === undefined) return;

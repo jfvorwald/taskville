@@ -12,6 +12,7 @@ import {
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { shellQuote } from "../src/commands/install-settings.ts";
 import { cli, freePort, proving, recordEngine, startServe, tempDir } from "./helpers.ts";
 
 // M7.10 (#382): `taskville doctor`. Red-phase tests.
@@ -532,4 +533,112 @@ describe("roborev 7058", () => {
     expect(engine).toMatch(/^fail engine: No running engine is recorded/);
     expect(engine).not.toMatch(/token/i);
   });
+});
+
+// #604: doctor checks the Node and filter paths named by installed context hook commands.
+describe("doctor context hook paths", () => {
+  const quote = shellQuote;
+
+  async function hookFixture(
+    commandFor: (paths: { home: string; slashHome: string; root: string }) => string,
+  ) {
+    const dir = tempDir("taskville-doctor-context-");
+    dirs.push(dir);
+    const root = realpathSync(dir.path);
+    const home = join(root, "home");
+    const tv = join(home, ".taskville");
+    const project = join(root, "project");
+    for (const path of [home, tv, project, join(home, ".claude")])
+      mkdirSync(path, { recursive: true });
+    writeFileSync(
+      join(tv, "engine.json"),
+      JSON.stringify({ url: URL_OK, pid: 4242, startedAt: "2026-11-04T10:00:00.000Z" }),
+    );
+    const command = commandFor({ home: tv, slashHome: tv.replaceAll("\\", "/"), root });
+    writeFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [{ hooks: [{ type: "command", command, async: true }] }],
+          UserPromptSubmit: [{ hooks: [{ type: "command", command, async: true }] }],
+        },
+      }),
+    );
+    const run = () =>
+      cli(["doctor", "--json", "--home", tv], {
+        env: { HOME: home },
+        cwd: project,
+        isAlive: (pid: number) => pid === 4242,
+        doctor: {
+          nodeVersion: "26.8.2",
+          webClientBuilt: () => true,
+          engineHealthy: async () => true,
+          onPath: () => true,
+          listProjects: async () => [{ id: "p1", name: "project", roots: [project] }],
+        },
+      } as Parameters<typeof cli>[1]);
+    return { tv, home, project, run };
+  }
+
+  const hooksCheck = (stdout: string) =>
+    (JSON.parse(stdout) as { id: string; status: string; message: string; fix?: string }[]).find(
+      (check) => check.id === "hooks",
+    );
+
+  it.skipIf(process.platform === "win32")("fails with a reinstall hint when an installed context hook's Node is gone", async () => {
+    const sb = await hookFixture(
+      ({ home, slashHome }) =>
+        `TASKVILLE_HOME=${quote(home)} TASKVILLE_URL=${quote(URL_OK)} ${quote(`${slashHome}/hooks/taskville-claude-code-context.sh`)} --context SessionStart '/missing/taskville-node' '/missing/hooks/context-filter.mjs'`,
+    );
+    const r = await sb.run();
+    const hooks = hooksCheck(r.stdout);
+    expect(hooks?.status).toBe("fail");
+    expect(hooks?.message).toMatch(/Node/i);
+    expect(hooks?.message).toMatch(/missing/i);
+    expect(hooks?.fix).toMatch(/taskville install claude-code/);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps older installations without context paths readable", async () => {
+    const sb = await hookFixture(
+      ({ home, slashHome }) =>
+        `TASKVILLE_HOME=${quote(home)} TASKVILLE_URL=${quote(URL_OK)} ${quote(`${slashHome}/hooks/taskville-claude-code-shim.sh`)}`,
+    );
+    const r = await sb.run();
+    expect(hooksCheck(r.stdout)?.status).toBe("ok");
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "fails with a reinstall hint when the context filter is gone",
+    async () => {
+      const sb = await hookFixture(
+        ({ home, slashHome }) =>
+          `TASKVILLE_HOME=${quote(home)} TASKVILLE_URL=${quote(URL_OK)} ${quote(`${slashHome}/hooks/taskville-claude-code-context.sh`)} --context SessionStart ${quote(process.execPath)} '/missing/hooks/context-filter.mjs'`,
+      );
+      const r = await sb.run();
+      const hooks = hooksCheck(r.stdout);
+      expect(hooks?.status).toBe("fail");
+      expect(hooks?.message).toMatch(/filter/i);
+      expect(hooks?.message).toMatch(/missing/i);
+      expect(hooks?.fix).toMatch(/taskville install claude-code/);
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "fails when the folder holding a context hook path is writable by others",
+    async () => {
+      const sb = await hookFixture(({ home, slashHome, root }) => {
+        const open = join(root, "open");
+        mkdirSync(join(open, "hooks"), { recursive: true });
+        const filter = join(open, "hooks", "context-filter.mjs");
+        writeFileSync(filter, "// filter\n");
+        chmodSync(join(open), 0o777);
+        return `TASKVILLE_HOME=${quote(home)} TASKVILLE_URL=${quote(URL_OK)} ${quote(`${slashHome}/hooks/taskville-claude-code-context.sh`)} --context SessionStart ${quote(process.execPath)} ${quote(filter)}`;
+      });
+      const r = await sb.run();
+      const hooks = hooksCheck(r.stdout);
+      expect(hooks?.status).toBe("fail");
+      expect(hooks?.message).toMatch(/writable|unsafe/i);
+      expect(hooks?.fix).toMatch(/taskville install claude-code/);
+    },
+  );
 });

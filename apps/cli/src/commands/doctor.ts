@@ -17,7 +17,7 @@ import { EngineClient, NoToken, OtherAddress } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
-import { readBytes } from "./install-files.ts";
+import { hookFilterProblem, hookRuntimeProblem, readBytes } from "./install-files.ts";
 import {
   isTaskvilleHook,
   SHIM_NAME,
@@ -217,6 +217,44 @@ function linkedSettings(dir: string): string | undefined {
   return undefined;
 }
 
+/** Splits a POSIX single-quoted command into words, undoing `shellQuote` escapes. */
+function shellWords(command: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let quoted = false;
+  for (let i = 0; i < command.length; ) {
+    const ch = command[i] as string;
+    if (ch === "'") {
+      if (quoted && command.startsWith("'\''", i)) {
+        word += "'";
+        i += 4;
+        continue;
+      }
+      quoted = !quoted;
+      i += 1;
+      continue;
+    }
+    if (!quoted && /\s/.test(ch)) {
+      if (word !== "") words.push(word);
+      word = "";
+      i += 1;
+      continue;
+    }
+    word += ch;
+    i += 1;
+  }
+  if (word !== "") words.push(word);
+  return words;
+}
+
+/** The Node and filter paths named by an installed context hook command, if it has them. */
+function contextHookPaths(command: string): { node: string; filter: string } | undefined {
+  const words = shellWords(command);
+  const at = words.indexOf("--context");
+  if (at < 0) return undefined;
+  return { node: words[at + 2] ?? "", filter: words[at + 3] ?? "" };
+}
+
 function checkHooks(io: Io, home: string, url: string): Check {
   const windows = onWindows(io);
   const configDir = io.env.CLAUDE_CONFIG_DIR;
@@ -253,17 +291,33 @@ function checkHooks(io: Io, home: string, url: string): Check {
   const usesFilter = ({ command, args }: Hook) =>
     windows ? args?.[2] === "context" : command.includes(" --context ");
   const bad = found.flatMap(({ scope, hooks }) => {
+    const contextBad = hooks.flatMap((hook) => {
+      const paths = contextHookPaths(hook.command);
+      if (paths === undefined) return [];
+      const node = hookRuntimeProblem(paths.node);
+      if (node !== undefined) {
+        return [{ scope, says: `context hook Node path is missing or unsafe: ${node}` }];
+      }
+      const filterProblem = hookFilterProblem(paths.filter);
+      if (filterProblem !== undefined) {
+        return [{ scope, says: `context hook filter path is missing or unsafe: ${filterProblem}` }];
+      }
+      return [];
+    });
     const programs = windows ? hooks.flatMap((hook) => [hook.command, hook.args?.[0] ?? ""]) : [];
     const needed = [...new Set(programs)].map((path) => ({ path, why: programProblem(io, path) }));
     // `<home>/hooks` or the filter may be a link, which can lead to a share as a program can.
     if (hooks.some(usesFilter)) {
       needed.push({ path: filter, why: windows ? programProblem(io, filter) : notAFile(filter) });
     }
-    return needed.flatMap(({ path, why }) =>
-      why === undefined
-        ? []
-        : [{ scope, says: `the hooks in ${scope} settings run ${path}, ${why}` }],
-    );
+    return [
+      ...contextBad,
+      ...needed.flatMap(({ path, why }) =>
+        why === undefined
+          ? []
+          : [{ scope, says: `the hooks in ${scope} settings run ${path}, ${why}` }],
+      ),
+    ];
   });
   if (bad.length > 0) {
     const scopes = [...new Set(bad.map(({ scope }) => `--scope ${scope}`))].join(" and ");
