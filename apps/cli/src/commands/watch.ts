@@ -183,6 +183,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   if (running !== undefined) alreadyOn(running);
   // Before anything is read or made in the home: there may be no such home.
   engineUrl(io, home);
+  // Before the yes or no question, which reads the input too.
+  if (needsKey(home, relay)) refuseToAskDebugged(io);
 
   let release: (() => void) | undefined;
   try {
@@ -273,6 +275,26 @@ function hasKeyFile(home: string): boolean {
 }
 
 /**
+ * Node's debug output writes out what goes through a stream, a pasted key too. So none is asked
+ * for while it is on, and nothing of the input is read.
+ */
+function refuseToAskDebugged(io: Io): void {
+  if (!io.env.NODE_DEBUG) return;
+  fail(
+    "NODE_DEBUG is set, which would write the rig key into Node's debug output, so it is not asked for: unset it and run this again",
+    EXIT.auth,
+  );
+}
+
+/** Whether `keepKey` will have to ask. */
+function needsKey(home: string, relay: string): boolean {
+  const address = relayAddress(relay);
+  // An address that is none is refused by the preview, and nothing is asked.
+  if (address === undefined) return false;
+  return !hasKeyFile(home) || keyOfAnotherRelay(home, address) !== undefined;
+}
+
+/**
  * Asks for the rig's key where the home has none for this relay, and stores it. One that was given
  * for another relay stays as it is until a new one has come.
  */
@@ -285,6 +307,7 @@ async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> 
     if (why === undefined) return;
     io.stderr(`The stored rig key ${why}: give the line for this relay, which takes its place.\n`);
   }
+  refuseToAskDebugged(io);
   const key = await io.readSecret?.(
     `Rig key for ${relay}, as the relay's \`add\` showed it: `,
     io.signal,

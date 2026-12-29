@@ -18,6 +18,17 @@ import { freePort, startServe, tempDir } from "../helpers.ts";
 
 export const rigKey = (): string => `tvw_${randomBytes(32).toString("base64url")}`;
 
+/**
+ * The spellings a secret could take in debug output: as it is, in hex with and without spaces,
+ * and in base64 where it starts at any of the three places a group of characters can.
+ */
+export function spellings(secret: string): string[] {
+  const middle = secret.slice(4, 24);
+  const hex = Buffer.from(middle).toString("hex");
+  const base64 = [0, 1, 2].map((at) => Buffer.from(middle.slice(at, at + 12)).toString("base64"));
+  return [middle, hex, (hex.match(/../g) as string[]).join(" "), ...base64];
+}
+
 /** A pass for machines as the edge in front of a hosted relay gives one, invented. */
 export function machinePass() {
   const id = `${randomBytes(16).toString("hex")}.access`;

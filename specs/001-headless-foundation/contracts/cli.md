@@ -123,7 +123,9 @@ The rig's key, made at the relay by `relay add`, is never an argument or an envi
 Where `<home>/watch-key` is missing, `watch on` asks for it without showing it, or reads one line
 of standard input where that is no terminal (with `--yes`), and stores it with mode 0600. The
 question names the relay it will be kept for. To use another key with the same relay, remove the
-file.
+file. While `NODE_DEBUG` is set, a key is not asked for: Node's debug output would write out what
+is typed or piped. `watch on` says so and exits 5 before it reads anything; with a key already
+stored for the relay it goes on.
 
 The key and the pass belong to that relay. Its address is the second line of `<home>/watch-key`,
 in its one spelling (above). Every start of the publisher reads it, also with `--yes`, and refuses

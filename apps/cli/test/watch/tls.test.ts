@@ -14,7 +14,7 @@ import { type RelayAddress, relayAddress } from "../../src/watch/address.ts";
 import { type PublisherOptions, problemSentence, start } from "../../src/watch/publisher.ts";
 import { type RelayTrust, relayClient } from "../../src/watch/relay.ts";
 import { authority, type Pair, RELAY_NAME } from "./certs.ts";
-import { machinePass, putKey, rigKey, testEngine, testRelay } from "./helpers.ts";
+import { machinePass, putKey, rigKey, spellings, testEngine, testRelay } from "./helpers.ts";
 import { tlsListener, tlsRelay, toThisComputer } from "./tls-helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -196,7 +196,9 @@ describe("a request to a relay elsewhere", { timeout: 30_000 }, () => {
     expect(await new Promise((resolve) => child.on("close", resolve)), said).toBe(0);
     // The switch was on: Node told of the connection, with the relay's name.
     expect(said).toMatch(/createConnection/);
-    for (const secret of [key, pass.id, pass.secret]) expect(said).not.toContain(secret);
+    for (const secret of [key, pass.id, pass.secret].flatMap(spellings)) {
+      expect(said).not.toContain(secret);
+    }
   });
 
   it("says unconfirmed, not unsent, where the answer is lost after the request left", async () => {
