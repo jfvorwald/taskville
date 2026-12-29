@@ -34,20 +34,27 @@ A build starts without Node, pnpm or the checkout. It is made on the system that
 pnpm desktop:build
 ```
 
-This writes a folder and one archive into `.releases/desktop/`. The archive is about 180 MB, and about 460 MB unpacked. The build is not signed, so each system has a word to say first. Keep the folder in a place that only you can change, such as your home folder, and leave it there: the hooks of the projects you connect use a program inside it.
+This writes a folder and one archive into `.releases/desktop/`. The archive is 170 to 210 MB, and 440 to 510 MB unpacked. The build is not signed, so each system has a word to say first. Keep the folder in a place that only you can change, such as your home folder, and leave it there: the hooks of the projects you connect use a program inside it.
 
 | System | Start it | What it says first |
 | --- | --- | --- |
+| Windows | `Taskville.exe` in the folder, after you unpack the `.zip` | See [On Windows](#on-windows) |
 | Linux | `Taskville` in the folder | On Ubuntu 23.10 and later it names two `sudo` commands to run once. They let the app make its own sandbox, and it never runs without one |
 | macOS | Move `Taskville.app` to Applications, then open it | A build that came through a browser is refused until you allow it: System Settings, Privacy & Security, "Open Anyway". A build that you made on the same Mac is not. If you open it without moving it, the app asks you to move it |
 
-Windows builds are not ready yet.
+What has been run: every step from the start to an answer, on Ubuntu, on Windows Server 2025 and on a Mac with Apple silicon, on GitHub's machines, with invented sessions. Intel Macs, Linux on ARM, Windows 10 or 11 on a person's own computer and a double click on a real desktop have not been tried.
 
-What has been run: every step from the start to an answer, on Ubuntu and on a Mac with Apple silicon, on GitHub's machines, with invented sessions. Intel Macs, Linux on ARM and a double click on a real desktop have not been tried.
+### On Windows
+
+- **Unpack it in your own user folder**, such as `C:\Users\you\Taskville`. Do not unpack it straight under `C:\` or on another drive: other accounts of the computer may be able to change files there. The app still starts from such a folder, but it refuses to connect a project.
+- **A downloaded build is not signed.** Microsoft says that Windows then shows "Windows protected your PC", and that you have to choose "Run anyway". An organisation can forbid that. [Microsoft's page](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+- **Smart App Control may block it**, also a build that you made yourself. Microsoft says that it blocks a program that is not signed, unless it already knows the program as good, and that there is no way to let one app through. [Microsoft's questions and answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions).
+
+Neither of the two warnings has been seen here.
 
 ### Moving or deleting it
 
-- **Moved the folder?** Connect your projects again. Until then the start and the name of a new session are not recorded. Its tool calls and requests still are.
+- **Moved the folder?** Connect your projects again. On Linux and macOS, until then the start and the name of a new session are not recorded, but tool calls and requests still are. On Windows the other hooks use a program inside the folder too, so connect again before you rely on the city.
 - **Deleting it?** First run `taskville uninstall claude-code --scope project` in each repository that you connected, and the same with `codex` where you installed that.
 
 ## If something is off
@@ -57,6 +64,6 @@ What has been run: every step from the start to an answer, on Ubuntu and on a Ma
 | The engine recorded in a file does not answer | Try again. If it stays so, end the process with the number it names |
 | To restart the engine | The engine is from an older Taskville. Stop it and start it again |
 | The city cannot be drawn | The computer offers no way to draw 3D. Requests and agents are listed instead |
-| A program or folder can be changed by other accounts | Move Taskville to a folder that only you can change. For a checkout, `chmod -R go-w` on it |
+| A program or folder can be changed by other accounts | Move Taskville to a folder that only you can change. On Windows, a folder inside your user folder. For a checkout on Linux or macOS, `chmod -R go-w` on it |
 
 Every rule behind this page is in the [desktop app's contract](../../specs/001-headless-foundation/contracts/desktop.md). Back to the [guide](README.md).
