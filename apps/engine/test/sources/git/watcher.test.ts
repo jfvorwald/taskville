@@ -66,7 +66,7 @@ let pipeline: IngestPipeline;
 let watchers: GitWatcher[] = [];
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "taskville-git-")));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "tv-git-")));
   storage = openStorage(join(dir, "taskville.db"));
   ensureUnsortedProject(storage, { now: fixedNow });
   pipeline = new IngestPipeline({ storage, now: fixedNow });
