@@ -48,6 +48,8 @@ export function launchEnv(
  * that start would refuse the port or the home's configuration.
  */
 export function lookOrigin(home: string, port: string | undefined): string | undefined {
+  // Digits only, as `parsePort` of the command line has it.
+  if (port !== undefined && !/^\d+$/.test(port)) return undefined;
   try {
     const wanted = port === undefined ? undefined : Number(port);
     return `http://127.0.0.1:${loadConfig({ home, port: wanted }).config.port}`;

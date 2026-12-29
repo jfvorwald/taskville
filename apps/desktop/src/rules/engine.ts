@@ -49,6 +49,23 @@ export async function chooseEngine(probes: Probes): Promise<Choice> {
   return { kind: other ? "ask" : "start" };
 }
 
+/**
+ * A look at the home's engine, after which every address the home named has lost its saved link,
+ * also one whose record went while its engine was asked: `live` reads the record as `names` does,
+ * at once, before it asks anybody.
+ */
+export async function lookAtHome<Found>(home: {
+  names(): string | undefined;
+  live(): Promise<Found>;
+  drop(at: string | undefined): Promise<void>;
+}): Promise<Found> {
+  const before = home.names();
+  const found = await home.live();
+  await home.drop(before);
+  await home.drop(home.names());
+  return found;
+}
+
 export { answersAsTaskville } from "@taskville/cli/src/runtime-info.ts";
 
 /** One sentence on why an engine the app started gave no link. */

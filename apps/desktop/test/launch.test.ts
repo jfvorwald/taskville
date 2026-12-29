@@ -99,10 +99,15 @@ describe("lookOrigin: where an engine started from the home would listen", () =>
     return home;
   };
 
-  it("is the port of the option, else of the home, else the usual one", () => {
-    expect(lookOrigin(homeWith('{"port":5001}'), "5000")).toBe("http://127.0.0.1:5000");
-    expect(lookOrigin(homeWith('{"port":5001}'), undefined)).toBe("http://127.0.0.1:5001");
+  it("is the port of the option, else the usual one", () => {
+    expect(lookOrigin(homeWith(), "5000")).toBe("http://127.0.0.1:5000");
     expect(lookOrigin(homeWith(), undefined)).toBe("http://127.0.0.1:4807");
+  });
+
+  // On Windows a config file has to be private in a way that a test's file is not.
+  it.skipIf(process.platform === "win32")("is the home's port where no option names one", () => {
+    expect(lookOrigin(homeWith('{"port":5001}'), undefined)).toBe("http://127.0.0.1:5001");
+    expect(lookOrigin(homeWith('{"port":5001}'), "5000")).toBe("http://127.0.0.1:5000");
   });
 
   // Another port than the one asked for is not looked at in its place.
@@ -110,6 +115,11 @@ describe("lookOrigin: where an engine started from the home would listen", () =>
     ["a config file that cannot be read", "{", "5000"],
     ["a port that is none", undefined, "no"],
     ["a port out of range", undefined, "70000"],
+    // `taskville start` takes digits only, so no engine of this home would be there.
+    ["a port in hexadecimal", undefined, "0x12c7"],
+    ["a port with an exponent", undefined, "4.807e3"],
+    ["a port with spaces", undefined, " 4807"],
+    ["an empty port", undefined, ""],
   ])("is not known with %s", (_what, config, port) => {
     expect(lookOrigin(homeWith(config), port)).toBeUndefined();
   });

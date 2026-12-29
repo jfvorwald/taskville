@@ -9,6 +9,7 @@ import {
   chooseEngine,
   engineOver,
   failureSentence,
+  lookAtHome,
   saysStopped,
 } from "../src/rules/engine.ts";
 
@@ -188,6 +189,34 @@ describe("chooseEngine", () => {
       }),
     ).toEqual({ kind: "start" });
     expect(asked).toEqual([]);
+  });
+});
+
+describe("lookAtHome", () => {
+  // A record can come and go while the engine it names is asked: whatever it named loses its link.
+  it.each([
+    ["before the look", ["http://127.0.0.1:5001", undefined], ["http://127.0.0.1:5001", undefined]],
+    ["after it", [undefined, "http://127.0.0.1:5002"], [undefined, "http://127.0.0.1:5002"]],
+  ])("drops the link to an address that the home named %s", async (_when, named, dropped) => {
+    const reads = [...named];
+    const gone: (string | undefined)[] = [];
+    const order: string[] = [];
+    const found = await lookAtHome({
+      names: () => {
+        order.push("read");
+        return reads.shift();
+      },
+      live: async () => {
+        order.push("live");
+        return undefined;
+      },
+      drop: async (at) => {
+        gone.push(at);
+      },
+    });
+    expect(found).toBeUndefined();
+    expect(gone).toEqual(dropped);
+    expect(order).toEqual(["read", "live", "read"]);
   });
 });
 

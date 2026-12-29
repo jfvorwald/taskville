@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
-import { answersAsTaskville, chooseEngine, saysStopped } from "../rules/engine.ts";
+import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
 import { lookOrigin } from "../rules/launch.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
@@ -203,15 +203,9 @@ async function dropLink(at: string | undefined): Promise<void> {
   turnedAway.delete(at);
 }
 
-/**
- * `liveEngine`, and whatever the home names by then loses its link: it is the home's, whether or
- * not its page is loaded.
- */
-async function lookHome(): ReturnType<typeof liveEngine> {
-  const found = await liveEngine(home);
-  await dropLink(homeAddress());
-  return found;
-}
+/** `liveEngine`, and whatever the home names meanwhile loses its link: it is the home's. */
+const lookHome = () =>
+  lookAtHome({ names: homeAddress, live: () => liveEngine(home), drop: dropLink });
 
 /**
  * After a load from the link store, whatever came of it: a record may name the address by now, or
