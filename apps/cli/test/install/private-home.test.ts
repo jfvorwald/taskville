@@ -65,7 +65,7 @@ describe("privateDirProblem (injected stat)", () => {
   });
 
   it("skips the owner check where there is no uid (Windows)", () => {
-    expect(privateDirProblem("/h", stat({ uid: 7 }), undefined)).toBeUndefined();
+    expect(privateDirProblem("/h", stat({ uid: 7 }), undefined, {})).toBeUndefined();
   });
 });
 
@@ -332,7 +332,8 @@ describe.skipIf(WINDOWS)("a Mac's access list", () => {
     };
   /** Every folder is closed by its mode, so only the list can open one. */
   const closed = (read: (path: string) => string) => ({
-    lstat: () => stat({ uid: process.getuid?.() ?? 0, mode: 0o40755 }),
+    // Root's, which every account trusts.
+    lstat: () => stat({ uid: 0, mode: 0o40755 }),
     readlink: () => "",
     acl: read,
   });
