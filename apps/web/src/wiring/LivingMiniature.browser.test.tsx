@@ -470,13 +470,15 @@ describe("one run through every state", () => {
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
       harness.engine.drop();
-      harness.engine.append(
-        lantern(
+      harness.engine.append({
+        ...lantern(
           "tool_call.started",
           { toolCallId: "meanwhile", toolName: "Edit", filePaths: ["/synthetic/meanwhile.ts"] },
           codex,
         ),
-      );
+        // Just now: of an old call the row says before long that it has possibly gone quiet.
+        occurredAt: new Date().toISOString(),
+      });
     });
     visibility = "visible";
     act(() => void document.dispatchEvent(new Event("visibilitychange")));

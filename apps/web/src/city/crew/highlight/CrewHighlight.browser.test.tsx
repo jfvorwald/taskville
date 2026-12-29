@@ -291,8 +291,7 @@ describe("family rings", () => {
     await vi.waitFor(() => expect(shown(ringFor(h, "c1"))).toBe(true), FRAME);
     const ring = ringFor(h, "c1");
     h.groups.c1?.removeFromParent();
-    await wait(200);
-    expect(shown(ring)).toBe(false);
+    await vi.waitFor(() => expect(shown(ring)).toBe(false), FRAME);
   });
 
   it("hides the ring when the bot's group is hidden (behind a crew marker)", async () => {
@@ -301,8 +300,7 @@ describe("family rings", () => {
     await vi.waitFor(() => expect(shown(ringFor(h, "c1"))).toBe(true), FRAME);
     const ring = ringFor(h, "c1");
     (h.groups.c1 as Group).visible = false;
-    await wait(200);
-    expect(shown(ring)).toBe(false);
+    await vi.waitFor(() => expect(shown(ring)).toBe(false), FRAME);
   });
 });
 
