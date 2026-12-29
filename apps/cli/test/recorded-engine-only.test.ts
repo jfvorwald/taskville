@@ -328,12 +328,13 @@ it.each(COMMANDS.filter(([name]) => name === "project list" || name === "doctor"
   },
 );
 
-it.each(COMMANDS.filter(([name]) => name === "project list" || name === "watch name"))(
+it.each(COMMANDS.filter(([name]) => ["project list", "watch name", "watch on"].includes(name)))(
   "`taskville %s` exits 5 where the recorded engine proves itself and the home has no token",
   async (_name, args) => {
     const engine = await listener(proving((_, response) => response.end("{}")));
     const at = bare();
     recordEngine(at, engine.url);
+    // `watch on` is given 3 s here: asking the engine again would not bring the file back.
     const result = await command(args(), at);
     expect(result.stderr).toContain("No token at");
     expect(result.code).toBe(5);
