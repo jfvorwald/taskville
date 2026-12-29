@@ -115,3 +115,4 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.18 | [Tests fail on a slow Windows machine](https://github.com/jfvorwald/taskville/issues/797) | done | lead | none | 6e0498d7 | A clean-up of 11 s fails before and passes after; one panel. #799. Merged with #805 at 5df91357 |
 | M13.19 | [Pull requests use the Macs that come](https://github.com/jfvorwald/taskville/issues/804) | done | lead | none | 8cc064da | Pull requests are checked on Intel Macs, `main` on Apple's chip as well. #805. Merged with #805 at 5df91357 |
 | M13.20 | [The app shows the line that starts Claude Code so that it can answer](https://github.com/jfvorwald/taskville/issues/809) | open | lead | M13.08 | 74edef51 | On `m13/connect-line`; reviewed |
+| M13.21 | [Tests have time on GitHub's Intel Macs](https://github.com/jfvorwald/taskville/issues/813) | open | lead | none | 5df91357 | On `m13/mac-limits`; reviewed |

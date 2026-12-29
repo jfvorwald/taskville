@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-348. A limit belongs in the one place that everything goes through
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #779 · **Recorded by** lead
+- **What happened** The app was to load a lost city again at most three times within a minute. I counted in each of the ways that lead to a load. Three reviews in a row found one more way without the count.
+- **Lesson** After the second hole in the same rule, stop closing holes: move the rule to the one function that all ways go through (as L-261 says of rules in general).
+- **Action** The count is in `loadOnce` (#779).
+
+### L-347. When one test runs out of time, look at how close the passing ones run
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #813 · **Recorded by** lead
+- **What happened** `main` failed after #805 on two of three Intel Mac shares, an hour after the same code had passed there. Four tests needed 26.5 s of 30 s, or 52 s of 60 s, on a good day. Their longer limit had been given to Windows only, when Windows was the slowest machine. Five more ran almost as close.
+- **Lesson** A limit is there to end a test that hangs. Give it three times the longest time seen on the slowest machine, on every system, and look at the times of the passing tests when a new kind of machine joins.
+- **Action** Done for every test that ran close (#813).
+
 ### L-346. A wait that runs out has to say which processes still live
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #779 · **Recorded by** lead
 - **What happened** Twice in some hundred runs the desktop app stood at "Starting Taskville" for good. The page "gave no answer", which I read as a page that hangs, and looked for a wait without a limit. A longer repeat that also printed each window's process showed that there was none: it had died, and the app had never asked to be told.

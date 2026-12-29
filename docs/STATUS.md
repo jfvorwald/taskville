@@ -121,10 +121,11 @@ Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m11/readme` ([#786](https://github.com/jfvorwald/taskville/issues/786)) | The README, the guide and the pictures | GitHub's checks, which also prove the three below |
+| `m11/readme` ([#786](https://github.com/jfvorwald/taskville/issues/786)) | The README, the guide and the pictures | GitHub's checks, which also prove the four below |
 | `m13/windows-build` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | A test build of the app for Windows, and the one command to try it | GitHub's checks |
 | `m13/connect-line` ([#809](https://github.com/jfvorwald/taskville/issues/809)) | The app shows the line that starts Claude Code so that it can answer | GitHub's checks |
-| `m13/page-gone` ([#779](https://github.com/jfvorwald/taskville/issues/779)) | The app opens its window again when the process that draws it has died | The last review |
+| `m13/page-gone` ([#779](https://github.com/jfvorwald/taskville/issues/779)) | The app opens its window again when the process that draws it has died | GitHub's checks |
+| `m13/mac-limits` ([#813](https://github.com/jfvorwald/taskville/issues/813)) | Tests have time on GitHub's Intel Macs; `main` failed there after #805 | GitHub's checks |
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 
