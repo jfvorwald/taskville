@@ -1,6 +1,7 @@
 // M12.03 (#685): no proxy from the environment, neither for the relay, which would be given the
 // rig's key, nor for the engine, which would be given the CLI token. The proxy variables are set,
-// and so is Node's own switch that makes the standard library obey them.
+// and so is Node's own switch that makes the standard library obey them. The same for a relay over
+// TLS (M12.08, #733).
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -8,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { putKey, rigKey, testEngine, testRelay } from "./helpers.ts";
+import { tlsRelay } from "./tls-helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -41,16 +43,19 @@ const exited = (child: ChildProcess) =>
 
 describe("with a proxy named in the environment", { timeout: 90_000 }, () => {
   it.each([
-    ["NODE_USE_ENV_PROXY", { NODE_USE_ENV_PROXY: "1" }, []],
-    ["--use-env-proxy", {}, ["--use-env-proxy"]],
-  ])("the publisher goes past it, with %s set", async (_name, variables, flags) => {
+    ["NODE_USE_ENV_PROXY", { NODE_USE_ENV_PROXY: "1" }, [], "plain"],
+    ["--use-env-proxy", {}, ["--use-env-proxy"], "plain"],
+    ["NODE_USE_ENV_PROXY, to a relay over TLS", { NODE_USE_ENV_PROXY: "1" }, [], "tls"],
+    ["--use-env-proxy, to a relay over TLS", {}, ["--use-env-proxy"], "tls"],
+  ])("the publisher goes past it, with %s set", async (_name, variables, flags, kind) => {
     const engine = await testEngine();
     cleanup.push(() => engine.remove());
     await engine.project("kite-fen", "Kite Fen");
-    const relay = await testRelay();
+    const away = kind === "tls" ? await tlsRelay() : undefined;
+    const relay = away ?? (await testRelay());
     cleanup.push(() => relay.close());
     const caught = await proxy();
-    putKey(engine.home, rigKey());
+    putKey(engine.home, rigKey(), away?.url);
 
     const proxied = Object.fromEntries(
       ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].flatMap((name) => [
@@ -60,9 +65,18 @@ describe("with a proxy named in the environment", { timeout: 90_000 }, () => {
     );
     const publisher = pathToFileURL(join(import.meta.dirname, "../../src/watch/publisher.ts")).href;
     let errors = "";
+    // The test's authority, for the child to hand to the client as a parameter.
+    const ca = away === undefined ? [] : [away.trust.ca];
     const child = spawn(
       process.execPath,
-      [...flags, join(import.meta.dirname, "proxy-child.mjs"), publisher, engine.home, relay.url],
+      [
+        ...flags,
+        join(import.meta.dirname, "proxy-child.mjs"),
+        publisher,
+        engine.home,
+        relay.url,
+        ...ca,
+      ],
       {
         env: { PATH: process.env.PATH, HOME: engine.home, ...proxied, ...variables },
         stdio: ["pipe", "ignore", "pipe"],
@@ -78,7 +92,9 @@ describe("with a proxy named in the environment", { timeout: 90_000 }, () => {
     child.stdin?.end();
     expect(await done, errors).toBe(0);
     // The switch was on: the ordinary request went to the proxy. Nothing of the publisher's did.
-    expect(caught.asked).toEqual([`GET ${relay.url}/control`]);
+    const control =
+      away === undefined ? `GET ${relay.url}/control` : `CONNECT ${new URL(relay.url).host}`;
+    expect(caught.asked).toEqual([control]);
     expect(relay.received.map((entry) => `${entry.method} ${entry.path}`)).toEqual([
       "PUT /v1/state",
       "DELETE /v1/state",

@@ -12,6 +12,7 @@ import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
 import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
@@ -20,7 +21,13 @@ import {
   problemSentence,
   start,
 } from "../watch/publisher.ts";
-import { RIG_KEY_FILE, storeRigKey } from "../watch/secrets.ts";
+import {
+  keyOfAnotherRelay,
+  passInTheClear,
+  RIG_KEY_FILE,
+  rigLine,
+  storeRigKey,
+} from "../watch/secrets.ts";
 import {
   isFresh,
   lockHolder,
@@ -169,11 +176,15 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const refusal = privateFilesProblem(io.platform);
   if (refusal !== undefined) fail(refusal);
   const { home } = context;
-  const relay = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
+  const typed = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
+  // As it is shown, kept and sent to. What is refused is refused by the publisher, unrepeated.
+  const relay = relayAddress(typed)?.url ?? typed;
   const running = sharing(home);
   if (running !== undefined) alreadyOn(running);
   // Before anything is read or made in the home: there may be no such home.
   engineUrl(io, home);
+  // Before the yes or no question, which reads the input too.
+  if (needsKey(home, relay)) refuseToAskDebugged(io);
 
   let release: (() => void) | undefined;
   try {
@@ -183,7 +194,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
       await lastOneEnded(io, home);
-      await keepKey(io, home);
+      await keepKey(io, home, relay);
       // Told to stop, or turned off, while it asked: whatever was answered counts no more.
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
     } catch (error) {
@@ -227,7 +238,11 @@ function show(
   known: ProjectsResponse["projects"],
 ): void {
   const engineName = new Map(known.map((p) => [p.id, p.name]));
-  io.stdout(`Sharing would send what this computer's agents do to ${relay}.\n\n`);
+  io.stdout(`Sharing would send what this computer's agents do to ${relay}.\n`);
+  if (relayAddress(relay)?.tls === true) {
+    io.stdout(`This leaves your computer: each state goes over TLS to ${relay}.\n`);
+  }
+  io.stdout("\n");
   io.stdout("What the others will call each project:\n");
   for (const { projectId, name: sent } of shown.projects) {
     const real = visible(`${engineName.get(projectId) ?? "?"} (${projectId})`);
@@ -248,22 +263,66 @@ function show(
   io.stdout(`The exact bytes, as they are now:\n${shown.body}\n\n`);
 }
 
-/** Asks for the rig's key where the home has none, and stores it. */
-async function keepKey(io: WatchIo, home: string): Promise<void> {
+/** Whether the home has a key file, of whatever kind. */
+function hasKeyFile(home: string): boolean {
   try {
     lstatSync(join(home, RIG_KEY_FILE));
-    return;
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return false;
   }
-  const key = await io.readSecret?.("Rig key, as the relay's `add` showed it: ", io.signal);
+}
+
+/**
+ * Node's debug output writes out what goes through a stream, a pasted key too. So none is asked
+ * for while it is on, and nothing of the input is read.
+ */
+function refuseToAskDebugged(io: Io): void {
+  if (!io.env.NODE_DEBUG) return;
+  fail(
+    "NODE_DEBUG is set, which would write the rig key into Node's debug output, so it is not asked for: unset it and run this again",
+    EXIT.auth,
+  );
+}
+
+/** Whether `keepKey` will have to ask. */
+function needsKey(home: string, relay: string): boolean {
+  const address = relayAddress(relay);
+  // An address that is none is refused by the preview, and nothing is asked.
+  if (address === undefined) return false;
+  return !hasKeyFile(home) || keyOfAnotherRelay(home, address) !== undefined;
+}
+
+/**
+ * Asks for the rig's key where the home has none for this relay, and stores it. One that was given
+ * for another relay stays as it is until a new one has come.
+ */
+async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> {
+  // The preview has refused every address that is none.
+  const address = relayAddress(relay) as RelayAddress;
+  const replace = hasKeyFile(home);
+  if (replace) {
+    const why = keyOfAnotherRelay(home, address);
+    if (why === undefined) return;
+    io.stderr(`The stored rig key ${why}: give the line for this relay, which takes its place.\n`);
+  }
+  refuseToAskDebugged(io);
+  const key = await io.readSecret?.(
+    `Rig key for ${relay}, as the relay's \`add\` showed it: `,
+    io.signal,
+  );
   if (key === undefined || key === "") {
     fail("no rig key came, so nothing was sent", EXIT.auth);
   }
   io.signal?.throwIfAborted();
   // Turned off while it asked: the next one asks for its own.
   if (lockHolder(home) !== process.pid) throw new DOMException("Turned off", "AbortError");
-  storeRigKey(home, (key as string).trim());
+  const line = (key as string).trim();
+  if (rigLine(line)?.pass !== undefined && !address.tls) {
+    throw passInTheClear("give the rig key alone");
+  }
+  storeRigKey(home, line, address, { replace });
 }
 
 /** The publisher's lock. One whose state is no longer renewed is not alive, whatever its number. */
@@ -341,7 +400,7 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     });
     const { since } = publisher.status();
     const record = (): WatchRecord => {
-      const { engine, sent, answer, problems } = (publisher as Publisher).status();
+      const { engine, sent, answer, refusedSince, problems } = (publisher as Publisher).status();
       return {
         pid: process.pid,
         run,
@@ -350,6 +409,7 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
         engine,
         ...(sent === undefined ? {} : { sent }),
         ...(answer === undefined ? {} : { answer }),
+        ...(refusedSince === undefined ? {} : { refusedSince }),
         problems,
       };
     };
@@ -445,7 +505,9 @@ async function off(io: Io, args: string[]): Promise<number> {
 /** What the relay's last answer says about whether it takes what is sent. */
 function taking({ answer, problems }: WatchRecord): string {
   if (answer === 204) return "The relay takes it.";
+  if (problems.includes("front_refused")) return "The relay's front refused this computer.";
   if (problems.includes("relay_unreachable")) return "The relay does not answer.";
+  if (problems.includes("relay_unconfirmed")) return "The relay did not confirm the last send.";
   return answer === undefined ? "The relay has not answered yet." : `The relay answered ${answer}.`;
 }
 
@@ -470,6 +532,7 @@ async function status(io: Io, args: string[]): Promise<number> {
       sharing: running !== undefined,
       ...(record === undefined ? {} : { since: record.since, relay: record.relay }),
       ...(record?.answer === undefined ? {} : { answer: record.answer }),
+      ...(record?.refusedSince === undefined ? {} : { refusedSince: record.refusedSince }),
       ...(sent === undefined ? {} : { sent }),
       problems,
     });
@@ -477,6 +540,9 @@ async function status(io: Io, args: string[]): Promise<number> {
   }
   if (running !== undefined) {
     io.stdout(`Sharing is on since ${running.since}, to ${running.relay}.\n`);
+    if (relayAddress(running.relay)?.tls === true) {
+      io.stdout(`This leaves your computer: it is sent to ${running.relay}.\n`);
+    }
     io.stdout(`${taking(running)}\n`);
   } else {
     io.stdout("Sharing is off.\n");
@@ -484,10 +550,13 @@ async function status(io: Io, args: string[]): Promise<number> {
     const until = new Date(last.at).toISOString();
     io.stdout(`It last ran from ${last.since} to about ${until}, to ${last.relay}.\n`);
   }
+  if (record?.refusedSince !== undefined) {
+    io.stdout(`The relay's front has refused this computer since ${record.refusedSince}.\n`);
+  }
   io.stdout(
     sent === undefined
-      ? "The relay has taken nothing from it.\n"
-      : `Last sent at ${sent.at}:\n${sent.body}\n`,
+      ? "The relay has confirmed nothing from it.\n"
+      : `Last sent and confirmed at ${sent.at}:\n${sent.body}\n`,
   );
   for (const { message } of problems) io.stdout(`${message}\n`);
   return EXIT.ok;
