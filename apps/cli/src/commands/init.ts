@@ -12,6 +12,7 @@ import { powershellQuote, shellQuote } from "./install-settings.ts";
 
 const USAGE =
   "taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first] [--home <dir>] [--url <base>]";
+const NO_HOOKS = "To add the project without hooks, run: taskville init --no-hooks";
 const LATER =
   "To watch Claude Code sessions here later, run: taskville install claude-code --scope project";
 
@@ -98,7 +99,7 @@ export async function init(io: Io, args: string[]): Promise<number> {
     } catch (error) {
       throw new CliError(
         EXIT.failure,
-        `Taskville cannot install the hooks here, so nothing was added. ${(error as Error).message}\nTo add the project without hooks, run: taskville init --no-hooks`,
+        `Taskville cannot install the hooks here, so nothing was added. ${(error as Error).message}\n${NO_HOOKS}`,
       );
     }
   }
@@ -120,8 +121,10 @@ export async function init(io: Io, args: string[]): Promise<number> {
   if (existing !== undefined) alreadyThere(existing);
   else if (waiting) io.stdout(`Project: add ${name} (${id}) for ${top}\n`);
   else await add();
+  let adding = false;
   const addWaiting = async () => {
     if (!waiting) return;
+    adding = true;
     // Somebody may have added it while this one was read.
     const { existing: early } = await listed();
     if (early === undefined) await add();
@@ -154,6 +157,7 @@ export async function init(io: Io, args: string[]): Promise<number> {
     return EXIT.ok;
   }
   let declined = false;
+  let installed = false;
   const confirm =
     ask === undefined
       ? undefined
@@ -169,6 +173,7 @@ export async function init(io: Io, args: string[]): Promise<number> {
       [...hooks, ...engine, ...(yes ? ["--yes"] : [])],
       addWaiting,
     );
+    installed = true;
     // The hooks were there already, so nothing has asked yet.
     await (deferred ? addWaiting() : askWaiting());
     io.stdout(next);
@@ -189,6 +194,13 @@ export async function init(io: Io, args: string[]): Promise<number> {
       throw new CliError(
         error instanceof CliError ? error.code : EXIT.failure,
         `${name} was added as a project, but its hooks were not installed (${(error as Error).message}); put that right and run: ${command}`,
+      );
+    }
+    // The hooks failed before the project was added: it can still be added without them.
+    if (!declined && !installed && waiting && !adding && !io.signal?.aborted) {
+      throw new CliError(
+        error instanceof CliError ? error.code : EXIT.failure,
+        `${(error as Error).message}\n${NO_HOOKS}`,
       );
     }
     if (!declined || askFirst) throw error;

@@ -763,8 +763,28 @@ describe("init on Windows", () => {
     const result = await init(["--yes"], windows().run);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("nothing was written");
+    expect(result.stderr).toContain("run: taskville init --no-hooks");
     expect(await roots()).not.toContain(realpathSync(sb.project));
     expect(existsSync(join(sb.project, ".claude"))).toBe(false);
+  });
+
+  it("names no way without hooks where the engine does not add the project", async () => {
+    repository();
+    const own = tempDir("taskville-init-gone-");
+    const engine = await startServe(own.path, await freePort(), () => new Date());
+    const result = await cli(["init", "--home", own.path, "--url", engine.url], {
+      env: { USERPROFILE: sb.home },
+      cwd: sb.project,
+      platform: "win32",
+      checkWindows: windows().run,
+      confirm: async () => {
+        await engine.stop();
+        return true;
+      },
+    });
+    own.remove();
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).not.toContain("--no-hooks");
   });
 
   it.each([
