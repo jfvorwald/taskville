@@ -2,7 +2,7 @@
 // The rule for what a list says is the engine's (test/config/mac-lists.test.ts).
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -66,13 +66,15 @@ describe.skipIf(process.platform === "win32")("the rigs' folder and its access l
     );
   });
 
-  it.runIf(process.platform === "darwin")("is made without the list that a Mac hands down", () => {
-    const above = folder();
-    const entry = "nobody allow list,search,file_inherit,directory_inherit";
-    execFileSync("/bin/chmod", ["+a", entry, above]);
-    const dir = join(above, "rigs");
-    expect(ownFolder(dir, true)).toBe(true);
-    const said = execFileSync("/bin/ls", ["-lde", dir], { encoding: "utf8" });
-    expect(said.trimEnd().split("\n")).toHaveLength(1);
-  });
+  it.runIf(process.platform === "darwin")(
+    "is refused where a Mac handed it a list as it was made",
+    () => {
+      const above = folder();
+      const entry = "nobody allow list,search,file_inherit,directory_inherit";
+      execFileSync("/bin/chmod", ["+a", entry, above]);
+      const dir = join(above, "rigs");
+      expect(() => ownFolder(dir, true)).toThrow(`run chmod -N ${dir} first`);
+      expect(readdirSync(dir)).toEqual([]);
+    },
+  );
 });

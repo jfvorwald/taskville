@@ -1,11 +1,10 @@
-import { chmodSync, lstatSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadOrCreateToken } from "../auth/token-file.ts";
 import {
   enterHome,
   macListProblem,
-  makeFolder,
   openPrivateHome,
   type ReadAcl,
   type RunPowerShell,
@@ -126,7 +125,7 @@ export function ensurePrivateDir(
   { read = readMacList, shut = false }: { read?: ReadAcl | null; shut?: boolean } = {},
 ): void {
   try {
-    makeFolder(dir);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch (err) {
     // With the code and the path, by which a person is told what to do.
     const { code, message } = err as NodeJS.ErrnoException;
