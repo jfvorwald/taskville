@@ -1,9 +1,9 @@
 // The build as it is: how it starts, and what its surroundings cannot make it do. Every "it does
 // not" is paired with a copy that has one thing switched back on and does.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { basename, join } from "node:path";
-import { runPowerShell } from "../../../engine/src/config/private-files.ts";
 import { readFuses } from "../pack/fuses.ts";
 import {
   argsFor,
@@ -28,6 +28,7 @@ import {
   say,
   sleep,
   start,
+  system32,
   until,
   variant,
   WINDOWS,
@@ -96,35 +97,48 @@ export async function startAndQuit(build: Layout, work: string): Promise<void> {
   if (WINDOWS) await logOff(build, work);
 }
 
-/** What Windows sends every window when its user logs off or shuts down. */
-const END_SESSION = `
-Add-Type -TypeDefinition @'
-using System;
+/** What Windows sends every window when its user logs off or shuts down, to one program's alone. */
+const END_SESSION = `using System;
 using System.Runtime.InteropServices;
 public class Session {
-  delegate bool Each(IntPtr window, IntPtr more);
+  public delegate bool Each(IntPtr window, IntPtr more);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr more);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("user32.dll")]
   static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint how, uint ms, out IntPtr result);
-  public static int End(uint of) {
-    var told = 0;
+  public static string End(uint owner) {
+    var told = "";
     EnumWindows((window, more) => {
       uint pid;
       GetWindowThreadProcessId(window, out pid);
-      if (pid == of) {
+      if (pid == owner) {
         IntPtr result;
         SendMessageTimeout(window, 0x11, IntPtr.Zero, IntPtr.Zero, 2, 5000, out result);
         SendMessageTimeout(window, 0x16, (IntPtr)1, IntPtr.Zero, 2, 5000, out result);
-        told++;
+        told += "w";
       }
       return true;
     }, IntPtr.Zero);
     return told;
   }
+}`;
+
+/** The number of windows that were told. */
+function endSession(pid: number): number {
+  // The code goes by the environment: a command line would be read once more on the way.
+  const result = spawnSync(
+    system32("WindowsPowerShell\\v1.0\\powershell.exe"),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `Add-Type -TypeDefinition $env:TASKVILLE_PROOF_CODE; [Session]::End(${pid})`,
+    ],
+    { encoding: "utf8", env: { ...process.env, TASKVILLE_PROOF_CODE: END_SESSION } },
+  );
+  if (result.status !== 0) throw new Error(`PowerShell did not tell the windows: ${result.stderr}`);
+  return result.stdout.trim().length;
 }
-'@
-`;
 
 async function logOff(build: Layout, work: string): Promise<void> {
   part("A log-off or shut-down: the messages for it, sent to the app's windows alone");
@@ -136,8 +150,8 @@ async function logOff(build: Layout, work: string): Promise<void> {
     await until("an engine", () => record(who.home) && pairings(who.home), 60_000);
     first = record(who.home)?.pid as number;
     await sleep(2000);
-    const script = `${END_SESSION}[Console]::Out.Write([Session]::End(${app.child.pid}))`;
-    ok("its windows were told", Number(runPowerShell(script, {})) > 0);
+    const told = endSession(app.child.pid as number);
+    ok(`its windows were told (${told})`, told > 0);
     await until("the app to leave", () => app.code() !== undefined);
     await until("no process of the app", () => processes(work, app.child.pid).length === 0, 30_000);
     say(
