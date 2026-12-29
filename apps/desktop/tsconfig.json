@@ -9,6 +9,7 @@
     "e2e/**/*.ts",
     "scripts/**/*.ts",
     "packaged/**/*.ts",
-    "build-test/**/*.ts"
+    "build-test/**/*.ts",
+    "test/pack/windows.test.ts"
   ]
 }
