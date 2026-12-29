@@ -723,6 +723,9 @@ export async function runEngine(
         },
         () => {
           page.remove();
+          if ((io.platform ?? process.platform) === "win32") {
+            io.stdout("Taskville could not start your browser; open the link yourself.\n");
+          }
           io.stdout(linkText(firstLink));
         },
       );
