@@ -1202,9 +1202,10 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
       }
       setAside = false;
       await end(() => (windows ? latest() : written));
+      // The lock that went now may not be the publisher's either.
+      if (windows) refuseUntrusted();
       if (setAside) {
         // Judged as the first was: what was found for the home before says nothing of this one.
-        refuseUntrusted();
         const why = failedHome(io, home);
         if (why !== undefined) return leftToThePerson(why);
         written = aside();

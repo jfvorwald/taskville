@@ -1022,25 +1022,33 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(asides(home)).toEqual([]);
   });
 
-  it("does not say that sharing is off where the way to the home fails as it is looked at anew", async () => {
-    const { on, home } = await matched();
-    const release = await acquireLock(home, { file: "watch-keep.lock" });
-    const command = on.win(["off"], {}, home);
-    await vi.waitFor(() => expect(existsSync(on.record(home))).toBe(false), WAIT);
-    await sleep(300);
-    expect(command.code()).toBeUndefined();
-    on.scheduler.tasks.clear();
-    on.left(home);
-    // Another account may put another folder where the home is: that lock then proves nothing.
-    on.open.add(on.at.user.path);
-    release();
+  it.each([
+    ["with a new record", true],
+    ["with none", false],
+  ])(
+    "does not say that sharing is off where the way to the home fails as it is looked at anew, %s",
+    async (_, anew) => {
+      const { on, home } = await matched();
+      const release = await acquireLock(home, { file: "watch-keep.lock" });
+      const command = on.win(["off"], {}, home);
+      await vi.waitFor(() => expect(existsSync(on.record(home))).toBe(false), WAIT);
+      await sleep(300);
+      expect(command.code()).toBeUndefined();
+      if (anew) {
+        on.scheduler.tasks.clear();
+        on.left(home);
+      }
+      // Another account may put another folder where the home is: that lock then proves nothing.
+      on.open.add(on.at.user.path);
+      release();
 
-    expect(await command.done).toBe(5);
-    expect(command.said.out).not.toContain("Sharing is off");
-    expect(command.said.err).toContain("Taskville cannot confirm that sharing stopped");
-    expect(on.scheduler.tasks.size).toBe(1);
-    expect(asides(home)).toEqual([]);
-  });
+      expect(await command.done).toBe(5);
+      expect(command.said.out).not.toContain("Sharing is off");
+      expect(command.said.err).toContain("Taskville cannot confirm that sharing stopped");
+      expect(on.scheduler.tasks.size).toBe(1);
+      expect(asides(home)).toEqual([]);
+    },
+  );
 
   it("has the task named where it cannot be read and the file is gone", async () => {
     const { on, home, name } = await matched();
