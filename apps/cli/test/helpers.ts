@@ -7,7 +7,7 @@ import { type Io, run } from "../src/main.ts";
 export const FIXTURES = join(import.meta.dirname, "..", "..", "..", "fixtures", "events");
 export const GOLDEN = join(import.meta.dirname, "golden");
 
-export function tempDir(prefix = "tv-cli-"): { path: string; remove: () => void } {
+export function tempDir(prefix = "taskville-cli-"): { path: string; remove: () => void } {
   const path = mkdtempSync(join(tmpdir(), prefix));
   return { path, remove: () => rmSync(path, { recursive: true, force: true }) };
 }
