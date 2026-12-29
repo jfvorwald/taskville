@@ -103,7 +103,8 @@ describe("what is started at login", () => {
 
   // Under the temporary folder, where anybody may take a name that is given up.
   it.skipIf(process.platform === "win32")("says why a place others can write is refused", () => {
-    const node = join(tmpdir(), "no-such-node");
+    // Not the temporary folder: a Mac gives each account its own, which others cannot write.
+    const node = join("/tmp", "no-such-node");
     expect(startProblem([{ path: node, run: true }], "linux")).toMatch(
       /is writable by other accounts/,
     );
