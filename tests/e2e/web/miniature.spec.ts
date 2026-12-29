@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CITY_CAMERA,
@@ -94,7 +94,7 @@ test("an engine that cannot start leaves nothing behind", async () => {
 });
 
 test("an engine starts with a temporary folder that is named from here", async () => {
-  const kept = mkdtempSync(join(tmpdir(), "taskville-kept-"));
+  const kept = mkdtempSync(join(resolve(tmpdir()), "taskville-kept-"));
   const before = process.env.TMPDIR;
   const here = process.cwd();
   // The engine runs in a folder of its own, where the same words name another place.
