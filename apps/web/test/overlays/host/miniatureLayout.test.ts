@@ -1712,18 +1712,20 @@ describe("who reads wrong for a moment", () => {
     // Below the line, with a hand that reaches into it.
     const by = body(560, 480);
     const hand = { left: 560, top: 330, right: 590, bottom: 398 };
-    const wrong = (walking: Rect[]) =>
+    const wrong = (raised: boolean, walking: Rect[] = []) =>
       misread({
         viewport: VIEW,
-        reserved: [own, by, hand],
+        reserved: [own, by, ...(raised ? [hand] : [])],
         people: [own, by],
-        hands: new Map([[by, hand]]),
+        hands: new Map(raised ? [[by, hand]] : []),
         walking,
-        cards: [request],
+        // A request's card does not read as somebody else's for being nearer to them.
+        cards: [{ ...request, decision: true }],
         previous: was,
       });
-    expect([...wrong([])]).toEqual(["a"]);
-    expect([...wrong([by])]).toEqual([]);
+    expect([...wrong(false)]).toEqual([]);
+    expect([...wrong(true)]).toEqual(["a"]);
+    expect([...wrong(true, [by])]).toEqual([]);
   });
 
   const far = body(900, 500);

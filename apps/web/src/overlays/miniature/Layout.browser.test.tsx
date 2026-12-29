@@ -945,6 +945,9 @@ it.each([
       throw new Error(`no ${word}`);
     };
     expect(at(last).right).toBeLessThanOrEqual(at(first).left);
+    // All of it is there: the project gave way.
+    const word = told.lastElementChild as HTMLElement;
+    expect(textWidth(word)).toBeLessThanOrEqual(word.getBoundingClientRect().width + 0.5);
   },
 );
 
@@ -966,6 +969,19 @@ it("keeps the wait time of a request inside its card, however long the folder", 
     // The end of the folder is what tells them apart, and it is still there.
     const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
     expect(folder.getBoundingClientRect().width).toBeGreaterThan(100);
+  }
+});
+
+it("shows a name read from right to left with its folder, where the project gives way", async () => {
+  const folders = ["release-a", "release-b"];
+  await namesakes("סוכן בדיקות", folders, undefined, "harbour-lights-and-masts-sweep");
+  expect(cards()).toHaveLength(2);
+  for (const card of cards()) {
+    const project = card.querySelectorAll("bdi")[1] as HTMLElement;
+    expect(project.scrollWidth, "a row with no room to spare").toBeGreaterThan(project.clientWidth);
+    expect(textWidth(signOf(card))).toBeLessThanOrEqual(
+      signOf(card).getBoundingClientRect().width + 0.5,
+    );
   }
 });
 
