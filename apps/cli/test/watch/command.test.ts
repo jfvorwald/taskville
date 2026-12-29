@@ -990,7 +990,7 @@ describe("a relay that is not on this computer", { timeout: 60_000 }, () => {
     const at = await rig();
     const { said, done } = at.watch(["on", "--relay", address, "--yes"]);
     expect(await done).toBe(1);
-    expect(said.err).toMatch(/^The relay must be https:\/\/<name>.*\n$/);
+    expect(said.err).toMatch(/^taskville: The relay must be https:\/\/<name>.*\n$/);
     expect(said.err).not.toContain("synthetic-user");
     expect(said.out).toBe("");
   });

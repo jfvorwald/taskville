@@ -52,10 +52,13 @@ export function relayClient(
 ) {
   const open = transport(tls, trust);
   // Never in the clear, whatever was given.
-  const front =
+  const front: [string, string][] =
     tls && pass !== undefined
-      ? { "CF-Access-Client-Id": pass.id, "CF-Access-Client-Secret": pass.secret }
-      : {};
+      ? [
+          ["CF-Access-Client-Id", pass.id],
+          ["CF-Access-Client-Secret", pass.secret],
+        ]
+      : [];
 
   const call = (method: "PUT" | "DELETE", body?: string, give?: AbortSignal) =>
     new Promise<Answer | undefined>((resolve) => {
@@ -66,14 +69,14 @@ export function relayClient(
         method,
         path: "/v1/state",
         signal: give === undefined ? timeout : AbortSignal.any([give, timeout]),
-        headers: {
-          Authorization: `Bearer ${key}`,
-          ...front,
-          ...(body === undefined
-            ? {}
-            : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }),
-        },
       });
+      // Set afterwards: `NODE_DEBUG=https` writes out whatever a request is made with.
+      sent.setHeader("Authorization", `Bearer ${key}`);
+      for (const [name, value] of front) sent.setHeader(name, value);
+      if (body !== undefined) {
+        sent.setHeader("Content-Type", "application/json");
+        sent.setHeader("Content-Length", Buffer.byteLength(body));
+      }
       sent.on("response", (response) => {
         const retryAfter = response.headers["retry-after"];
         resolve({

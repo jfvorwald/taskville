@@ -123,7 +123,7 @@ Cloudflare Access service token) in one: `tvw_<43>,<client id>,<client secret>`,
 and not repeated. With a pass, each request also carries `CF-Access-Client-Id` and
 `CF-Access-Client-Secret`. A line with a pass is for a relay over `https` only: with a relay on
 this computer `watch on` refuses it, stores nothing that was just typed and sends nothing. Key and
-pass appear in no output, log, error or state file.
+pass appear in no output, log, error or state file, also not with `NODE_DEBUG` set.
 
 The edge in front of a hosted relay turns a rig without a good pass away with 403 or a redirect to
 its sign-in page. From a relay elsewhere either is reported as the relay's front having refused

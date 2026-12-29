@@ -2,9 +2,12 @@
 // certificate and name are checked, and nothing switches that off. Every server here is on this
 // computer and every certificate is made here.
 
+import { spawn } from "node:child_process";
 import { request } from "node:https";
 import { isIP } from "node:net";
+import { join } from "node:path";
 import tls from "node:tls";
+import { pathToFileURL } from "node:url";
 import { watchStateSchema } from "@taskville/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type RelayAddress, relayAddress } from "../../src/watch/address.ts";
@@ -165,6 +168,35 @@ describe("a request to a relay elsewhere", { timeout: 30_000 }, () => {
       expect(headers.authorization).toBe(`Bearer ${key}`);
     }
     expect(running.received).toHaveLength(2);
+  });
+
+  it("shows neither key nor pass where Node's own debugging is switched on", async () => {
+    const running = await relay();
+    const client = pathToFileURL(join(import.meta.dirname, "../../src/watch/relay.ts")).href;
+    // In a process of its own: Node reads the switch when it starts.
+    const script = `
+      const { relayClient } = await import(${JSON.stringify(client)});
+      const lookup = (_name, options, done) => options.all
+        ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4);
+      const address = { host: ${JSON.stringify(RELAY_NAME)}, port: ${running.port}, tls: true };
+      const trust = { ca: ${JSON.stringify(running.trust.ca)}, lookup };
+      const answer = await relayClient(address, ${JSON.stringify(rig)}, trust).put("{}");
+      process.exit(answer?.status === 204 ? 0 : 1);`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      env: { PATH: process.env.PATH, NODE_DEBUG: "http*,https,tls,net,stream" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    cleanup.push(() => child.kill());
+    let said = "";
+    for (const output of [child.stdout, child.stderr]) {
+      output.on("data", (chunk: Buffer) => {
+        said += chunk.toString();
+      });
+    }
+    expect(await new Promise((resolve) => child.on("close", resolve)), said).toBe(0);
+    // The switch was on: Node told of the connection, with the relay's name.
+    expect(said).toMatch(/createConnection/);
+    for (const secret of [key, pass.id, pass.secret]) expect(said).not.toContain(secret);
   });
 
   it.each([301, 302, 307, 308])("follows no %i redirect", async (status) => {
