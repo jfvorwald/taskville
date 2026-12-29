@@ -33,6 +33,7 @@ import {
   prove,
   record,
   serve,
+  shutOthersOut,
   startAgain,
   startApp,
   startFromTerminal,
@@ -53,7 +54,7 @@ async function expectCodeNowhere(app: App, code: string, dirs: string[]): Promis
   expect(titles.filter((title) => title.includes(code))).toEqual([]);
   expect(app.output()).not.toContain(code);
   expect(processList()).not.toContain(code);
-  expect(filesHolding(code, ...dirs)).toEqual([]);
+  expect(filesHolding(code, dirs, true)).toEqual([]);
 }
 
 const codeIn = (urls: string[]) => urls.map((url) => /#pair=([\w-]+)/.exec(url)?.[1]).find(Boolean);
@@ -142,6 +143,8 @@ describe("with no engine running", () => {
     expect(Date.now() - quitting).toBeLessThan(4000);
     await until("the engine to end", async () => !(await answering(origin)));
     expect(record(home)).toBeUndefined();
+    // And nothing that was written as they ran or as they ended holds the code.
+    expect(filesHolding(code, [home, profile])).toEqual([]);
     // Nothing but this computer was asked for anything: no dictionary, no other host.
     const hosts = [...readFileSync(netLog, "utf8").matchAll(/"url":"[a-z]+:\/\/([^/:"]+)/g)];
     expect([...new Set(hosts.map((found) => found[1]))]).toEqual(["127.0.0.1"]);
@@ -158,7 +161,6 @@ describe("with no engine running", () => {
     expect(() => process.kill(engine, 0)).toThrow();
   });
 
-  // A terminal's Ctrl-C is a signal to a process group, and the test's stand-in is a shell script.
   it("ends cleanly on Ctrl-C in the terminal it was started from", async () => {
     const home = folder("home");
     const port = await freePort();
@@ -166,9 +168,10 @@ describe("with no engine running", () => {
     // Not one of the app's options: it does not get to Chromium this way.
     const terminal = startFromTerminal({ home, port, profile }, ["--remote-debugging-port=0"]);
     await until("the app to pair", () => pairings(home) === 1);
-    const electron = processList()
-      .split("\n")
-      .filter((line) => line.includes(profile));
+    // On Windows the app is told its profile after its start, and is found by its home.
+    const its = (line: string) =>
+      WINDOWS ? line.includes("electron.exe") && line.includes(home) : line.includes(profile);
+    const electron = processList().split("\n").filter(its);
     expect(electron.join("\n")).toContain("--home");
     expect(electron.join("\n")).not.toContain("remote-debugging");
     await new Promise((done) => setTimeout(done, 1000));
@@ -282,6 +285,8 @@ describe("with an engine that is running", () => {
 
     await app.close();
     expect(await answering(engine.origin)).toBe(true);
+
+    expect(filesHolding(code, [profile])).toEqual([]);
 
     // A restart of the app: still paired.
     const again = await startApp(launch);
@@ -1959,7 +1964,7 @@ describe("a refused link to an address that the home names", () => {
     ],
     ["gives no answer", "silent", () => ({}), /does not answer/],
     // Such a home is not read, so nobody can say that it does not name the address.
-    ["is recorded in a home others can write", "stranger", () => ({}), /writable/, 0o775],
+    ["is recorded in a home others can write", "stranger", () => ({}), OPEN_TO_OTHERS, 0o775],
   ] as const)(
     "leaves nothing of the earlier link: an engine that %s",
     async (_w, who, more, said, mode: number = 0o700) => {
@@ -1980,13 +1985,13 @@ describe("a refused link to an address that the home names", () => {
       const ask = await second.ownPage("ask");
       const close = who === "silent" ? await silent(port) : (await stranger(port)).close;
       writeRecord(home, engine.origin, more());
-      chmodSync(home, mode);
+      if (mode !== 0o700) letOthersRead(home, mode);
       await pasteLink(second, `${engine.origin}/#pair=abc`);
       await expect
         .poll(() => ask.getByRole("alert").textContent(), { timeout: 15_000 })
         .toMatch(said);
       await second.close();
-      chmodSync(home, 0o700);
+      if (mode !== 0o700) shutOthersOut(home);
       rmSync(join(home, "engine.json"));
       await close();
 
