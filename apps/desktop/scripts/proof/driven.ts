@@ -9,6 +9,7 @@ import {
   argsFor,
   end,
   freePort,
+  groups,
   type Layout,
   locks,
   ok,
@@ -46,6 +47,8 @@ async function open(build: Layout, who: Person, port: number) {
     // Without this Playwright starts Electron on Linux with `--no-sandbox`.
     chromiumSandbox: true,
   });
+  // Playwright starts it in a process group of its own.
+  groups.add(app.process().pid as number);
   return app;
 }
 
@@ -98,9 +101,10 @@ async function quitApp(app: ElectronApplication): Promise<void> {
   await exited;
 }
 
-async function quit(app: ElectronApplication, who: Person): Promise<void> {
+async function quit(app: ElectronApplication, build: Layout, who: Person): Promise<void> {
+  const group = app.process().pid;
   await quitApp(app);
-  await until("no process of the app", () => processes(who.dir).length === 0, 20_000);
+  await until("no process of the app", () => processes(build.root, group).length === 0, 20_000);
   ok("quitting left no process of the app, its engine or its hooks", true);
   ok(`and no record or lock (${locks(who).join(", ") || "none"})`, locks(who).length === 0);
 }
@@ -356,7 +360,7 @@ export async function driven(
     say(`    Codex's forwarder printed: ${printed}`);
     ok("that is Deny", JSON.parse(printed).hookSpecificOutput.decision.behavior === "deny");
 
-    await quit(app, who);
+    await quit(app, build, who);
   } catch (error) {
     // What the window showed when a step failed.
     for (const page of app.windows()) await pictures(page, "failure").catch(() => {});
@@ -449,7 +453,7 @@ export async function homes(build: Layout, work: string, fromBuild: Person): Pro
       again.includes("already running") && record(who.home)?.pid === pid,
     );
   } finally {
-    await end(own, who.dir);
+    await end(own, build.root);
   }
   writeFileSync(join(who.dir, "done"), "");
 }

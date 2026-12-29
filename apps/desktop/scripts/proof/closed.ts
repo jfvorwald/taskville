@@ -54,10 +54,14 @@ export async function startAndQuit(build: Layout, work: string): Promise<void> {
     // What a session end or a shutdown sends.
     app.child.kill("SIGTERM");
     await until("the app to leave", () => app.code() !== undefined);
-    await until("no process of the app", () => processes(who.dir).length === 0, 20_000);
+    await until(
+      "no process of the app",
+      () => processes(build.root, app.child.pid).length === 0,
+      20_000,
+    );
     ok(`asked to end, it leaves no process, record or lock`, locks(who).length === 0);
   } finally {
-    await end(app, who.dir);
+    await end(app, build.root);
   }
 }
 
@@ -114,6 +118,9 @@ export async function closed(build: Layout, work: string): Promise<void> {
     ok("  with the RunAsNode fuse on, the script runs", true);
   });
 
+  // Past the start script, which takes some variables away before the program starts.
+  const past = (on: Layout): Layout => ({ ...on, start: on.program });
+
   // NODE_OPTIONS: a packaged Electron takes few of them in any case; this is one it takes.
   const bigHeader = { NODE_OPTIONS: "--max-http-header-size=200000" };
   const status = (url: string) =>
@@ -126,21 +133,41 @@ export async function closed(build: Layout, work: string): Promise<void> {
       asked.on("error", fail);
       asked.end();
     });
-  await inCase(build, [], bigHeader, async (app, who) => {
+  await inCase(past(build), [], bigHeader, async (app, who) => {
     await running(app, who);
     const got = await status(record(who.home)?.url as string);
     ok(`NODE_OPTIONS does not reach the engine (a 40 KB header: ${got})`, got === 431);
   });
-  await inCase(takesOptions, [], bigHeader, async (app, who) => {
+  await inCase(past(takesOptions), [], bigHeader, async (app, who) => {
     await running(app, who);
     const got = await status(record(who.home)?.url as string);
     ok(`  with the NODE_OPTIONS fuse on, it does (${got})`, got !== 431);
   });
-  await inCase(keepsAll, [], bigHeader, async (app, who) => {
+  await inCase(past(keepsAll), [], bigHeader, async (app, who) => {
     await running(app, who);
     const got = await status(record(who.home)?.url as string);
     ok(`  and without the app's own removal, the fuse alone keeps it out (${got})`, got === 431);
   });
+
+  // Electron's own Node reads NODE_COMPILE_CACHE, a folder of compiled code, before the first line
+  // of the app, and no fuse covers it. Only the start script, which Linux alone has, comes first.
+  if (build.program !== build.start) {
+    for (const [on, made] of [
+      [build, false],
+      [past(build), true],
+    ] as const) {
+      const cache = join(work, `compile-cache-${cases}`);
+      await inCase(on, [], { NODE_COMPILE_CACHE: cache }, async (app, who) => {
+        await running(app, who);
+        ok(
+          made
+            ? "  started past the script, the program's Node writes into that folder"
+            : "NODE_COMPILE_CACHE: through the start script nothing reads or makes that folder",
+          existsSync(cache) === made,
+        );
+      });
+    }
+  }
 
   // --inspect and --remote-debugging-port on the command line.
   const refusedAndSilent = async (flag: string, port: number) => {

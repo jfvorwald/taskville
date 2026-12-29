@@ -21,7 +21,9 @@ import { decodePng, encodePng, resize } from "./pack/png.ts";
 import { closed, startAndQuit } from "./proof/closed.ts";
 import { driven, homes } from "./proof/driven.ts";
 import {
+  groups,
   helperForEveryCopy,
+  kill,
   layoutOf,
   MAC,
   ok,
@@ -84,9 +86,26 @@ function sandbox(root: string): void {
   const setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
   if (MAC || !existsSync(setting) || readFileSync(setting, "utf8").trim() !== "1") return;
   part("This system lets no ordinary program make a sandbox");
-  const refused = spawnSync(join(root, "Taskville"), [], { encoding: "utf8", timeout: 20_000 });
+  // With no display and no message bus there is no dialog for it to wait at.
+  const quiet = { ...process.env };
+  for (const name of [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+  ]) {
+    delete quiet[name];
+  }
+  const refused = spawnSync(join(root, "Taskville"), [], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: quiet,
+  });
   say(`    started as unpacked, Taskville says: ${refused.stderr.trim()}`);
-  ok("and does not start", refused.status === 1);
+  ok(
+    "and does not start, naming the commands to run once",
+    refused.status === 1 && refused.stderr.includes("run once in a terminal: sudo chown root:root"),
+  );
   if (values["sandbox-helper-with-sudo"] !== true) {
     throw new Error("Run those two commands on the helper, or pass --sandbox-helper-with-sudo");
   }
@@ -158,12 +177,9 @@ async function main(): Promise<void> {
     await closed(build, work);
     part("Done");
   } finally {
-    for (const pid of processes(work)) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Gone already.
-      }
+    // What runs out of the folder, and what a step that failed left in a group of ours.
+    for (const group of [undefined, ...groups]) {
+      for (const pid of processes(work, group)) kill(pid);
     }
     if (values.keep === true) say(`kept: ${work}`);
     else rmSync(work, { recursive: true, force: true });

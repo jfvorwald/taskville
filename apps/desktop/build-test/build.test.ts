@@ -91,6 +91,7 @@ it("takes the licenses of what is inside with it", () => {
   ).toHaveLength(1);
 });
 
-it("lets neither group nor others change anything", () => {
+// Windows has no such bits: what keeps others out there comes with the Windows build.
+it.runIf(process.platform !== "win32")("lets neither group nor others change anything", () => {
   expect(manifest.files.filter((entry) => (entry.mode ?? 0) & 0o022)).toEqual([]);
 });

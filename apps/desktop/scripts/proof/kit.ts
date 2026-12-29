@@ -67,6 +67,8 @@ export interface Layout {
   root: string;
   /** What a person starts. */
   start: string;
+  /** The program that it starts: on Linux the start script is not that program. */
+  program: string;
   /** The file that holds the fuses. */
   fused: string;
   app: string;
@@ -78,6 +80,7 @@ export function layoutOf(root: string): Layout {
     return {
       root,
       start: join(root, "Taskville"),
+      program: join(root, "taskville-bin"),
       fused: join(root, "taskville-bin"),
       app: join(root, "resources/app"),
       node: join(root, "resources/node/bin/node"),
@@ -87,6 +90,7 @@ export function layoutOf(root: string): Layout {
   return {
     root,
     start: join(contents, "MacOS/Taskville"),
+    program: join(contents, "MacOS/Taskville"),
     fused: join(contents, "Frameworks/Electron Framework.framework/Versions/A/Electron Framework"),
     app: join(contents, "Resources/app"),
     node: join(contents, "Resources/node/bin/node"),
@@ -186,6 +190,7 @@ export interface Started {
 /** Starts a program in a process group of its own, and keeps what it prints. */
 export function start(program: string, args: string[], env: Record<string, string>): Started {
   const child = spawn(program, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  if (child.pid !== undefined) groups.add(child.pid);
   let said = "";
   let code: number | string | undefined;
   child.stdout.on("data", (chunk) => {
@@ -200,28 +205,47 @@ export function start(program: string, args: string[], env: Record<string, strin
   return { child, said: () => said, code: () => code };
 }
 
-/** Every process that runs a program under `folder` or names it. */
-export function processes(folder: string): number[] {
-  const listed = execFileSync("ps", ["-axo", "pid=,args="], {
+/** The process groups this proof started, each by its leader's process. */
+export const groups = new Set<number>();
+
+/**
+ * The processes that are ours to end: those that run a program under `folder`, and those of the
+ * process group `group`, which we started. One that only names the folder, such as somebody's
+ * reading of a log in it, is not ours.
+ */
+export function processes(folder: string, group?: number): number[] {
+  const under = `${folder}/`;
+  const listed = execFileSync("ps", ["-axww", "-o", "pid=,pgid=,comm="], {
     encoding: "utf8",
     maxBuffer: 1 << 26,
   });
-  const found = new Set<number>();
+  const found: number[] = [];
   for (const line of listed.split("\n")) {
-    const [, pid, args] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
-    if (pid !== undefined && args?.includes(folder)) found.add(Number(pid));
-  }
-  if (!MAC) {
-    for (const name of readdirSync("/proc").filter((entry) => /^\d+$/.test(entry))) {
-      try {
-        if (readlinkSync(`/proc/${name}/exe`).startsWith(folder)) found.add(Number(name));
-      } catch {
-        // Gone, or another user's.
-      }
+    const [, pid, pgid, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
+    if (pid === undefined || Number(pid) === process.pid) continue;
+    // Linux cuts `comm` short, and macOS gives the program's whole path there.
+    if (Number(pgid) === group || (MAC ? command : exe(pid))?.startsWith(under)) {
+      found.push(Number(pid));
     }
   }
-  found.delete(process.pid);
-  return [...found];
+  return found;
+}
+
+function exe(pid: string): string | undefined {
+  try {
+    return readlinkSync(`/proc/${pid}/exe`);
+  } catch {
+    // Gone, or not ours to look at: the sandbox's helper is root's, and is in our group.
+    return undefined;
+  }
+}
+
+export function kill(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Gone already.
+  }
 }
 
 /** The program that a process runs. */
@@ -232,16 +256,9 @@ export const programOf = (pid: number): string =>
 
 /** Ends whatever a case left, so that it cannot answer for the next one. */
 export async function end(started: Started, folder: string): Promise<void> {
-  const kill = (pid: number) => {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Gone already.
-    }
-  };
-  if (started.child.pid !== undefined) kill(-started.child.pid);
+  const group = started.child.pid;
   await until("the processes to be gone", () => {
-    const left = processes(folder);
+    const left = processes(folder, group);
     for (const pid of left) kill(pid);
     return left.length === 0;
   });

@@ -5,7 +5,7 @@
 import { join } from "node:path";
 
 /** Each names code that a plain Node loads. `APPIMAGE` is another program's: we are none. */
-const DROPPED = [
+export const DROPPED = [
   "NODE_OPTIONS",
   "NODE_PATH",
   "NODE_COMPILE_CACHE",
