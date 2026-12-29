@@ -1022,6 +1022,69 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(asides(home)).toEqual([]);
   });
 
+  it("does not say that sharing is off where the way to the home fails as it is looked at anew", async () => {
+    const { on, home } = await matched();
+    const release = await acquireLock(home, { file: "watch-keep.lock" });
+    const command = on.win(["off"], {}, home);
+    await vi.waitFor(() => expect(existsSync(on.record(home))).toBe(false), WAIT);
+    await sleep(300);
+    expect(command.code()).toBeUndefined();
+    on.scheduler.tasks.clear();
+    on.left(home);
+    // Another account may put another folder where the home is: that lock then proves nothing.
+    on.open.add(on.at.user.path);
+    release();
+
+    expect(await command.done).toBe(5);
+    expect(command.said.out).not.toContain("Sharing is off");
+    expect(command.said.err).toContain("Taskville cannot confirm that sharing stopped");
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(asides(home)).toEqual([]);
+  });
+
+  it("has the task named where it cannot be read and the file is gone", async () => {
+    const { on, home, name } = await matched();
+    writeFileSync(on.record(home), "{ not a record", { mode: 0o600 });
+    rmSync(join(home, "watch-task.xml"));
+
+    const said = await off(on, home);
+
+    expect(said.code, said.err).toBe(0);
+    expect(said.out).toContain("see that it is yours");
+    expect(said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F`);
+    expect(on.scheduler.tasks.size).toBe(1);
+
+    // With no record at all the scheduler is not asked: it takes seconds.
+    on.scheduler.silent = true;
+    expect((await off(on, home)).out).toBe("Sharing is already off.\n");
+  });
+
+  it.each([
+    ["leaves a changed task and its file", true],
+    ["removes the task that was written and its file", false],
+  ])("%s where only the lock cannot go", async (_, changed) => {
+    const { on, home, name } = await matched();
+    if (changed) {
+      const task = on.scheduler.tasks.get(name) as Registered;
+      on.scheduler.tasks.set(name, { ...task, arguments: '"-e" "1"' });
+    }
+    // A folder of its name is no lock, and is not removed.
+    mkdirSync(join(home, "watch.lock", "full"), { recursive: true });
+    const file = join(home, "watch-task.xml");
+
+    const said = await off(on, home);
+
+    expect(said.code).toBe(5);
+    expect(said.err).toContain("watch.lock cannot be removed");
+    expect(on.scheduler.tasks.size).toBe(changed ? 1 : 0);
+    expect(existsSync(file)).toBe(changed);
+    const byHand = [`/Delete /TN ${name} /F`, file];
+    for (const each of byHand) {
+      if (changed) expect(said.err.split("Also by hand:")[1]).toContain(each);
+      else expect(said.err).not.toContain(each);
+    }
+  });
+
   it("counts for nothing where the one written while `off` waits cannot be read", async () => {
     const { on, home, name } = await matched();
     const release = await acquireLock(home, { file: "watch-keep.lock" });
