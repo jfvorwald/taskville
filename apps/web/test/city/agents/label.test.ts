@@ -13,6 +13,11 @@ function view(over: Partial<AgentView> = {}): AgentView {
 }
 
 describe("agentLabel", () => {
+  it("says an uncertain wait as a possible one", () => {
+    const attention = { level: "needs_you", heuristic: false, waitUncertain: true } as const;
+    expect(agentLabel(view({ attention })).status).toBe("Possibly needs you");
+  });
+
   it("shows the display name and the activity", () => {
     expect(agentLabel(view({ displayName: "Ada", activity: "implementing" }))).toEqual({
       name: "Ada",

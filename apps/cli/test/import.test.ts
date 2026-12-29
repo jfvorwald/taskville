@@ -281,7 +281,8 @@ describe("taskville import: engine errors", () => {
     expect(result.code).not.toBe(0);
     expect(posts()).toHaveLength(1);
     expect(result.stderr).not.toContain("Unknown command");
-    expect(result.stderr).toMatch(new RegExp(`${rootAlpha}|project add|--root`));
+    expect(result.stderr).toContain(`does not take ${rootAlpha} for a root of the project`);
+    expect(result.stderr).toContain("taskville project list");
   });
 
   it("import_running says an import is already running", async () => {

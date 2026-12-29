@@ -1,6 +1,6 @@
 {
   "projectId": "demo",
-  "reducerVersion": 31,
+  "reducerVersion": 33,
   "head": 13,
   "agents": {
     "agent-a": {

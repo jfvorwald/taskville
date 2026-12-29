@@ -266,22 +266,16 @@ describe("until when a project was last known to be up to date", () => {
     expect(known(store)).toEqual([undefined, undefined]);
   });
 
-  it("is no later than the engine was last heard, once it goes silent", () => {
+  // M11.58 (#789): the cards counted on until the loss was noticed, and a wait never runs back.
+  it("is when the loss was noticed, however long before it the engine was last heard", () => {
     let clock = NOW;
     const { store } = twoProjects(() => clock);
     clock = NOW + 10_000;
     store.getState().setProjectConnection("pa", "stale");
     clock = NOW + 60_000;
-    for (const id of ["pa", "pb"]) {
-      store.getState().setProjectConnection(id, "stale", undefined, NOW + 30_000);
-    }
+    for (const id of ["pa", "pb"]) store.getState().setProjectConnection(id, "stale");
     // The one that was behind already keeps its earlier time.
-    expect(known(store)).toEqual([NOW + 10_000, NOW + 30_000]);
-    // Fallen behind after the last word, it is known only to that word.
-    store.getState().setProjectConnection("pa", "live");
-    store.getState().setProjectConnection("pa", "stale");
-    store.getState().setProjectConnection("pa", "stale", undefined, NOW + 30_000);
-    expect(known(store)).toEqual([NOW + 30_000, NOW + 30_000]);
+    expect(known(store)).toEqual([NOW + 10_000, NOW + 60_000]);
   });
 });
 

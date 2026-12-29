@@ -20,8 +20,11 @@ jobs:
       matrix:
         include:
           - { name: Linux, os: ubuntu-latest, run: pnpm check }
-          - { name: macOS, os: macos-latest, run: pnpm check }
-          # In parts, side by side: Windows takes three times as long to start a program.
+          # Macs with an Intel chip: one of Apple's can be waited for in vain (M13.19). Those check
+          # main, below. In parts, side by side, as for Windows, which is slow to start a program.
+          - { name: macOS 1, os: macos-15-intel, run: pnpm exec vitest run --shard=1/3 }
+          - { name: macOS 2, os: macos-15-intel, run: pnpm exec vitest run --shard=2/3 }
+          - { name: macOS 3, os: macos-15-intel, run: pnpm exec vitest run --shard=3/3 }
           - { name: Windows 1, os: windows-latest, run: pnpm exec vitest run --shard=1/3 }
           - { name: Windows 2, os: windows-latest, run: pnpm exec vitest run --shard=2/3 }
           - { name: Windows 3, os: windows-latest, run: pnpm exec vitest run --shard=3/3 }
@@ -127,7 +130,7 @@ jobs:
       # One system's failure must not hide what the others say.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15-intel]
         include:
           # Windows takes longer at each test: its files are run in two jobs.
           - { os: windows-latest, files: app.test }
@@ -170,3 +173,32 @@ jobs:
           sudo chmod 4755 "$(dirname "$electron")/chrome-sandbox"
       # A tray needs a screen, which the Linux runner lacks: a virtual one, from the image's own xvfb.
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} pnpm test:desktop ${{ matrix.files }}
+
+  # What was merged, on a Mac with Apple's chip. GitHub gives up on one after 15 minutes in the
+  # queue, so no pull request waits for it.
+  apple:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [pnpm check, pnpm test:desktop]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.8.2
+          cache: pnpm
+      - name: Use a Node that only this account can change
+        run: |
+          umask 022
+          mkdir "$HOME/node-private"
+          cp "$(command -v node)" "$HOME/node-private/node"
+          chmod 755 "$HOME/node-private/node"
+          echo "$HOME/node-private" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: ${{ matrix.run }}

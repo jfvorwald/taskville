@@ -1,7 +1,19 @@
-import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  checkHookRuntime,
   checkShim,
   installShim,
   parentDirProblem,
@@ -9,6 +21,7 @@ import {
   programProblem,
   type StatLike,
 } from "../../src/commands/install-files.ts";
+import { homeProblem } from "../../src/watch/keep/service.ts";
 import { guardRealSettings, mode, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
 
 // M2.23 (#212, M2.11 F3): the installer applies the engine's rule to the Taskville home and its
@@ -33,8 +46,8 @@ const stat = (
 
 describe("privateDirProblem (injected stat)", () => {
   it("accepts a directory we own with no group or other write", () => {
-    expect(privateDirProblem("/h", stat({ mode: 0o40700 }), 1000)).toBeUndefined();
-    expect(privateDirProblem("/h", stat({ mode: 0o40755 }), 1000)).toBeUndefined();
+    expect(privateDirProblem("/h", stat({ mode: 0o40700 }), 1000, {})).toBeUndefined();
+    expect(privateDirProblem("/h", stat({ mode: 0o40755 }), 1000, {})).toBeUndefined();
   });
 
   it("refuses a directory another uid owns", () => {
@@ -53,7 +66,7 @@ describe("privateDirProblem (injected stat)", () => {
   });
 
   it("skips the owner check where there is no uid (Windows)", () => {
-    expect(privateDirProblem("/h", stat({ uid: 7 }), undefined)).toBeUndefined();
+    expect(privateDirProblem("/h", stat({ uid: 7 }), undefined, {})).toBeUndefined();
   });
 });
 
@@ -304,5 +317,138 @@ describe.skipIf(WINDOWS)("programProblem", () => {
     writeFileSync(file, "", { mode: 0o700 });
     expect(programProblem(file)).toMatch(/is writable by other accounts/);
     expect(programProblem("run")).toMatch(/not a full path/);
+  });
+});
+
+// M13.15 (#773): on a Mac an access list opens what the mode does not. A view with `acl` reads it,
+// as the real one does there; the rule for what it says is the engine's (test/config/mac-lists).
+describe.skipIf(WINDOWS)("a Mac's access list", () => {
+  /** What `ls -lde` prints of `path`: `nobody` may write it where it is one of `open`. */
+  const acl =
+    (open: string[], who = "user:nobody", asked: string[] = [], right = "write") =>
+    (path: string) => {
+      asked.push(path);
+      const entry = open.includes(path) ? ` 0: ${who} allow ${right}\n` : "";
+      return `drwxr-xr-x+ 2 me  staff  64 Dec 29 09:00 ${path}\n${entry}`;
+    };
+  /** Every folder is closed by its mode, so only the list can open one. */
+  const closed = (read: (path: string) => string) => ({
+    // Root's, which every account trusts.
+    lstat: () => stat({ uid: 0, mode: 0o40755 }),
+    readlink: () => "",
+    acl: read,
+  });
+
+  it("opens a private folder whose mode is closed", () => {
+    expect(privateDirProblem("/h", stat(), 1000, { acl: acl(["/h"]) })).toContain(
+      "run chmod -N /h first",
+    );
+    expect(privateDirProblem("/h", stat(), 1000, { acl: acl([]) })).toBeUndefined();
+  });
+
+  it("opens a folder above, each asked once", () => {
+    const asked: string[] = [];
+    expect(parentDirProblem("/a/b/c", closed(acl([], "", asked)), 1000)).toBeUndefined();
+    expect(asked).toEqual(["/", "/a", "/a/b"]);
+    for (const open of ["/", "/a", "/a/b"]) {
+      expect(parentDirProblem("/a/b/c", closed(acl([open])), 1000)).toContain(
+        `run chmod -N ${open} first`,
+      );
+    }
+  });
+
+  // A sticky folder keeps others from a name that is taken; an entry of its list is another thing.
+  it("opens a sticky folder too", () => {
+    const view = { ...closed(acl(["/t"])), lstat: () => stat({ mode: 0o41777 }) };
+    expect(parentDirProblem("/t/x", view, 1000)).toContain("run chmod -N /t first");
+  });
+
+  it("lets the administrators' group in only where it is named", () => {
+    const view = closed(acl(["/a"], "group:admin"));
+    expect(parentDirProblem("/a/x", view, 1000, false, { admins: 80 })).toBeUndefined();
+    expect(parentDirProblem("/a/x", view, 1000, false)).toContain("group:admin");
+  });
+
+  it("opens a program, and a folder above it", () => {
+    const node = realpathSync(process.execPath);
+    for (const open of [node, dirname(node)]) {
+      expect(programProblem(process.execPath, { view: closed(acl([open])) })).toContain(
+        `chmod -N ${open} `,
+      );
+    }
+    expect(programProblem(process.execPath, { view: closed(acl([])) })).toBeUndefined();
+  });
+
+  // The installer says of an unsafe Node only that it is one; a list, which no listing shows,
+  // it names with its command.
+  it("has the installer name the list on the way to its Node", () => {
+    const node = realpathSync(process.execPath);
+    const view = closed(acl([dirname(node)]));
+    expect(() => checkHookRuntime(process.execPath, view)).toThrow(
+      /privately installed Node\. .*run chmod -N /,
+    );
+    expect(() => checkHookRuntime(process.execPath, closed(acl([])))).not.toThrow();
+  });
+
+  const real = (read: (path: string) => string) => ({
+    lstat: (path: string) => lstatSync(path, { throwIfNoEntry: false }),
+    readlink: (path: string) => readlinkSync(path),
+    acl: read,
+  });
+
+  it("opens the Taskville home for the installer and for `watch on --keep`", () => {
+    sb = sandbox();
+    mkdirSync(sb.tv, { mode: 0o700 });
+    const view = real(acl([sb.tv]));
+    expect(() => checkShim(sb.tv, "s.sh", "#!/bin/sh\n", view)).toThrow(`chmod -N ${sb.tv} `);
+    expect(homeProblem(sb.tv, view)).toContain(`chmod -N ${sb.tv} `);
+    expect(homeProblem(sb.tv, real(acl([])))).toBeUndefined();
+  });
+
+  it("has a shim that others may write copied anew", () => {
+    sb = sandbox();
+    mkdirSync(dirname(sb.shim), { recursive: true, mode: 0o700 });
+    writeFileSync(sb.shim, "#!/bin/sh\n");
+    chmodSync(sb.shim, 0o755);
+    const name = basename(sb.shim);
+    expect(checkShim(sb.tv, name, "#!/bin/sh\n", real(acl([]))).changes).toBe(false);
+    expect(checkShim(sb.tv, name, "#!/bin/sh\n", real(acl([sb.shim]))).changes).toBe(true);
+  });
+
+  const reads = (open: string[]) => acl(open, "user:nobody", [], "read");
+
+  // The home is nobody else's business. Above it, and what is started, only what changes counts.
+  it("shuts the home to an account that may only read, and nothing above or beside it", () => {
+    expect(privateDirProblem("/h", stat(), 1000, { acl: reads(["/h"]) })).toContain(
+      "lets user:nobody into it",
+    );
+    expect(parentDirProblem("/a/b/c", closed(reads(["/", "/a", "/a/b"])), 1000)).toBeUndefined();
+    const node = realpathSync(process.execPath);
+    const view = closed(reads([node, dirname(node)]));
+    expect(programProblem(process.execPath, { view })).toBeUndefined();
+  });
+
+  it("shuts it for the installer and for `watch on --keep`, not the hooks or the shim", () => {
+    sb = sandbox();
+    mkdirSync(dirname(sb.shim), { recursive: true, mode: 0o700 });
+    writeFileSync(sb.shim, "#!/bin/sh\n");
+    chmodSync(sb.shim, 0o755);
+    const name = basename(sb.shim);
+    const inside = real(reads([dirname(sb.shim), sb.shim]));
+    expect(checkShim(sb.tv, name, "#!/bin/sh\n", inside).changes).toBe(false);
+    const view = real(reads([sb.tv]));
+    expect(() => checkShim(sb.tv, name, "#!/bin/sh\n", view)).toThrow("lets user:nobody into it");
+    expect(homeProblem(sb.tv, view)).toContain("lets user:nobody into it");
+  });
+
+  it("puts nothing into a home that it makes where that is handed a list that lets others in", () => {
+    sb = sandbox();
+    const home = join(sb.root, "handed", "home");
+    const view = real(reads([home]));
+    const why = `${home} has an access list that lets user:nobody into it; run chmod -N ${home} first`;
+    expect(() => installShim(home, "s.sh", "#!/bin/sh\n", view)).toThrow(why);
+    expect(readdirSync(home)).toEqual([]);
+    installShim(home, "s.sh", "#!/bin/sh\n", real(acl([])));
+    expect(readdirSync(join(home, "hooks"))).toEqual(["s.sh"]);
   });
 });

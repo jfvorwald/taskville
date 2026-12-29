@@ -103,6 +103,7 @@ export function applySessionStarted(
             ...omit(existing, [
               "endedAt",
               ...(isNewer(existing.lastLiveWorkAt) ? [] : (["lastLiveWorkAt"] as const)),
+              ...(isNewer(existing.livePromptAt) ? [] : (["livePromptAt"] as const)),
               // The earlier run's prompt says nothing about this one.
               ...(isNewer(existing.promptAt) ? [] : (["promptLine"] as const)),
             ]),
@@ -227,7 +228,19 @@ export const hasOtherOpenSession = (
 const LIVE_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "codex"]);
 
 /** Records a live start of work in the agent's own session (`Session.lastLiveWorkAt`). */
-export function markLiveWork(s: EntitiesState, e: DomainEvent, agentId: string): EntitiesState {
+export const markLiveWork = (s: EntitiesState, e: DomainEvent, agentId: string): EntitiesState =>
+  markLive(s, e, agentId, "lastLiveWorkAt");
+
+/** Records a prompt reported live in the agent's own session (`Session.livePromptAt`). */
+export const markLivePrompt = (s: EntitiesState, e: DomainEvent, agentId: string): EntitiesState =>
+  markLive(s, e, agentId, "livePromptAt");
+
+function markLive(
+  s: EntitiesState,
+  e: DomainEvent,
+  agentId: string,
+  key: "lastLiveWorkAt" | "livePromptAt",
+): EntitiesState {
   if (e.late || e.provenance !== "live" || !LIVE_RUNTIMES.has(e.sourceId)) return s;
   if (e.sessionId === undefined) return s;
   // A tool can be reported before the session's own start.
@@ -236,13 +249,11 @@ export function markLiveWork(s: EntitiesState, e: DomainEvent, agentId: string):
   if (session === undefined) return s;
   const turnAt = session.lastTurnEventAt;
   if (turnAt !== undefined && compareTimestamps(e.occurredAt, turnAt) < 0) return s;
-  const lastLiveWorkAt =
-    session.lastLiveWorkAt === undefined
-      ? e.occurredAt
-      : laterTimestamp(session.lastLiveWorkAt, e.occurredAt);
+  const before = session[key];
+  const at = before === undefined ? e.occurredAt : laterTimestamp(before, e.occurredAt);
   return {
     ...ensured,
-    sessions: put(ensured.sessions, session.id, { ...session, lastLiveWorkAt }),
+    sessions: put(ensured.sessions, session.id, { ...session, [key]: at }),
   };
 }
 

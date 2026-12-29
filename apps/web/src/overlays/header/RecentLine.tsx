@@ -29,6 +29,13 @@ import { type PaintedChange, paceChange } from "./pace.ts";
 const TICK_MS = 1000;
 /** The design's words for a record that holds nothing, and for one that cannot be read. */
 const NOTHING = "No recent changes";
+
+/** What to do first where nobody is in the city, with the commands the list of agents names. */
+const FIRST = (
+  <>
+    No agents yet. Run <code>taskville demo</code>, or <code>taskville init</code> in a project.
+  </>
+);
 const UNREAD = "Recent activity unavailable";
 
 export interface RecentLineProps {
@@ -263,11 +270,20 @@ function Line(props: RecentLineProps) {
       : unread.length === source.length
         ? UNREAD
         : `${UNREAD} for ${unreadNames}`;
+  // Nobody yet, anywhere in view, where the page is one a command can be run for.
+  const empty =
+    !replay &&
+    surface !== "watch" &&
+    missing === undefined &&
+    everyone.length > 0 &&
+    everyone.every(({ state }) => state !== null && Object.keys(state.agents).length === 0);
   let sentence: ReactNode;
   /** How long ago the change was: kept apart, so that a short line cuts what stands before it. */
   let age: string | undefined;
   let beside: string | undefined;
-  if (change === undefined) {
+  if (empty) {
+    sentence = FIRST;
+  } else if (change === undefined) {
     // A recording says only what it has shown; a read still going says nothing yet.
     const waiting = source.some((one) => one.recent === "loading");
     if (replay || source.length === 0 || (waiting && missing === undefined)) return null;
@@ -301,7 +317,7 @@ function Line(props: RecentLineProps) {
           <circle cx="12" cy="12" r="4" />
         </svg>
       )}
-      <span className={styles.words}>
+      <span className={styles.words} data-first={empty || undefined}>
         <span className={styles.what} data-testid="recent-what">
           {sentence}
         </span>

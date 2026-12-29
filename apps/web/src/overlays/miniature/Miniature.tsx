@@ -29,9 +29,9 @@ import {
   misread,
   type Rect,
 } from "./layout.ts";
-import { useCardList, waited } from "./list.ts";
+import { useCardList, useMarked, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
-import { askers } from "./marks.ts";
+import { askers, chosenCards } from "./marks.ts";
 import styles from "./miniature.module.css";
 import { type Card, refsOf } from "./model.ts";
 import { carded, crowd, occupied } from "./occupied.ts";
@@ -534,7 +534,9 @@ export function Miniature({
     window.addEventListener("keydown", close, true);
     return () => window.removeEventListener("keydown", close, true);
   }, [open]);
-  const lit = (card: Card) => card.key === pointed || card.agentId === selection.selectedId;
+  const marked = useMarked(selection.selectedId);
+  const chosen = chosenCards(cards, selection.selectedId, marked);
+  const lit = (card: Card) => card.key === pointed || chosen.has(card.key);
   // The same function all along, so that a card is not built again for it.
   const select = useRef(selection.select);
   select.current = selection.select;

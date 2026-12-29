@@ -1,6 +1,6 @@
 import type { ProjectState } from "../../data/domain.ts";
 import type { CardTarget } from "../../overlays/action-card/index.ts";
-import { requestNow, setAsideNow } from "../../overlays/action-card/target.ts";
+import { requestNow, setAsideNow, waitFlags } from "../../overlays/action-card/target.ts";
 
 /** The parts of a recorded moment the card needs: where it sits in the log and what it opened. */
 interface OpenedMoment {
@@ -156,5 +156,6 @@ function targetOf(
     answerable: false,
     requestState: request.state,
     ...(request.heuristic === true ? { heuristic: true } : {}),
+    ...waitFlags(request),
   };
 }

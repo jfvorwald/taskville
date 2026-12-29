@@ -11,6 +11,11 @@ import {
   type Stats,
 } from "node:fs";
 import { ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
+import {
+  macListProblem,
+  type ReadAcl,
+  readMacList,
+} from "@taskville/engine/src/config/private-files.ts";
 
 /** Its message names the path and what is wrong, for the owner's terminal. */
 export class UntrustedError extends Error {}
@@ -58,11 +63,22 @@ export function readOwn(
 }
 
 /**
+ * Folders whose macOS access list was read and lets nobody else in. Every sign-in comes through
+ * `ownFolder`, and reading a list starts a program, so a clean one is read once in a run. By the
+ * folder itself, not its path alone: one made in its place can take entries over from above.
+ */
+const listsRead = new Map<string, string>();
+
+/**
  * The rigs' folder, kept as the engine keeps its home (`config/home.ts`), with one rule more: a
  * folder others can write to is refused as it is, not tightened, for they may have put something in
  * it. False where there is none and `create` is off.
  */
-export function ownFolder(folder: string, create: boolean): boolean {
+export function ownFolder(
+  folder: string,
+  create: boolean,
+  acl: ReadAcl | undefined = readMacList,
+): boolean {
   let stats: Stats | undefined;
   try {
     stats = lstatSync(folder);
@@ -76,10 +92,20 @@ export function ownFolder(folder: string, create: boolean): boolean {
     );
   }
   try {
-    ensurePrivateDir(folder);
+    // The list is read below, once.
+    ensurePrivateDir(folder, { read: null });
   } catch {
     // Its own words speak of the Taskville home.
     throw new UntrustedError(`${folder} must be a folder of this account, not a link.`);
+  }
+  const { dev, ino } = lstatSync(folder);
+  const itself = `${dev}:${ino}`;
+  // A number can be given again, so one that was just made is always read.
+  if (stats === undefined || listsRead.get(folder) !== itself) {
+    // Shut to everyone else, as the home is: the files in it are behind that.
+    const open = macListProblem(folder, acl, { shut: true });
+    if (open !== undefined) throw new UntrustedError(open);
+    listsRead.set(folder, itself);
   }
   return true;
 }

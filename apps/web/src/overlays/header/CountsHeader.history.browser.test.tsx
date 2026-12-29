@@ -138,7 +138,7 @@ describe("CountsHeader: the desktop header while replaying (M11.18)", () => {
   it("counts from the live store until the live feed is read", async () => {
     await page.viewport(1440, 900);
     const live = createDataStore();
-    live.setState({ counts: { needsYou: 1, trouble: 0, waiting: 0 } });
+    live.setState({ attention: [waiting("a1", "r-1")] });
     await render(
       <CountsHeader {...props("history", { active: 1, needsYou: 3 })} liveStore={live} />,
     );

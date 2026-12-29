@@ -20,6 +20,7 @@ import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { drawer } from "../agent-list/drawer.ts";
+import { stopWriting } from "../header/keys.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { work } from "./layout.ts";
 import { forgetNumbers } from "./list.ts";
@@ -148,8 +149,11 @@ async function mount() {
   );
 }
 
-/** `count` agents, the last of them with two requests, the second the newest of all. */
-function askers(count: number) {
+/**
+ * `count` agents, the last of them with two requests, the second the newest of all. `guessed` names
+ * the request of which the source only guessed the agent.
+ */
+function askers(count: number, guessed?: string) {
   const emit = eventLog("p");
   const asks = (agentId: string, requestId: string, seconds: number) =>
     emit(
@@ -159,6 +163,7 @@ function askers(count: number) {
         kind: "permission",
         toolName: "Bash",
         inputPreview: JSON.stringify({ command: `echo ${requestId}` }),
+        ...(requestId === guessed ? { heuristic: true } : {}),
       },
       { agentId, sessionId: `session-${agentId}`, sourceId: BRIDGE_SOURCE_ID, at: seconds },
     );
@@ -172,7 +177,20 @@ function askers(count: number) {
   events.push(asks(last, `${last}-second`, count + 1));
   const engine = new FakeCityEngine();
   engine.add("p", events);
-  return { engine, last };
+  const closes = (requestId: string) =>
+    engine.publish(
+      emit(
+        "request.resolved",
+        { requestId, resolution: "answered_elsewhere" },
+        { agentId: last, sessionId: `session-${last}`, sourceId: BRIDGE_SOURCE_ID },
+      ),
+    );
+  /** The first request of the last agent closes, and they ask once more. */
+  const next = () => {
+    closes(`${last}-first`);
+    engine.publish(asks(last, `${last}-third`, count + 2));
+  };
+  return { engine, last, next, closes };
 }
 
 const cardText = () => document.querySelector('[data-testid="action-card"]')?.textContent ?? "";
@@ -214,6 +232,7 @@ afterEach(async () => {
   getSettingsStore().set("privacyMode", false);
   getSettingsStore().set("strictAttribution", false);
   selectionStore.select(null);
+  stopWriting();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -253,6 +272,91 @@ it.each([
   press("7");
   await settle();
   expect(cardText()).toContain(`${last}-first`);
+});
+
+// M11.59: one agent with several requests is several decisions, everywhere the need is counted.
+it("counts every open request, on the robot too, and marks only the opened card", async () => {
+  const { last } = await app();
+  await vi.waitFor(() => expect(document.title).toContain("(3)"), WAIT);
+  expect(button(/^3 need you$/u)).toBeDefined();
+  const marks = () => all('[data-testid="need-mark"]').map((mark) => mark.textContent);
+  await vi.waitFor(() => expect(marks().sort()).toEqual(["1", "2×2"]), WAIT);
+  const lit = () =>
+    all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request);
+  press("3");
+  await shows(`${last}-second`);
+  await vi.waitFor(() => expect(lit()).toEqual([`${last}-second`]), QUICK);
+  press("2");
+  await shows(`${last}-first`);
+  await vi.waitFor(() => expect(lit()).toEqual([`${last}-first`]), QUICK);
+});
+
+// The panel opens the longest wait, and a new request can have taken a lower number than that one's.
+it("marks the card of the request that the panel shows, where only the agent was chosen", async () => {
+  const { last, next } = await app();
+  next();
+  await vi.waitFor(() => expect(requestRow(`${last}-third`)).not.toBeNull(), WAIT);
+  const number = (id: string) => Number(requestRow(id)?.getAttribute("aria-keyshortcuts"));
+  expect(number(`${last}-third`)).toBeLessThan(number(`${last}-second`));
+  selectionStore.select(last);
+  await shows(`${last}-second`);
+  await vi.waitFor(
+    () =>
+      expect(
+        all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request),
+      ).toEqual([`${last}-second`]),
+    QUICK,
+  );
+});
+
+it("marks the card the panel turns to when strict attribution sets the chosen request aside", async () => {
+  await appOn(askers(1, "asker-1-first").engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+  selectionStore.select("asker-1", "asker-1-first");
+  await shows("asker-1-first");
+  getSettingsStore().set("strictAttribution", true);
+  await shows("asker-1-second");
+  await vi.waitFor(
+    () =>
+      expect(
+        all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request),
+      ).toEqual(["asker-1-second"]),
+    QUICK,
+  );
+});
+
+// History's panel shows the latest opening, where the live one shows the longest wait.
+it("marks the card of the request that History's panel shows, where only the agent was chosen", async () => {
+  const { last } = await app();
+  await inHistory();
+  selectionStore.select(last);
+  await shows(`${last}-second`);
+  await vi.waitFor(
+    () =>
+      expect(
+        all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request),
+      ).toEqual([`${last}-second`]),
+    QUICK,
+  );
+});
+
+it("stays with a request while a note is written on it, also when another was chosen by name", async () => {
+  const { engine, last, next, closes } = askers(2, "asker-2-first");
+  getSettingsStore().set("strictAttribution", true);
+  await appOn(engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow(`${last}-second`)).not.toBeNull(), WAIT);
+  // Set aside as a guess: the panel turns to the one that is held.
+  selectionStore.select(last, `${last}-first`);
+  await shows(`${last}-second`);
+  const note = page.getByRole("textbox", { name: /note/i });
+  await note.fill("Not on a Friday");
+  next();
+  await vi.waitFor(() => expect(requestRow(`${last}-third`)).not.toBeNull(), WAIT);
+  closes(`${last}-second`);
+  await vi.waitFor(() => expect(requestRow(`${last}-second`)).toBeNull(), WAIT);
+  await settle();
+  expect(cardText()).toContain("Your note was not sent");
+  await expect.element(note).toHaveValue("Not on a Friday");
 });
 
 // #704: with many more than the view can hold, placing the cards stopped the page for seconds.
@@ -454,7 +558,8 @@ it("closes Settings and shows the oldest request when the header's count is clic
   await vi.waitFor(() => expect(requestRow("asker-1-later")).not.toBeNull(), WAIT);
   await settle();
   expect(settingsOpen()).toBe(true);
-  button(/^2 need you$/u)?.click();
+  // Three were open and one more has come: each is a decision (M11.59).
+  button(/^4 need you$/u)?.click();
   await shows("asker-1-first");
   await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
 });

@@ -152,6 +152,20 @@ describe("roborev 7034", () => {
     release();
   });
 
+  // What may have changed meanwhile is looked at before each try, whatever the last one met.
+  it("asks before the try that follows a reclaimed lock too", async () => {
+    const h = home();
+    const dead = deadPid();
+    const path = join(h, "engine.lock");
+    writeFileSync(path, `${dead}\n`);
+    const attempt = () => {
+      if (!existsSync(path)) throw new Error("another folder");
+    };
+    const taken = acquireLock(h, { waitMs: 2000, pidAlive: (pid) => pid !== dead, attempt });
+    await expect(taken).rejects.toThrow("another folder");
+    expect(existsSync(path)).toBe(false);
+  });
+
   it("a live taker's lock is never moved aside: no stale files appear while it is held", async () => {
     const h = home();
     const dead = deadPid();

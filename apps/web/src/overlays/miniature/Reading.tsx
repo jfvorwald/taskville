@@ -23,9 +23,9 @@ import { WaitingCount } from "./counts.tsx";
 import { useCovered } from "./covered.ts";
 import { CardFace } from "./faces.tsx";
 import { useFrames, useResized } from "./frame.ts";
-import { useCardList, waited } from "./list.ts";
+import { useCardList, useMarked, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
-import { askers } from "./marks.ts";
+import { askers, chosenCards } from "./marks.ts";
 import styles from "./miniature.module.css";
 import { type Card, refsOf } from "./model.ts";
 import { carded } from "./occupied.ts";
@@ -60,6 +60,7 @@ export function Reading(props: ReadingProps) {
   const { surface, anchors } = props;
   const { settingsOpen = false } = props;
   const { selectedId } = selection;
+  const marked = useMarked(selectedId);
   // A fed page that hears nothing does not say that nobody needs anything.
   const page = useContext(Page);
   const deaf = useSyncExternalStore(
@@ -97,13 +98,14 @@ export function Reading(props: ReadingProps) {
 
   const now = store.now();
   const cards = listed(now);
+  const chosen = chosenCards(cards, selectedId, marked);
   const face = (card: Card) => (
     <CardFace
       key={card.key}
       card={card}
       left={0}
       top={0}
-      lit={card.agentId === selectedId}
+      lit={chosen.has(card.key)}
       breakTime={breakTime}
       age={waited(card, now)}
       watch={nothing}

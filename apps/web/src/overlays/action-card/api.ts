@@ -177,7 +177,7 @@ export async function sendCommand(args: {
 
 const MESSAGES: Readonly<Record<string, string>> = {
   request_not_open: "That request is no longer open. It may already be answered.",
-  request_expired: "That request expired. The agent moved on in its terminal.",
+  request_expired: "That request expired and can no longer be answered here.",
   not_answerable: "This prompt cannot be answered here. Open the session in your terminal.",
   command_in_flight: "A command for this request is already running.",
   opener_failed: "Could not open the session on this machine.",

@@ -4,6 +4,7 @@ import {
   initialEntities,
 } from "../../../../../packages/domain/src/reducer/index.ts";
 import type { StoredEnvelope } from "../../data/domain.ts";
+import { CLOCK } from "./clock.ts";
 import styles from "./crew-bars.module.css";
 
 export interface CrewRun {
@@ -105,7 +106,7 @@ const Bars = memo(function Bars({ runs, parentId, range }: CrewBarsProps) {
         const left = place(run.startSequence);
         const right = run.finishedSequence === undefined ? 100 : place(run.finishedSequence);
         const when = Number.isFinite(run.startedAt)
-          ? new Date(run.startedAt).toLocaleString()
+          ? new Date(run.startedAt).toLocaleString(undefined, CLOCK)
           : "start time unknown";
         const took = (run.finishedAt ?? Number.NaN) - run.startedAt;
         const tail =

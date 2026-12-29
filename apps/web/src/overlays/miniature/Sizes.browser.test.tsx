@@ -218,6 +218,7 @@ afterEach(async () => {
   movementLineCounts.set([]);
   localStorage.clear();
   sessionStorage.clear();
+  document.documentElement.style.fontSize = "";
   selectProject(DEFAULT_PROJECT_ID);
   await page.viewport(viewport.width, viewport.height);
 });
@@ -255,8 +256,8 @@ it("lists every request first on a phone, and opens its card from the row", asyn
   await awayFromTheRows();
   expectUncutLight(list);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
-  // The header keeps the count of people who need you and the ways in, as marks with names.
-  expect(button(/^2 need you$/u)).toBeDefined();
+  // The header keeps the count of open decisions and the ways in, as marks with names.
+  expect(button(/^3 need you$/u)).toBeDefined();
   expect(button(/^Agents \d+$/u)).toBeDefined();
   expect(button(/History/u)).toBeDefined();
   expect(small()).toEqual([]);
@@ -730,7 +731,7 @@ it.each([
   await vi.waitFor(() => expect(picker()?.options).toHaveLength(3), WAIT);
   const inHeader = () => [
     picker(),
-    button(/^2 need you$/u),
+    button(/^3 need you$/u),
     button(/^Agents \d+$/u),
     button(/^History$/u),
     button(/^Settings$/u),
@@ -800,8 +801,9 @@ it.each([
 ])("gives every control of the review card a finger's room, $width x $height", async (size) => {
   const { engine } = askers(1);
   await appOn(engine, "p", size);
-  await vi.waitFor(() => expect(button(/^1 needs you$/u) ?? button(/need/u)).toBeDefined(), WAIT);
-  (button(/^1 needs you$/u) ?? button(/need/u))?.click();
+  // Its one agent asks twice.
+  await vi.waitFor(() => expect(button(/^2 need you$/u)).toBeDefined(), WAIT);
+  button(/^2 need you$/u)?.click();
   await vi.waitFor(() => expect(cardText()).toContain("Allow once"), WAIT);
   const card = one("action-card") as HTMLElement;
   const low = all("button", card)
@@ -846,6 +848,10 @@ it.each([
     await vi.waitFor(() => expect(closeSheet()).toBeDefined(), WAIT);
     const box = closeSheet()?.getBoundingClientRect() as DOMRect;
     expect(Math.min(box.width, box.height), open).toBeGreaterThanOrEqual(43.5);
+    // Inside its panel's corner, clear of the rounded edge (M11.59).
+    const panel = one(open)?.getBoundingClientRect() as DOMRect;
+    expect(box.top - panel.top, `${open} top`).toBeGreaterThanOrEqual(6);
+    expect(panel.right - box.right, `${open} right`).toBeGreaterThanOrEqual(6);
     // Seen and pressable, not under the header or the sheet's own content.
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     expect(closeSheet()?.contains(hit), open).toBe(true);
@@ -986,4 +992,73 @@ it.each([
   expect(sheet.bottom).toBeLessThanOrEqual(controls.top);
   // It still has room to be read in.
   expect(sheet.height).toBeGreaterThan(100);
+});
+
+const wordsOf = (selector: string) => {
+  const element = document.querySelector<HTMLElement>(selector);
+  return element === null ? undefined : Number.parseFloat(getComputedStyle(element).fontSize);
+};
+// The foot of the smallest window keeps a change on one line; what to do first is read whole.
+it("shows the whole of what to do first in an empty city, 480 x 360 (M11.59)", async () => {
+  const engine = new FakeCityEngine();
+  engine.add("p", []);
+  await appOn(engine, "p", COMPACT);
+  const words = () => document.querySelector<HTMLElement>('[data-testid="recent-what"]');
+  await vi.waitFor(() => expect(words()?.textContent).toContain("in a project."), WAIT);
+  const range = document.createRange();
+  range.selectNodeContents(words() as HTMLElement);
+  const cut = (words() as HTMLElement).parentElement?.getBoundingClientRect() as DOMRect;
+  for (const line of range.getClientRects()) {
+    expect(line.right).toBeLessThanOrEqual(Math.min(cut.right, COMPACT.width) + 1);
+    expect(line.bottom).toBeLessThanOrEqual(COMPACT.height);
+  }
+});
+
+const REVIEW = '[data-testid="action-card"]';
+const CITY = '[data-testid="agent-label"]';
+
+// M11.59: the review card grows with the screen as the city's labels do, and what is written in
+// the city, the header and at the foot grows with the browser's own text.
+it("grows the review card with the screen, as the city's cards grow", async () => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", { width: 3840, height: 1600 });
+  await vi.waitFor(() => expect(wordsOf(CITY)).toBeGreaterThan(23), WAIT);
+  selectionStore.select("asker-1");
+  await vi.waitFor(() => expect(wordsOf(REVIEW)).toBeDefined(), WAIT);
+  expect(wordsOf(REVIEW)).toBe(wordsOf(CITY));
+});
+
+it.each([
+  // [width, height, what the words over the city grow to, as far as the window has room]
+  [1440, 900, 21],
+  [1920, 1080, 28],
+])("grows with the browser's text at 200 percent, %i x %i", async (width, height, grown) => {
+  document.documentElement.style.fontSize = "200%";
+  const { engine } = askers(1);
+  await appOn(engine, "p", { width, height });
+  await vi.waitFor(() => expect(wordsOf(CITY)).toBeGreaterThanOrEqual(grown), WAIT);
+  await vi.waitFor(
+    () => expect(wordsOf('[data-testid="recent-line"]')).toBeGreaterThanOrEqual(grown),
+    WAIT,
+  );
+  const header = button(/^2 need you$/u) as HTMLElement;
+  expect(Number.parseFloat(getComputedStyle(header).fontSize)).toBeGreaterThanOrEqual(grown);
+  // A card's number grows with its words, so it stays inside its mark.
+  const number = document.querySelector<HTMLElement>(`${CITY} [class*="number"]`) as HTMLElement;
+  expect(number.getBoundingClientRect().height).toBeGreaterThanOrEqual(grown);
+  selectionStore.select("asker-1");
+  await vi.waitFor(() => expect(wordsOf(REVIEW)).toBe(28), WAIT);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+});
+
+it("gives each camera button a ground over the city at 320 px (M11.59)", async () => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", { width: 320, height: 640 });
+  await vi.waitFor(() => expect(one("camera-controls")).not.toBeNull(), WAIT);
+  const buttons = all("button", one("camera-controls") as HTMLElement);
+  expect(buttons).toHaveLength(5);
+  for (const control of buttons) {
+    const ground = getComputedStyle(control).backgroundColor;
+    expect(ground, control.getAttribute("aria-label") ?? "Reset").not.toBe("rgba(0, 0, 0, 0)");
+  }
 });

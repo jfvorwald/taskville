@@ -80,11 +80,21 @@ export function dropAll(): void {
   killNaming([...made]);
   for (const path of made) {
     try {
-      // A process just killed may still be letting go of a file.
-      rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      removeFolder(path);
     } catch {
       // The next one is still removed.
     }
+  }
+}
+
+/**
+ * Removes a folder with all that is in it, also where another process is removing it too. There
+ * `rmSync` may find a file gone that it was about to remove, and then returns as if it were done.
+ */
+export function removeFolder(path: string): void {
+  for (let tries = 0; tries < 20 && existsSync(path); tries++) {
+    // A process just killed may still be letting go of a file.
+    rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }
 
@@ -139,7 +149,7 @@ export function throwaway(stack: Stack): string {
   refuseClosing(stack);
   const path = mkdtempSync(join(TMP, "tv-rehearse-"));
   made.add(path);
-  stack.add(() => rmSync(path, { recursive: true, force: true }));
+  stack.add(() => removeFolder(path));
   return path;
 }
 

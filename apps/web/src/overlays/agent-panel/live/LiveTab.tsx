@@ -34,6 +34,7 @@ import type { DataStore } from "../../../data/store.ts";
 import { visibleControls } from "../../action-card/format.ts";
 import { cardTarget } from "../../action-card/target.ts";
 import { useStrictAttribution } from "../../header/attentionSync.ts";
+import { isWriting } from "../../header/keys.ts";
 import { getSettingsStore } from "../../settings/store.ts";
 import { ExpandableCode } from "../code/ExpandableCode.tsx";
 import { buildEditorLink } from "../code/editorLink.ts";
@@ -1195,7 +1196,8 @@ function LiveFeed({
     strict,
   });
   // A guess at who asks is never said as a fact.
-  const waiting: Waiting = target?.heuristic === true ? "maybe-needs-you" : "needs-you";
+  const waiting: Waiting =
+    target?.heuristic === true || target?.restarted === true ? "maybe-needs-you" : "needs-you";
   const grouped = useMemo(() => group(calls), [calls]);
   // A pending permission request names a tool, not a call. Exactly one running call of that tool is
   // the one waiting, and takes the needs-you node. With several, or only inside a group, the call
@@ -1449,6 +1451,7 @@ function LiveFeed({
       if (
         event.key.toLowerCase() !== "f" ||
         !getSettingsStore().getSnapshot().singleKeys ||
+        isWriting() ||
         event.defaultPrevented ||
         event.repeat ||
         event.ctrlKey ||

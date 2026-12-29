@@ -585,3 +585,26 @@ describe("order", () => {
     ]);
   });
 });
+
+// M11.58 (#789): an expiry that only ends a hold is no news of the agent. The request still waits.
+describe("an expiry that ends a hold", () => {
+  const expiry = (stillWaits?: "yes" | "possibly") => {
+    const emit = eventLog("pa");
+    return brief([
+      emit("request.opened", { requestId: "r", kind: "permission" }, { agentId: "a1", at: 1 }),
+      emit(
+        "request.expired",
+        { requestId: "r", ...(stillWaits === undefined ? {} : { stillWaits }) },
+        { agentId: "a1", sourceId: "taskville:engine", at: 2 },
+      ),
+    ]);
+  };
+
+  it.each(["yes", "possibly"] as const)("adds no change where it still waits: %s", (word) => {
+    expect(expiry(word)).toEqual([["request.opened"]]);
+  });
+
+  it("is told where the request is over", () => {
+    expect(expiry()).toContainEqual(["request.expired"]);
+  });
+});

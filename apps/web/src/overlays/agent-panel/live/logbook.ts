@@ -237,7 +237,11 @@ export function durationFor(call: ToolCallFrame): string | undefined {
 }
 
 /** The local time of a turn, "12:04", or nothing for an unreadable timestamp. */
-const clock = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+const clock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 export function turnTime(startedAt: string | undefined): number | undefined {
   if (startedAt === undefined) return undefined;
   const ms = Date.parse(startedAt);

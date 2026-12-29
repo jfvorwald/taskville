@@ -354,6 +354,10 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     if (request.state !== "open") {
       return endWithout(body, commandId, "failed", "request_not_open", 409);
     }
+    // A hold that ran out, or was lost at a restart, is over (M11.58).
+    if (request.holdEndedAt !== undefined) {
+      return endWithout(body, commandId, "expired", "request_expired", 410);
+    }
     // Answering requires a bridge hold and a tool that accepts a plain permission decision.
     if (!request.answerable || isSessionOnlyTool(request.toolName)) {
       return endWithout(body, commandId, "unsupported", "not_answerable", 422);

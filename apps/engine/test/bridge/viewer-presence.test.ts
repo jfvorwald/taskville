@@ -27,7 +27,8 @@ import {
 
 // M11.11 (#579, decision #589 D1): who can hold a request. Only a stream opened by a paired
 // browser session is a viewer. A project stream views its project for both runtimes. A city stream
-// views every project for Claude Code, and for Codex only the selected one, or the only one.
+// views every project for Claude Code, and for Codex only the selected one, or the only one. The
+// built-in project is none while it holds nothing, as in the project buttons (M11.60, #791).
 
 const dbPath = useDbPath();
 let engine: Engine | undefined;
@@ -118,12 +119,14 @@ async function arrive(
   return held ? "held" : "terminal";
 }
 
-/** The `answerable` flags of the project's recorded requests. */
+/** Whether each of the project's recorded requests was held: `arrive` runs a hold out. */
 function answerable(h: Harness, projectId = PROJECT): boolean[] {
   const state = h.engine.storage.projection<{
-    requests: Record<string, { answerable: boolean }>;
+    requests: Record<string, { answerable: boolean; holdEndedAt?: string }>;
   }>(projectId)?.state;
-  return Object.values(state?.requests ?? {}).map((request) => request.answerable);
+  return Object.values(state?.requests ?? {}).map(
+    (request) => request.answerable || request.holdEndedAt !== undefined,
+  );
 }
 
 describe.each(RUNTIMES)("readers never hold a %s request", (runtime) => {
@@ -271,8 +274,42 @@ describe("the city window's filter", () => {
     expect(await arrive(h, "claude-code")).toBe("held");
   });
 
+  describe("and the only project of one's own", () => {
+    const elsewhere = { cwd: "/somewhere/else" };
+
+    it("holds Codex in it, with none selected, while the built-in one is empty", async () => {
+      const h = boot();
+      await stream(h, cityPath(), browser(h));
+      expect(await arrive(h, "codex")).toBe("held");
+      expect(answerable(h)).toEqual([true]);
+    });
+
+    it("goes to the terminal when something was recorded in the built-in one", async () => {
+      const h = boot();
+      await stream(h, cityPath(), browser(h));
+      await ingest(h.app, [{ ...input("in-unsorted"), projectId: "unsorted" }]);
+      expect(await arrive(h, "codex")).toBe("terminal");
+    });
+
+    it("sends a request of the empty built-in one to the terminal, and then its own too", async () => {
+      const h = boot();
+      await stream(h, cityPath(), browser(h));
+      expect(await arrive(h, "codex", elsewhere)).toBe("terminal");
+      expect(answerable(h, "unsorted")).toEqual([false]);
+      expect(await arrive(h, "codex")).toBe("terminal");
+    });
+
+    it("goes to the terminal when the window has the empty built-in one selected", async () => {
+      const h = boot();
+      await stream(h, cityPath("unsorted"), browser(h));
+      expect(await arrive(h, "codex")).toBe("terminal");
+      expect(await arrive(h, "codex", elsewhere)).toBe("held");
+    });
+  });
+
   it("does not start a hold when the project is selected after the request arrived", async () => {
     const h = boot();
+    createProject(h.engine.storage, { id: "other", name: "Other", roots: [`${CWD}-other`] });
     const first = await stream(h, cityPath(), browser(h));
     expect(await arrive(h, "codex")).toBe("terminal");
     await first.body?.cancel();

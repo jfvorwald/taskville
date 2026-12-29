@@ -123,11 +123,11 @@ describe("selectAttentionHeader", () => {
     });
   });
 
-  it("counts agents, not requests, like the status counts", () => {
+  it("counts open decisions, one for each card, though one agent has them all", () => {
     const feed = feedOf(project("beta", [needsYou("b1", "r1"), needsYou("b1", "r2")]));
     expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
-      needsYouTotal: 1,
-      otherProjects: [{ projectId: "beta", name: "beta", needsYou: 1 }],
+      needsYouTotal: 2,
+      otherProjects: [{ projectId: "beta", name: "beta", needsYou: 2 }],
     });
   });
 
@@ -574,6 +574,19 @@ describe("decideDesktopNotifications", () => {
   });
 });
 
+// M11.58: an uncertain wait asks under either setting, and is never told as a certain one.
+describe("an uncertain wait", () => {
+  it.each([false, true])("is news as a possible one (strict %s)", (strict) => {
+    const news = createRequestNews();
+    news({ feed: EMPTY_ATTENTION_FEED, ready: true }, strict);
+    const kept = { ...needsYou("a1", "r1"), waitUncertain: true as const };
+    const feed = feedOf(project("alpha", [kept]));
+    expect(news({ feed, ready: true }, strict)).toMatchObject([
+      { requestId: "r1", heuristic: true },
+    ]);
+  });
+});
+
 // M11.19: under strict attribution a guess asks for nobody, wherever the number is used.
 describe("strict attribution", () => {
   const guess = { ...needsYou("g", "r9"), heuristic: true };
@@ -584,7 +597,7 @@ describe("strict attribution", () => {
   );
 
   it("leaves guessed requests out of the total and the projects", () => {
-    expect(selectAttentionHeader(feed, null, false).needsYouTotal).toBe(3);
+    expect(selectAttentionHeader(feed, null, false).needsYouTotal).toBe(4);
     expect(selectAttentionHeader(feed, null, true)).toEqual({
       needsYouTotal: 2,
       otherProjects: [
@@ -594,9 +607,9 @@ describe("strict attribution", () => {
     });
   });
 
-  it("counts the agents of the records it keeps", () => {
+  it("counts the requests of the records it keeps", () => {
     const records = [needsYou("a", "r1"), needsYou("a", "r2"), guess, trouble("t")];
-    expect(needingYou(records, false)).toBe(2);
-    expect(needingYou(records, true)).toBe(1);
+    expect(needingYou(records, false)).toBe(3);
+    expect(needingYou(records, true)).toBe(2);
   });
 });

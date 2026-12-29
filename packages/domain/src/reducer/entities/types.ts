@@ -100,6 +100,11 @@ export interface Session {
    * activity that is work. Absent after a turn event or a new start, until work starts again.
    */
   readonly lastLiveWorkAt?: string;
+  /**
+   * The latest prompt Claude Code or Codex reported live (M11.59). Its turn is open while no later
+   * `lastTurnEventAt` follows it. It is no evidence for the silence warning.
+   */
+  readonly livePromptAt?: string;
   readonly workingDirectory?: string;
   /**
    * The name the user gave the session, at most one masked line (M11.10). Local context: the

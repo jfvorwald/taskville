@@ -110,7 +110,11 @@ describe("CrewBars", () => {
     await expect
       .element(bar)
       .toHaveAccessibleName(
-        new RegExp(new Date(run.startedAt).toLocaleString().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        new RegExp(
+          new Date(run.startedAt)
+            .toLocaleString(undefined, { hourCycle: "h23" })
+            .replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        ),
       );
     await expect.element(bar).toHaveAccessibleName(new RegExp(`\\bran ${seconds}s\\b`));
     await expect.element(bar).not.toHaveAccessibleName(/running/i);
