@@ -109,6 +109,13 @@ const line = (stdout: string, id: string) => {
   return /^\s+\S/.test(rows[at + 1] ?? "") ? `${rows[at]}\n${rows[at + 1]}` : rows[at];
 };
 
+const WINDOWS = process.platform === "win32";
+// A check that fails on this system: Windows needs no curl, so there it is the engine.
+const BROKEN: Partial<Probes> = WINDOWS
+  ? { engineHealthy: async () => false }
+  : { onPath: () => false };
+const BROKEN_ID = WINDOWS ? "engine" : "curl";
+
 describe("taskville doctor", () => {
   it("prints one ok line per check in order and exits 0 when everything is fine", async () => {
     const sb = await healthy();
@@ -146,13 +153,13 @@ describe("taskville doctor", () => {
 
   it("--json includes the fix on a failing check and exits 1", async () => {
     const sb = await healthy();
-    const r = await sb.run(["--json"], { onPath: () => false });
+    const r = await sb.run(["--json"], BROKEN);
     expect(r.code).toBe(1);
-    const curl = (JSON.parse(r.stdout) as { id: string; status: string; fix?: string }[]).find(
-      (c) => c.id === "curl",
+    const broken = (JSON.parse(r.stdout) as { id: string; status: string; fix?: string }[]).find(
+      (c) => c.id === BROKEN_ID,
     );
-    expect(curl?.status).toBe("fail");
-    expect(curl?.fix).toMatch(/curl/);
+    expect(broken?.status).toBe("fail");
+    expect(broken?.fix).toMatch(WINDOWS ? /taskville start/ : /curl/);
   });
 
   it("node: fails outside the engines range, with the fix on the line", async () => {
@@ -263,13 +270,17 @@ describe("taskville doctor", () => {
 
   it("shim: fails when missing or not executable, ok otherwise", async () => {
     const sb = await healthy();
-    const shim = join(sb.tv, "hooks", "taskville-claude-code-shim.sh");
-    chmodSync(shim, 0o644);
-    const noexec = await sb.run();
-    expect(noexec.code).toBe(1);
-    expect(line(noexec.stdout, "shim")).toMatch(
-      /^fail shim[^\n]*\n {6}fix:.*taskville install claude-code/,
-    );
+    const name = WINDOWS ? "taskville-hook.mjs" : "taskville-claude-code-shim.sh";
+    const shim = join(sb.tv, "hooks", name);
+    // Windows runs the program with Node, so there is no right to run it that could be missing.
+    if (!WINDOWS) {
+      chmodSync(shim, 0o644);
+      const noexec = await sb.run();
+      expect(noexec.code).toBe(1);
+      expect(line(noexec.stdout, "shim")).toMatch(
+        /^fail shim[^\n]*\n {6}fix:.*taskville install claude-code/,
+      );
+    }
     rmSync(shim);
     const missing = await sb.run();
     expect(line(missing.stdout, "shim")).toMatch(/^fail shim/);
@@ -280,6 +291,11 @@ describe("taskville doctor", () => {
   it("curl: fails when not on PATH", async () => {
     const sb = await healthy();
     const r = await sb.run([], { onPath: (c) => c !== "curl" });
+    if (WINDOWS) {
+      expect(r.code).toBe(0);
+      expect(line(r.stdout, "curl")).toMatch(/^ok curl: curl is not needed on Windows/);
+      return;
+    }
     expect(r.code).toBe(1);
     expect(line(r.stdout, "curl")).toMatch(/^fail curl[^\n]*\n {6}fix:.*curl/);
   });
@@ -298,7 +314,7 @@ describe("taskville doctor", () => {
 
   it("a single fail makes the exit code 1 while the other checks still report ok", async () => {
     const sb = await healthy();
-    const r = await sb.run([], { onPath: () => false });
+    const r = await sb.run([], BROKEN);
     expect(r.code).toBe(1);
     expect(r.stdout.split("\n").filter((l) => l.startsWith("ok ")).length).toBeGreaterThanOrEqual(
       6,
@@ -315,9 +331,11 @@ describe("taskville doctor output shape", () => {
     expect(engineAt).toBeGreaterThanOrEqual(0);
     expect(rows[engineAt]).not.toContain("fix:");
     expect(rows[engineAt + 1]).toBe("      fix: taskville start");
-    const curlAt = rows.findIndex((l) => l.startsWith("fail curl:"));
-    expect(rows[curlAt]).not.toContain("fix:");
-    expect(rows[curlAt + 1]).toMatch(/^ {6}fix: .*curl/);
+    if (!WINDOWS) {
+      const curlAt = rows.findIndex((l) => l.startsWith("fail curl:"));
+      expect(rows[curlAt]).not.toContain("fix:");
+      expect(rows[curlAt + 1]).toMatch(/^ {6}fix: .*curl/);
+    }
     // Passing checks have no fix line.
     const okAt = rows.findIndex((l) => l.startsWith("ok node:"));
     expect(rows[okAt + 1]).toMatch(/^(ok|warn|fail) /);

@@ -609,7 +609,8 @@ describe("doctor on Windows", () => {
   it("fails a program that a link leads to on a share", async () => {
     sb = sandbox();
     const link = join(sb.project, "bin");
-    symlinkSync("//server/share", link);
+    // Said to be a folder, so that Windows makes the link without asking the share.
+    symlinkSync("//server/share", link, "dir");
     project(sb, join(link, "node"));
     expect((await doctor(sb)).hooks?.message).toContain("not looked up");
   });
@@ -854,6 +855,17 @@ describe.runIf(process.platform === "win32")("install on a real Windows", () => 
       cwd: sb.project,
       platform: "win32",
     });
+
+  it("installs nothing from a home that other accounts may change", async () => {
+    sb = sandbox();
+    mkdirSync(sb.tv);
+    execFileSync(icacls, [sb.tv, "/grant", `*${EVERYONE}:(OI)(CI)(M)`]);
+    const refused = await real([...claude, "--yes"]);
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(refused.stderr).toContain("Taskville does not start");
+    expect(existsSync(sb.projectSettings)).toBe(false);
+    expect(readdirSync(sb.tv)).toEqual([]);
+  });
 
   it("rewrites a file that has its folder's list, and leaves one with an entry of its own", async () => {
     sb = sandbox();

@@ -13,6 +13,7 @@ import {
   type Sandbox,
   sandbox,
   tv,
+  WINDOWS,
 } from "./helpers.ts";
 
 // A1.02 (#507): `taskville install codex --scope user|project` and `uninstall codex`
@@ -79,7 +80,8 @@ const ours = (path: string) =>
   Object.entries(hooksOf(path)).flatMap(([event, groups]) =>
     groups.flatMap((g) =>
       g.hooks
-        .filter((h) => String(h.command).includes("taskville-codex-"))
+        // In the `sh` form, or in the one Windows gets.
+        .filter((h) => /taskville-codex-|taskville-hook\.mjs' 'codex'/.test(String(h.command)))
         .map((h) => ({ event, h })),
     ),
   );
@@ -87,58 +89,66 @@ const install = (box: Sandbox, scope: string, extra: string[] = []) =>
   tv(box, ["install", "codex", "--scope", scope, ...extra]);
 
 describe("install codex --scope user", () => {
-  it("writes async telemetry hooks, synchronous lifecycle-end hooks and a synchronous permission forwarder", async () => {
-    sb = sandbox();
-    const r = await install(sb, "user", ["--yes"]);
-    expect(r.code, r.stderr).toBe(0);
-    const hooks = hooksOf(userHooks(sb));
-    expect(Object.keys(hooks).sort()).toEqual(
-      [...ASYNC_EVENTS, ...SYNC_EVENTS, "PermissionRequest"].sort(),
-    );
-    for (const event of ASYNC_EVENTS) {
-      expect(hooks[event], event).toHaveLength(1);
-      expect(hooks[event]?.[0]?.matcher).toBeUndefined();
-      expect(hooks[event]?.[0]?.hooks).toEqual([
-        expect.objectContaining({
+  it.skipIf(WINDOWS)(
+    "writes async telemetry hooks, synchronous lifecycle-end hooks and a synchronous permission forwarder",
+    async () => {
+      sb = sandbox();
+      const r = await install(sb, "user", ["--yes"]);
+      expect(r.code, r.stderr).toBe(0);
+      const hooks = hooksOf(userHooks(sb));
+      expect(Object.keys(hooks).sort()).toEqual(
+        [...ASYNC_EVENTS, ...SYNC_EVENTS, "PermissionRequest"].sort(),
+      );
+      for (const event of ASYNC_EVENTS) {
+        expect(hooks[event], event).toHaveLength(1);
+        expect(hooks[event]?.[0]?.matcher).toBeUndefined();
+        expect(hooks[event]?.[0]?.hooks).toEqual([
+          expect.objectContaining({
+            type: "command",
+            command: telemetryFor(event, sb),
+            async: true,
+          }),
+        ]);
+      }
+      for (const event of SYNC_EVENTS) {
+        const [handler] = hooks[event]?.[0]?.hooks ?? [];
+        expect(handler, event).toMatchObject({
           type: "command",
           command: telemetryFor(event, sb),
-          async: true,
-        }),
-      ]);
-    }
-    for (const event of SYNC_EVENTS) {
-      const [handler] = hooks[event]?.[0]?.hooks ?? [];
-      expect(handler, event).toMatchObject({
+        });
+        expect(handler?.async === undefined || handler.async === false, event).toBe(true);
+        expect(handler?.timeout, event).toBeGreaterThanOrEqual(1);
+        expect(handler?.timeout, event).toBeLessThanOrEqual(3);
+      }
+      const [permission] = hooks.PermissionRequest?.[0]?.hooks ?? [];
+      expect(hooks.PermissionRequest).toHaveLength(1);
+      expect(hooks.PermissionRequest?.[0]?.matcher).toBeUndefined();
+      expect(permission).toMatchObject({
         type: "command",
-        command: telemetryFor(event, sb),
+        command: commandFor(permissionCopy(sb), sb),
       });
-      expect(handler?.async === undefined || handler.async === false, event).toBe(true);
-      expect(handler?.timeout, event).toBeGreaterThanOrEqual(1);
-      expect(handler?.timeout, event).toBeLessThanOrEqual(3);
-    }
-    const [permission] = hooks.PermissionRequest?.[0]?.hooks ?? [];
-    expect(hooks.PermissionRequest).toHaveLength(1);
-    expect(hooks.PermissionRequest?.[0]?.matcher).toBeUndefined();
-    expect(permission).toMatchObject({
-      type: "command",
-      command: commandFor(permissionCopy(sb), sb),
-    });
-    expect(permission?.async === undefined || permission.async === false).toBe(true);
-    expect(permission?.timeout).toBeGreaterThan(5);
-    expect(permission?.timeout).toBeLessThanOrEqual(15);
-  });
+      expect(permission?.async === undefined || permission.async === false).toBe(true);
+      expect(permission?.timeout).toBeGreaterThan(5);
+      expect(permission?.timeout).toBeLessThanOrEqual(15);
+    },
+  );
 
-  it("copies both scripts into the Taskville home, private and executable", async () => {
-    sb = sandbox();
-    expect((await install(sb, "user", ["--yes"])).code).toBe(0);
-    expect(read(shimCopy(sb))).toBe(expectedTelemetryShim(read(join(HOOKS_DIR, "codex-shim.sh"))));
-    expect(read(permissionCopy(sb))).toBe(read(join(HOOKS_DIR, "codex-permission-bridge.sh")));
-    for (const copy of [shimCopy(sb), permissionCopy(sb)]) {
-      expect(mode(copy)).toBe(0o755);
-      expect(isLink(copy)).toBe(false);
-    }
-    expect(mode(dirname(shimCopy(sb)))).toBe(0o700);
-  });
+  it.skipIf(WINDOWS)(
+    "copies both scripts into the Taskville home, private and executable",
+    async () => {
+      sb = sandbox();
+      expect((await install(sb, "user", ["--yes"])).code).toBe(0);
+      expect(read(shimCopy(sb))).toBe(
+        expectedTelemetryShim(read(join(HOOKS_DIR, "codex-shim.sh"))),
+      );
+      expect(read(permissionCopy(sb))).toBe(read(join(HOOKS_DIR, "codex-permission-bridge.sh")));
+      for (const copy of [shimCopy(sb), permissionCopy(sb)]) {
+        expect(mode(copy)).toBe(0o755);
+        expect(isLink(copy)).toBe(false);
+      }
+      expect(mode(dirname(shimCopy(sb)))).toBe(0o700);
+    },
+  );
 
   it("tells the user to open /hooks to trust the new hooks", async () => {
     sb = sandbox();
@@ -256,6 +266,10 @@ describe("install codex --scope user", () => {
     const entries = ours(userHooks(sb));
     expect(entries).toHaveLength(ASYNC_EVENTS.length + SYNC_EVENTS.length + 1);
     const url = "http://127.0.0.1:5123";
+    if (WINDOWS) {
+      for (const { h } of entries) expect(h.command).toContain(`'${url}'`);
+      return;
+    }
     expect(entries.map(({ event, h }) => [event, h.command])).toEqual([
       ...[...ASYNC_EVENTS, ...SYNC_EVENTS].map((event) => [event, telemetryFor(event, sb, url)]),
       ["PermissionRequest", commandFor(permissionCopy(sb), sb, url)],

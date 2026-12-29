@@ -10,6 +10,9 @@ import { cli, tempDir } from "../helpers.ts";
 // project directories. `sandbox()` gives each test its own, and `guardRealSettings()` fails the
 // file if the real user settings file changed while it ran.
 
+/** For the tests of the `sh` form of the hooks; `windows.test.ts` pins Windows's on every system. */
+export const WINDOWS = process.platform === "win32";
+
 export interface Sandbox {
   root: string;
   /** Stands in for $HOME. */
