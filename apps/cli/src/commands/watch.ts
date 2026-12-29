@@ -198,20 +198,21 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   if (needsKey(home, relay)) refuseToAskDebugged(io);
 
   const at = movement(io, home, context.given);
+  const strayed = () => {
+    io.stderr(`${context.given} no longer leads to ${home}.\n`);
+    return notShared(io);
+  };
   let release: (() => void) | undefined;
   try {
     // Everything that asks, and everything before it. Nothing is shared yet.
     try {
       await consent(io, home, relay, values.yes === true);
       // The question can stand for long: nothing is written where the folder has moved meanwhile.
-      if (at.moved()) {
-        io.stderr(`${context.given} no longer leads to ${home}.\n`);
-        return notShared(io);
-      }
+      if (at.moved()) return strayed();
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
       await lastOneEnded(io, home);
-      await keepKey(io, home, relay);
+      if (!(await keepKey(io, home, relay, at.moved))) return strayed();
       // Told to stop, or turned off, while it asked: whatever was answered counts no more.
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
     } catch (error) {
@@ -314,15 +315,21 @@ function needsKey(home: string, relay: string): boolean {
 
 /**
  * Asks for the rig's key where the home has none for this relay, and stores it. One that was given
- * for another relay stays as it is until a new one has come.
+ * for another relay stays as it is until a new one has come. False, with nothing read or written,
+ * where the folder moved while it asked.
  */
-async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> {
+async function keepKey(
+  io: WatchIo,
+  home: string,
+  relay: string,
+  moved: () => boolean,
+): Promise<boolean> {
   // The preview has refused every address that is none.
   const address = relayAddress(relay) as RelayAddress;
   const replace = hasKeyFile(home);
   if (replace) {
     const why = keyOfAnotherRelay(home, address);
-    if (why === undefined) return;
+    if (why === undefined) return true;
     io.stderr(`The stored rig key ${why}: give the line for this relay, which takes its place.\n`);
   }
   refuseToAskDebugged(io);
@@ -330,6 +337,7 @@ async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> 
     `Rig key for ${relay}, as the relay's \`add\` showed it: `,
     io.signal,
   );
+  if (moved()) return false;
   if (key === undefined || key === "") {
     fail("no rig key came, so nothing was sent", EXIT.auth);
   }
@@ -341,6 +349,7 @@ async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> 
     throw passInTheClear("give the rig key alone");
   }
   storeRigKey(home, line, address, { replace });
+  return true;
 }
 
 /** The publisher's lock. One whose state is no longer renewed is not alive, whatever its number. */

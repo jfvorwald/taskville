@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -181,6 +182,144 @@ describe("a home that is itself a link, on Windows", () => {
   }, 60_000);
 });
 
+/** `watch on`, sharing, with `home` as it was given. */
+async function on(engine: Awaited<ReturnType<typeof testEngine>>, home: string, ps: RunPowerShell) {
+  const relay = await testRelay();
+  cleanup.push(() => relay.close());
+  putKey(engine.home, rigKey());
+  const said = { out: "", err: "" };
+  const abort = new AbortController();
+  const args = ["watch", "on", "--yes", "--relay", relay.url, "--home", home];
+  const running = run(args, {
+    stdout: (text) => {
+      said.out += text;
+    },
+    stderr: (text) => {
+      said.err += text;
+    },
+    env: {},
+    cwd: engine.home,
+    signal: abort.signal,
+    platform: "win32",
+    checkWindows: ps,
+  } as WatchIo);
+  cleanup.push(() => {
+    abort.abort();
+    return running;
+  });
+  const wait = { timeout: 20_000, interval: 50 };
+  await vi.waitFor(() => expect(sharing(engine.home), said.err).toBeDefined(), wait);
+  await vi.waitFor(() => expect(said.out).toContain("Sharing is on"), wait);
+  return { said, running, wait };
+}
+
+async function engineWithProject() {
+  const engine = await testEngine();
+  cleanup.push(() => engine.remove());
+  await engine.project("kite-fen", "Kite Fen");
+  return engine;
+}
+
+/** The home moved aside, and a junction to it in its place: `watch off` refuses that. */
+function junctionInItsPlace(home: string) {
+  const aside = `${home}-aside`;
+  renameSync(home, aside);
+  seen.paths.length = 0;
+  symlinkSync(aside, home, "junction");
+  cleanup.push(() => {
+    rmSync(home);
+    renameSync(aside, home);
+  });
+  return aside;
+}
+
+// A junction needs no right that few have, so these run on Windows with real ones.
+describe("watch on, when a junction takes the home's place", () => {
+  // Windows refuses to move the folder of a running engine (EPERM), so this runs elsewhere only.
+  it.skipIf(process.platform === "win32")(
+    "ends the sharing",
+    async () => {
+      const engine = await engineWithProject();
+      const { said, running, wait } = await on(engine, engine.home, windows());
+
+      junctionInItsPlace(engine.home);
+
+      await vi.waitFor(() => expect(said.out).toContain("Sharing is off."), wait);
+      expect(await running).toBe(0);
+      expect(under(engine.home)).toEqual([]);
+    },
+    60_000,
+  );
+
+  /** A home of the command's own, beside the engine's, that names the engine. */
+  function ownHome(engine: { home: string }) {
+    const home = join(temp(), "home");
+    mkdirSync(home, { mode: 0o700 });
+    for (const file of ["engine.json", "token"]) {
+      writeFileSync(join(home, file), readFileSync(join(engine.home, file)), { mode: 0o600 });
+    }
+    return home;
+  }
+
+  it.each(["the question", "the key prompt"])(
+    "shares and writes nothing where the home is moved while %s is open",
+    async (prompt) => {
+      const engine = await engineWithProject();
+      const relay = await testRelay();
+      cleanup.push(() => relay.close());
+      const home = ownHome(engine);
+      const asked = prompt === "the question";
+      if (asked) putKey(home, rigKey());
+      const said = { err: "", code: undefined as number | undefined, aside: "" };
+      const move = () => {
+        said.aside = junctionInItsPlace(home);
+      };
+      const abort = new AbortController();
+      const running = run(
+        ["watch", "on", ...(asked ? [] : ["--yes"]), "--relay", relay.url, "--home", home],
+        {
+          stdout: () => {},
+          stderr: (text) => {
+            said.err += text;
+          },
+          env: {},
+          cwd: dirname(home),
+          signal: abort.signal,
+          platform: "win32",
+          checkWindows: windows(),
+          stdoutIsTTY: true,
+          confirm: async () => {
+            move();
+            return true;
+          },
+          readSecret: async () => {
+            move();
+            return rigKey();
+          },
+        } as WatchIo,
+      ).then((code) => {
+        said.code = code;
+      });
+      cleanup.push(() => {
+        abort.abort();
+        return running;
+      });
+
+      const wait = { timeout: 20_000, interval: 50 };
+      await vi.waitFor(() => expect(said.code, said.err).toBeDefined(), wait);
+      expect(said.code).not.toBe(0);
+      expect(said.err).toContain("no longer leads to");
+      expect(said.err).toContain("Nothing is shared");
+      expect(under(home)).toEqual([]);
+      // Nothing was written through the junction: no key where there was none, and at the
+      // question no lock either.
+      expect(existsSync(join(said.aside, "watch-key"))).toBe(asked);
+      if (asked) expect(existsSync(join(said.aside, "watch.lock"))).toBe(false);
+    },
+    60_000,
+  );
+});
+
 // `watch on` looks along the path it was given again with every beat.
 describe.runIf(process.platform !== "win32")(
   "watch on, when its path leads off this computer",
@@ -190,48 +329,6 @@ describe.runIf(process.platform !== "win32")(
       ["a mapped drive", "Z:\\team", windows({ "Z:": "Network" })],
       ["what cannot be told", "Z:\\team", windows({ "Z:": "Unknown" })],
     ] as const;
-
-    /** `watch on`, sharing, with `home` as it was given. */
-    async function on(
-      engine: Awaited<ReturnType<typeof testEngine>>,
-      home: string,
-      ps: RunPowerShell,
-    ) {
-      const relay = await testRelay();
-      cleanup.push(() => relay.close());
-      putKey(engine.home, rigKey());
-      const said = { out: "", err: "" };
-      const abort = new AbortController();
-      const args = ["watch", "on", "--yes", "--relay", relay.url, "--home", home];
-      const running = run(args, {
-        stdout: (text) => {
-          said.out += text;
-        },
-        stderr: (text) => {
-          said.err += text;
-        },
-        env: {},
-        cwd: engine.home,
-        signal: abort.signal,
-        platform: "win32",
-        checkWindows: ps,
-      } as WatchIo);
-      cleanup.push(() => {
-        abort.abort();
-        return running;
-      });
-      const wait = { timeout: 20_000, interval: 50 };
-      await vi.waitFor(() => expect(sharing(engine.home), said.err).toBeDefined(), wait);
-      await vi.waitFor(() => expect(said.out).toContain("Sharing is on"), wait);
-      return { said, running, wait };
-    }
-
-    async function engineWithProject() {
-      const engine = await testEngine();
-      cleanup.push(() => engine.remove());
-      await engine.project("kite-fen", "Kite Fen");
-      return engine;
-    }
 
     it.each(targets)(
       "ends the sharing at %s, and looks up nothing past the link",
@@ -253,68 +350,6 @@ describe.runIf(process.platform !== "win32")(
       },
       60_000,
     );
-
-    /** The home moved aside, and a junction to it in its place: `watch off` refuses that. */
-    function junctionInItsPlace(home: string) {
-      const aside = `${home}-aside`;
-      renameSync(home, aside);
-      seen.paths.length = 0;
-      symlinkSync(aside, home, "junction");
-      cleanup.push(() => {
-        rmSync(home);
-        renameSync(aside, home);
-      });
-      return aside;
-    }
-
-    it("ends the sharing where a junction takes the home's place", async () => {
-      const engine = await engineWithProject();
-      const { said, running, wait } = await on(engine, engine.home, windows());
-
-      junctionInItsPlace(engine.home);
-
-      await vi.waitFor(() => expect(said.out).toContain("Sharing is off."), wait);
-      expect(await running).toBe(0);
-      expect(under(engine.home)).toEqual([]);
-    }, 60_000);
-
-    it("shares nothing where the home is moved while the question is open", async () => {
-      const engine = await engineWithProject();
-      const relay = await testRelay();
-      cleanup.push(() => relay.close());
-      putKey(engine.home, rigKey());
-      const said = { err: "", code: undefined as number | undefined, aside: "" };
-      const abort = new AbortController();
-      const running = run(["watch", "on", "--relay", relay.url, "--home", engine.home], {
-        stdout: () => {},
-        stderr: (text) => {
-          said.err += text;
-        },
-        env: {},
-        cwd: dirname(engine.home),
-        signal: abort.signal,
-        platform: "win32",
-        checkWindows: windows(),
-        stdoutIsTTY: true,
-        confirm: async () => {
-          said.aside = junctionInItsPlace(engine.home);
-          return true;
-        },
-      } as WatchIo).then((code) => {
-        said.code = code;
-      });
-      cleanup.push(() => {
-        abort.abort();
-        return running;
-      });
-
-      const wait = { timeout: 20_000, interval: 50 };
-      await vi.waitFor(() => expect(said.code, said.err).toBeDefined(), wait);
-      expect(said.code).not.toBe(0);
-      expect(said.err).toContain("Nothing is shared");
-      expect(under(engine.home)).toEqual([]);
-      expect(existsSync(join(said.aside, "watch.lock"))).toBe(false);
-    }, 60_000);
 
     // Only this account or an administrator can do this: the order is what is held to.
     it.each(targets)(
