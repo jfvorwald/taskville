@@ -153,7 +153,7 @@ function unread(home: string, path: string, error: unknown): unknown {
   const why =
     homeUnusable(home, { code, path }) ??
     `${visible(path)} cannot be read (${code}): try again, or move that file away and give the rig key once more`;
-  return new CliError(EXIT.failure, why);
+  return new CliError(EXIT.auth, why);
 }
 
 /** The stored line and the relay it is for, both checked. An older file names no relay. */

@@ -55,11 +55,11 @@ const FORMS: [string, string[]][] = [
   ["watch name", ["watch name [(--project <id>"]],
   ["watch run", ["watch run [--home <dir>]"]],
   ["install", ["install claude-code|codex"]],
-  ["install claude-code", ["install claude-code|codex"]],
-  ["install codex", ["install claude-code|codex"]],
+  ["install claude-code", ["install claude-code --scope", "[--otel]", "[--prompt-line]"]],
+  ["install codex", ["install codex --scope", "[--prompt-line]"]],
   ["uninstall", ["uninstall claude-code|codex"]],
-  ["uninstall claude-code", ["uninstall claude-code|codex"]],
-  ["uninstall codex", ["uninstall claude-code|codex"]],
+  ["uninstall claude-code", ["uninstall claude-code --scope", "[--dry-run]"]],
+  ["uninstall codex", ["uninstall codex --scope", "[--dry-run]"]],
   ["demo", ["demo run --offline", "demo [start]"]],
   ["demo run", ["demo run --offline"]],
   ["demo start", ["demo [start]", "breaks"]],
@@ -82,6 +82,8 @@ describe("--help and -h", () => {
     expect(stdout).not.toContain("project add");
     expect(stdout).not.toContain("init");
     expect((await run(["status", "-h"])).stdout).not.toContain("watch");
+    // An option that only the other one takes.
+    expect((await run(["install", "codex", "-h"])).stdout).not.toContain("--otel");
     // What the system starts is told to who asks for it by name.
     expect((await run(["watch", "run", "-h"])).stdout).not.toContain("watch on [");
     for (const wide of [["--help"], ["watch", "--help"]]) {

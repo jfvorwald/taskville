@@ -184,6 +184,34 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(result.code, result.stderr).toBe(0);
   });
 
+  it("offers one for a folder whose name is cut in the middle of a pair", async () => {
+    const long = repository(`${"a".repeat(99)}\u{1F600}b`);
+    const refused = await run(["import", "git", "--project", "configured", "--root", long]);
+    expect(refused.stderr).not.toContain("no project can be made");
+    expect(await follow(refused.stderr.split("\nOr if ")[1] as string)).toHaveLength(2);
+  });
+
+  it("asks Git about no root that the message does not need, and about none twice", async () => {
+    const owned = repository("asked-about");
+    const plain = join(dir.path, "asked-plain");
+    mkdirSync(join(plain, "inside"), { recursive: true });
+    const add = (id: string, root: string) =>
+      run(["project", "add", "--id", id, "--name", id, "--root", root]);
+    expect((await add("asked", owned)).code).toBe(0);
+    expect((await add("asked-plain", plain)).code).toBe(0);
+    mkdirSync(join(owned, "inside"));
+    const asked = vi.mocked(runImportGit);
+    const about = async (project: string, root: string) => {
+      asked.mockClear();
+      await run(["import", "git", "--project", project, "--root", root]);
+      return asked.mock.calls.map(([path]) => path);
+    };
+
+    // Each that does not answer takes ten seconds.
+    expect(await about("configured", join(owned, "inside"))).toEqual([owned]);
+    expect(await about("asked-plain", join(plain, "inside"))).toEqual([plain]);
+  });
+
   it("offers no project that the engine would refuse", async () => {
     const tabbed = repository("bell\u0007here");
     const refused = await run(["import", "git", "--project", "configured", "--root", tabbed]);

@@ -55,9 +55,9 @@ import { checkReplaceable, prepareReplace } from "./install-windows.ts";
 // reinstall that changes nothing. Uninstall removes only Taskville's entries (a file install
 // created is removed once nothing else is in it).
 
-const INSTALL_USAGE =
+export const INSTALL_USAGE =
   "taskville install codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>] [--prompt-line]";
-const UNINSTALL_USAGE =
+export const UNINSTALL_USAGE =
   "taskville uninstall codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>]";
 
 /** The forwarder's hook: synchronous, because its answer is the decision. */

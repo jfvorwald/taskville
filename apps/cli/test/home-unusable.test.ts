@@ -435,7 +435,8 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
       disk.bad = "watch-key";
       const argv = ["watch", "on", "--relay", "http://127.0.0.1:9", "--yes", "--home", home];
       const result = await cli(argv, { cwd: dir.path });
-      expect(result.code).toBe(1);
+      // As for every rig key that cannot be used.
+      expect(result.code).toBe(5);
       oneSentence(result.stderr);
       expect(result.stderr).toContain(`${key} cannot be read (EIO): try again, or move that file`);
     } finally {
@@ -462,7 +463,7 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
         };
         const argv = ["watch", "on", "--relay", "http://127.0.0.1:9", ...more, "--home", home];
         const result = await cli(argv, io);
-        expect(result.code).toBe(1);
+        expect(result.code).toBe(5);
         oneSentence(result.stderr);
         expect(result.stderr).toContain(
           `cannot use ${key}, in the Taskville folder (permission denied)`,

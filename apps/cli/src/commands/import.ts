@@ -193,7 +193,8 @@ function itsOwn(asked: Asked, projects: Projects, folder: string): WayOn | { not
   if (git && top === undefined && !isNamed(join(folder, "HEAD"))) {
     return { not: nothingThere(folder) };
   }
-  const name = basename(folder).trim().slice(0, 100) || "project";
+  // By character, as the engine counts them: half of a pair would be refused.
+  const name = [...basename(folder).trim()].slice(0, 100).join("").trim() || "project";
   const platform = asked.io.platform ?? process.platform;
   // What the engine would refuse is not offered.
   const unfit = projectTextProblem({ name, roots: [folder] }, platform);
@@ -237,24 +238,35 @@ async function otherRoot(
   const named = `the project "${visible(projectId)}"`;
   // One that can be imported: a root that was deleted or moved is refused too, and `git` needs a
   // history.
+  // Asked once of each, and only where the message needs it: one that does not answer takes 10 s.
+  const histories = new Map<string, Promise<string | undefined>>();
+  const lacking = (path: string) => {
+    const history = histories.get(path) ?? noHistory(path);
+    histories.set(path, history);
+    return history;
+  };
   const offered = async (path: string) =>
-    isFolder(path) && (asked.kind !== "git" || (await noHistory(path)) === undefined);
+    isFolder(path) && (asked.kind !== "git" || (await lacking(path)) === undefined);
   const firstOffered = async (paths: readonly string[]) => {
     for (const path of paths) if (await offered(path)) return path;
     return undefined;
   };
-  const first = await firstOffered(projects.find((p) => p.id === projectId)?.roots ?? []);
-  const has: WayOn | undefined =
-    first === undefined
-      ? undefined
-      : {
-          lead: `import a root of ${named}:`,
-          commands: [importing(asked, projectId, first)],
-        };
+  const has = async (): Promise<WayOn | undefined> => {
+    const first = await firstOffered(projects.find((p) => p.id === projectId)?.roots ?? []);
+    if (first === undefined) return undefined;
+    return {
+      lead: `import a root of ${named}:`,
+      commands: [importing(asked, projectId, first)],
+    };
+  };
   const known = projects.flatMap((p) => p.roots);
   const { platform } = asked.io;
-  if (!mayLookUp(root, known, platform)) return withWays(asked, notLookedAt(root, platform), [has]);
-  if (!isFolder(root)) return withWays(asked, `There is no folder at ${visible(root)}.`, [has]);
+  if (!mayLookUp(root, known, platform)) {
+    return withWays(asked, notLookedAt(root, platform), [await has()]);
+  }
+  if (!isFolder(root)) {
+    return withWays(asked, `There is no folder at ${visible(root)}.`, [await has()]);
+  }
   const isRoot = (at: { root: string } | undefined) =>
     at !== undefined && real(at.root) === real(root);
   const own = locate(projects, root, projectId).best;
@@ -276,12 +288,12 @@ async function otherRoot(
       ? `is a root of ${of}`
       : `lies inside ${visible(found.root)}, a root of ${of}, and only a whole root is imported`;
     const why = `${visible(root)} ${what}.`;
-    const none = asked.kind === "git" ? await noHistory(found.root) : undefined;
+    const none = asked.kind === "git" ? await lacking(found.root) : undefined;
     if (none !== undefined) {
       // A repository inside a plain folder has a history of its own.
       const made = same ? undefined : itsOwn(asked, projects, whole);
       const own = made === undefined || "not" in made ? undefined : made;
-      return withWays(asked, `${why} ${none}`, [own, has]);
+      return withWays(asked, `${why} ${none}`, [own, await has()]);
     }
     const there = {
       lead: same ? "import it there:" : "import that root:",
@@ -292,8 +304,8 @@ async function otherRoot(
   const why = `${visible(root)} is not a root of ${named}, and no command changes a project's roots.`;
   const made = itsOwn(asked, projects, whole);
   return "not" in made
-    ? withWays(asked, `${why} ${made.not}`, [has])
-    : withWays(asked, why, [has, made]);
+    ? withWays(asked, `${why} ${made.not}`, [await has()])
+    : withWays(asked, why, [await has(), made]);
 }
 
 /** Waits `ms`, or until the signal aborts; the abort listener never outlives the timer. */
