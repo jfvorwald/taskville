@@ -3,12 +3,16 @@
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { pnpmStart, searchPathOnly } from "../../../apps/engine/src/config/programs.ts";
 import { bootstrap } from "./bootstrap.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
+searchPathOnly();
+
 function pnpmVersion(): string | undefined {
-  const r = spawnSync("pnpm", ["--version"], { cwd: root, encoding: "utf8" });
+  const pnpm = pnpmStart(["--version"]);
+  const r = spawnSync(pnpm.command, pnpm.args, { cwd: root, encoding: "utf8", shell: pnpm.shell });
   return r.status === 0 ? r.stdout.trim() : undefined;
 }
 
@@ -32,8 +36,10 @@ bootstrap(process.argv.slice(2), {
   run: (command, args, cwd, options) =>
     new Promise((resolve) => {
       const quiet = options?.quiet === true;
-      const child = spawn(command, args, {
+      const start = command === "pnpm" ? pnpmStart(args) : { command, args, shell: false };
+      const child = spawn(start.command, start.args, {
         cwd,
+        shell: start.shell,
         stdio: quiet ? ["inherit", "pipe", "pipe"] : "inherit",
       });
       if (quiet) {

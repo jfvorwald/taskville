@@ -97,7 +97,14 @@ function debugEnabled(): boolean {
 export function CityAgents(props: CityAgentsProps) {
   // Each project gets its own: nobody walks out of one city and into the next.
   const projectId = useData((s) => s.projectId, props.store ?? dataStore);
-  return <ProjectAgents key={projectId} {...props} />;
+  const stands = useData((s) => s.state !== null, props.store ?? dataStore);
+  // So does a city that emptied: who stood in it, where they were and who was left to a waiting
+  // line's count go with it, and none of it comes back with whoever is there next (M12.06).
+  const [seen, setSeen] = useState({ stands, emptied: 0 });
+  if (stands !== seen.stands) {
+    setSeen({ stands, emptied: stands ? seen.emptied : seen.emptied + 1 });
+  }
+  return <ProjectAgents key={`${seen.emptied} ${projectId}`} {...props} />;
 }
 
 function ProjectAgents({
@@ -343,8 +350,11 @@ function ProjectAgents({
     for (const a of nav.list()) {
       // Crew has navigation intents too, but its visible bots own their anchors.
       if (!lastViews.current.has(a.id)) {
-        // Nor is its path drawn, which it may have had until its parent was known.
+        // Nor is its path drawn, which it may have had until its parent was known, nor is it still
+        // walking or standing by the city's word: its own helpers go by that.
         drawnWays(anchors).delete(a.id);
+        movingSessions(anchors).delete(a.id);
+        restingSessions(anchors).delete(a.id);
         continue;
       }
       const p = placementFor(a.id);

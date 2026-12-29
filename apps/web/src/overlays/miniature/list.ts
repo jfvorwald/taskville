@@ -1,6 +1,7 @@
 import { useRef, useState, useSyncExternalStore } from "react";
 import { type LabelStore, movementLabels } from "../../city/movement/labels.ts";
 import type { Surface, ViewerContext } from "../../data/capabilities.ts";
+import { UNTIMED } from "../../data/citySource.ts";
 import type { DataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
@@ -14,11 +15,25 @@ import { type Card, createCardModel } from "./model.ts";
 /** One set of request numbers for the page, so that a request keeps its number at every size. */
 const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
 
+/** Frees the numbers of projects that are not to stay, where projects come and go (M12.06). */
+export function forgetNumbersOf(stays: (projectId: string) => boolean): void {
+  for (const key of NUMBERS.live.keys()) {
+    const [projectId] = JSON.parse(key.slice("request:".length)) as [string];
+    if (!stays(projectId)) NUMBERS.live.delete(key);
+  }
+}
+
 /** For a test that shares its page with others: no number has been given yet. */
 export function forgetNumbers(): void {
   NUMBERS.live.clear();
   NUMBERS.history.clear();
 }
+
+/**
+ * Until when a request is known to have waited (M11.45). While its project is not live nobody knows
+ * whether it still does, and the city keeps the last time it was known: `knownAt`.
+ */
+export const knownUntil = (knownAt: number | undefined, at: number): number => knownAt ?? at;
 
 export interface CardListProps {
   readonly store: DataStore;
@@ -71,6 +86,8 @@ export function useCardList(props: CardListProps) {
   return { rows, breakTime, listed };
 }
 
-/** How long a request has waited, as its card says it. */
+/** How long a request has waited, as its card says it; nothing where nobody was told since when. */
 export const waited = (card: Card, at: number): string | undefined =>
-  card.request === undefined ? undefined : formatWaiting(at - Date.parse(card.request.openedAt));
+  card.request === undefined || (card.request.openedAt === UNTIMED && card.request.timed !== true)
+    ? undefined
+    : formatWaiting(knownUntil(card.request.knownAt, at) - Date.parse(card.request.openedAt));

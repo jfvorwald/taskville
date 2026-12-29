@@ -2,7 +2,7 @@
 // API, so a scan of the web client keeps the list of routes it must answer honest.
 
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeStaging, pair, withSession } from "./support.ts";
 
@@ -60,10 +60,18 @@ function normalize(path: string): string {
     .replace(/[.-]+$/, "");
 }
 
+/** The watch page: a build of its own, fed by the relay. It asks an engine or a Worker nothing. */
+const WATCH_PAGE = join(WEB_SRC, "watch") + sep;
+
+/** The sources of the page that an engine or the Worker serves. */
+async function clientFiles(): Promise<string[]> {
+  return (await sourceFiles(WEB_SRC)).filter((file) => !file.startsWith(WATCH_PAGE));
+}
+
 /** Every `/v1/...` and `/health` path the client's non-test sources mention, ids normalized. */
 async function scanClientPaths(): Promise<Set<string>> {
   const found = new Set<string>();
-  for (const file of await sourceFiles(WEB_SRC)) {
+  for (const file of await clientFiles()) {
     const text = await readFile(file, "utf8");
     for (const match of text.matchAll(/(?<![\w/.:$-])\/v1(?:\/(?:\$\{[^}]*\}|[\w:.-]+))*/g)) {
       const path = normalize(match[0]);
@@ -90,6 +98,17 @@ describe("web client contract", () => {
       unknown,
       "client calls routes missing from ROUTES: add them here and to the Worker",
     ).toEqual([]);
+  });
+
+  it("holds nothing of the watch page, which is not scanned", async () => {
+    for (const file of await clientFiles()) {
+      for (const [, path = ""] of (await readFile(file, "utf8")).matchAll(
+        /(?:from|import)\s*\(?\s*"(\.[^"]*)"/g,
+      )) {
+        const target = join(dirname(file), path);
+        expect(target.startsWith(WATCH_PAGE), `${file} imports ${path}`).toBe(false);
+      }
+    }
   });
 
   it("covers every leaf route the client calls", async () => {

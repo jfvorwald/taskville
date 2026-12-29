@@ -24,6 +24,8 @@ import {
 import { wirePermissionBridge } from "@taskville/engine/src/bridge/wire.ts";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { ensureHome, ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
+import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
+import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { type EvidenceStore, openEvidenceStore } from "@taskville/engine/src/evidence/index.ts";
 import { registerFeedRoutes } from "@taskville/engine/src/feed/index.ts";
@@ -60,6 +62,7 @@ import type { Io, KeyInput } from "../context.ts";
 import { type Context, parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { PACKAGE_ROOT } from "../package-root.ts";
+import { sharing } from "../watch/state.ts";
 
 const USAGE = "taskville serve --headless [--port N] [--verbose] [--home <dir>]";
 
@@ -324,10 +327,11 @@ async function reclaimStale(
 
 export async function acquireLock(
   home: string,
-  deps: { pidAlive?: (pid: number) => boolean; waitMs?: number } = {},
+  // `file`: another lock of the same kind, `watch.lock` (M12.05).
+  deps: { pidAlive?: (pid: number) => boolean; waitMs?: number; file?: string } = {},
 ): Promise<() => void> {
   const alive = deps.pidAlive ?? pidAlive;
-  const path = join(home, LOCK_FILE);
+  const path = join(home, deps.file ?? LOCK_FILE);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
@@ -396,7 +400,7 @@ function writeRuntimeInfo(home: string, url: string, startedAt: Date, keyListene
   const path = join(home, RUNTIME_FILE);
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(info)}\n`, { mode: 0o600 });
-  renameSync(temp, path);
+  replaceFile(temp, path);
 }
 
 function removeRuntimeInfo(home: string): void {
@@ -501,6 +505,7 @@ export function composeServe(
         logger,
       }),
       health: () => engine?.health() ?? { db: "error", walMode: false },
+      sharing: () => sharing(home),
     });
     engine = bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing });
     // Persisted pairings (#113 default): digests in the `pairings` table.
@@ -599,6 +604,9 @@ export async function runEngine(
   prepare?: () => Promise<void>,
 ): Promise<number> {
   const { io, home } = context;
+  // Before anything is made or built.
+  const refusal = privateFilesProblem(io.platform);
+  if (refusal !== undefined) throw new CliError(EXIT.failure, refusal);
   const release = await acquireLock(home);
   try {
     const running = await liveEngine(home);

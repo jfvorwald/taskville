@@ -4,6 +4,7 @@ import { CityRoot } from "./city/index.tsx";
 import { createLabelStore, movementLabels, withDrawn } from "./city/movement/labels.ts";
 import { RenderPacer } from "./city/runtime/index.ts";
 import type { Surface } from "./data/capabilities.ts";
+import type { CitySource } from "./data/citySource.ts";
 import { useProjectFilter } from "./data/project.ts";
 import { useData } from "./data/react.ts";
 import type { DataStore } from "./data/store.ts";
@@ -28,13 +29,14 @@ function Offline({ engine }: { engine: DataStore }) {
 
 /**
  * The paired app: a WebGL canvas with the DOM overlay layer on top. Later tickets mount into
- * `CityRoot` (3D) and `OverlayRoot` (DOM); this file should not need to change.
+ * `CityRoot` (3D) and `OverlayRoot` (DOM); this file should not need to change. A page fed by
+ * another source than the engine gives it, and needs no pairing (M12.02).
  */
-export function SceneRoot({ surface }: { surface: Surface }) {
+export function SceneRoot({ surface, source }: { surface: Surface; source?: CitySource }) {
   const history = useHistoryPresentation();
   const { mode, time } = history;
   const live = mode === "live";
-  const { city, old } = useLiveCity(!live, surface);
+  const { city, old } = useLiveCity(!live, surface, source);
   const filter = useProjectFilter();
   // Live, the city holds every project; a recording is of one.
   const store = live ? city.drawn : history.store;

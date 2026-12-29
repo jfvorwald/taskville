@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { type Io, parseCommand, type Values } from "../context.ts";
@@ -8,6 +8,7 @@ import { PACKAGE_ROOT } from "../package-root.ts";
 import { settingsDiff } from "./install-diff.ts";
 import {
   backupPath,
+  backupPreview,
   checkHookRuntime,
   checkShim,
   type FileState,
@@ -286,13 +287,14 @@ export async function approve(
   return true;
 }
 
-/** Refuses if the file changed while the user read the diff. */
-export function unchangedSince(p: Plan, before: FileState): void {
-  const now = readState(p.target.path);
-  if (now.text !== before.text)
-    fail(
-      `settings file ${p.target.shown} changed while waiting; nothing was written, rerun to see the new diff`,
-    );
+/** Refuses if the file changed while the user read the diff, or a link took its place. */
+export function unchangedSince(p: Plan, before: FileState, left = "nothing was written"): void {
+  const { path, shown } = p.target;
+  if (p.scope === "project") {
+    projectSettingsTarget(dirname(dirname(path)), basename(dirname(path)), basename(path));
+  }
+  if (readState(path).text !== before.text)
+    fail(`settings file ${shown} changed while waiting; ${left}, rerun to see the new diff`);
 }
 
 /** A matcher that matches every occurrence: absent, "", or "*" (hooks reference). */
@@ -353,7 +355,12 @@ function alreadyInstalled(
   );
 }
 
-export async function install(io: Io, args: string[]): Promise<number> {
+/** `first` runs after the yes and before the hooks are written; if it fails, they are not (`init`). */
+export async function install(
+  io: Io,
+  args: string[],
+  first?: () => Promise<void>,
+): Promise<number> {
   const p = plan(io, args, INSTALL_USAGE);
   const { url, port, hookTimeoutSeconds } = engineTarget(p);
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
@@ -405,11 +412,15 @@ export async function install(io: Io, args: string[]): Promise<number> {
   let planned = hooksDone ? settings : addTaskvilleHooks(settings, command, bridge);
   if (otel !== undefined) planned = addOtelSettings(planned, port, otel.command);
   const next = settingsDone ? state.text : serialize(planned, detectIndent(state.text ?? ""));
+  // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
+  // already in it (then the first install's backup, if any, is the original).
+  const backUp = !settingsDone && removeTaskvilleHooks(settings).removed === 0;
   const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [
     `Hook command: ${command("PreToolUse")}`,
     shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
     ...filter.preview,
+    ...(backUp ? backupPreview(p.target.path, state) : []),
   ];
   if (otel !== undefined) {
     extra.push(
@@ -422,14 +433,16 @@ export async function install(io: Io, args: string[]): Promise<number> {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
+  if (first !== undefined) {
+    await first();
+    unchangedSince(p, state, "the hooks were not written");
+  }
 
   filter.install();
   installShim(p.home, SHIM_NAME, shimSource);
   if (otel !== undefined) installShim(p.home, OTEL_HELPER_NAME, otel.source);
   if (!settingsDone && next !== undefined) {
-    // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
-    // already in it (then the first install's backup, if any, is the original).
-    if (removeTaskvilleHooks(settings).removed === 0) writeBackupOnce(p.target.path, state);
+    if (backUp) writeBackupOnce(p.target.path, state);
     writeAtomic(p.target.path, next, state.mode);
   }
   io.stdout(

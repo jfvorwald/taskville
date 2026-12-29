@@ -215,7 +215,7 @@ function faint(): { faults: string[]; texts: number; marks: number } {
   }
   // A line runs over the city on a casing of its own, which is what it is read against.
   for (const group of all('[data-testid="miniature-line"]')) {
-    const [casing, stroke] = all("path", group);
+    const [casing, stroke] = all("line", group);
     if (casing === undefined || stroke === undefined) continue;
     const paint_ = getComputedStyle(casing);
     const [r, g, b, a] = rgba(paint_.stroke);
@@ -323,6 +323,99 @@ it.each([
     }
   }
   expect([...new Set(found)]).toEqual([]);
+});
+
+/** The page as it is on the glass, by the pixel. */
+async function glass(): Promise<(x: number, y: number) => Rgba> {
+  const image = new Image();
+  image.src = `data:image/png;base64,${await page.screenshot({ save: false })}`;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (context === null) throw new Error("no 2d canvas");
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, image.width, image.height);
+  const scale = image.width / window.innerWidth;
+  return (x, y) => {
+    const at = (Math.floor(y * scale) * image.width + Math.floor(x * scale)) * 4;
+    return [data[at] ?? 0, data[at + 1] ?? 0, data[at + 2] ?? 0, 1];
+  };
+}
+
+/**
+ * How far each request's line stands out from what it covers: at places along it, the most that
+ * any pixel across it differs from the same pixel with no line drawn. The middle value of those.
+ */
+async function requestLines(expected: readonly string[]): Promise<number[]> {
+  const asking = all('[data-testid="agent-label"][data-request]').map((c) => c.dataset.agentId);
+  const lines = all('[data-testid="miniature-line"]').filter((g) => asking.includes(g.dataset.for));
+  expect(lines.map((g) => g.dataset.for)).toEqual(expected);
+  const drawn = await glass();
+  const layer = lines[0]?.closest("svg");
+  if (!layer) throw new Error("no request has a line");
+  layer.style.visibility = "hidden";
+  const bare = await glass();
+  layer.style.visibility = "";
+  return lines.map((group) => {
+    const line = group.querySelector("line:last-of-type") as SVGLineElement;
+    const origin = layer.getBoundingClientRect();
+    const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map((n) => Number(line.getAttribute(n)));
+    const [dx, dy] = [(x2 ?? 0) - (x1 ?? 0), (y2 ?? 0) - (y1 ?? 0)];
+    const length = Math.hypot(dx, dy);
+    const found: number[] = [];
+    for (let along = 4; along < length - 4; along += 3) {
+      let most = 0;
+      for (let across = -3; across <= 3; across += 0.5) {
+        const x = origin.left + (x1 ?? 0) + (dx * along - dy * across) / length;
+        const y = origin.top + (y1 ?? 0) + (dy * along + dx * across) / length;
+        const [with_, without] = [drawn(x, y), bare(x, y)];
+        // Untouched pixels are no part of the line: there it passes under a card.
+        if (with_.some((v, i) => Math.abs(v - (without[i] ?? 0)) > 8)) {
+          most = Math.max(most, ratio(with_, without));
+        }
+      }
+      if (most > 0) found.push(most);
+    }
+    expect(found.length, "a line long enough to be read").toBeGreaterThan(5);
+    return found.sort((a, b) => a - b)[Math.floor(found.length / 2)] ?? 0;
+  });
+}
+
+// M11.45: in the light themes by day a request's line was amber on tan, and hard to find.
+it("draws a request's line 3 to 1 against the ground in every theme, by day and night", async () => {
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  vi.stubGlobal("fetch", appFetch(five()));
+  selectProject("p0");
+  await page.viewport(1440, 900);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.id = "root";
+  view = await render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+    { container },
+  );
+  await vi.waitFor(() => expect(movementLabels.getSnapshot()).toHaveLength(5), WAIT);
+  await vi.waitFor(
+    () => expect(all('[data-testid="agent-label"][data-request]')).toHaveLength(2),
+    WAIT,
+  );
+  await document.fonts.ready;
+  const found: string[] = [];
+  for (const theme of THEMES) {
+    for (const mode of MODES) {
+      getSettingsStore().set("theme", theme);
+      getSettingsStore().set("dayNight", mode);
+      await new Promise((done) => setTimeout(done, 1_500));
+      // The second asker's card lies right beside them, which needs no line.
+      for (const read of await requestLines(["asker-1"])) {
+        if (read < 3) found.push(`${theme} ${mode}: ${read.toFixed(2)} of 3`);
+      }
+    }
+  }
+  expect(found).toEqual([]);
 });
 
 it("gives the sound and notification switches a box that shows on or off, in every theme", async () => {

@@ -20,6 +20,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { drawer } from "../agent-list/drawer.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { work } from "./layout.ts";
 import { forgetNumbers } from "./list.ts";
 import "../../styles/tokens.css";
 
@@ -251,6 +252,17 @@ it.each([
   press("7");
   await settle();
   expect(cardText()).toContain(`${last}-first`);
+});
+
+// #704: with many more than the view can hold, placing the cards stopped the page for seconds.
+it("answers a key with fifty agents who ask, and no look at the places goes on long", async () => {
+  await appOn(askers(50).engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+  press("2");
+  await shows("asker-2-first");
+  // Counted in places looked at, which is the same on every computer: some 50 ms of work.
+  expect(work.places).toBeGreaterThan(0);
+  expect(work.places).toBeLessThan(500_000);
 });
 
 it("leaves typing, chords and held keys alone", async () => {

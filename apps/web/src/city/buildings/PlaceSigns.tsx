@@ -2,9 +2,11 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { Matrix4, OrthographicCamera, type Vector3 } from "three";
 import { worldAnchors } from "../../overlays/host/index.ts";
+import { drawnHelpers, movingSessions, walkingHelpers } from "../crew/subagents/bodies.ts";
 import { CITY_CAMERA, type CityLayout, fitZoom, type QueueArm } from "../layout/index.ts";
 import { agentAnchorId } from "../movement/anchorId.ts";
 import { movementLabels } from "../movement/labels.ts";
+import { HAND_UP, HELPER } from "../movement/silhouette.ts";
 import { partCorners } from "./Buildings.tsx";
 import { hullInView } from "./inView.ts";
 import styles from "./PlaceSigns.module.css";
@@ -40,24 +42,73 @@ const COURIER_HEIGHT = 70;
 const PALM_SIZE = 16;
 /** How near a place in line, in meters, somebody has to stand to be waiting at it. */
 const AT_PLACE = 0.05;
+/** How far, in meters, somebody may seem to move from one frame to the next and still stand. */
+const STILL = 0.001;
+/** A small robot's label point hangs lower than this, a full-size one's higher. */
+const SMALL_BELOW = 3.5;
 
-/** Whoever stands at a place of one of these lines, where they are on the ground. */
-function standingIn(queue: readonly QueueArm[]): (readonly [x: number, z: number])[] {
-  return movementLabels.getSnapshot().flatMap(({ id }) => {
-    const head = worldAnchors.getAnchor(agentAnchorId(id));
-    if (head === undefined) return [];
-    const [x, , z] = head;
-    const inLine = queue.some((arm) => {
-      const rank = Math.round((x - arm.x) / arm.step);
-      return (
-        rank >= 0 &&
-        Math.abs(z - arm.z) < AT_PLACE &&
-        Math.abs(x - arm.x - rank * arm.step) < AT_PLACE
-      );
-    });
-    return inLine ? [[x, z] as const] : [];
-  });
+interface Figure {
+  x: number;
+  z: number;
+  small: boolean;
+  asking: boolean;
 }
+
+/** Everyone the city draws: those who stand, and those not yet seen to. */
+interface Crowd {
+  readonly stand: Map<string, Figure>;
+  /** `seen` once a frame has noted where they are, for the next one to compare. */
+  readonly stir: Map<string, Figure & { seen: boolean }>;
+}
+
+const stayed = (was: Figure, x: number, z: number) =>
+  Math.abs(was.x - x) < STILL && Math.abs(was.z - z) < STILL;
+
+/**
+ * Sorts out who has come, gone or moved. `stirred`: somebody is new on the move. `changed`: who
+ * is to be kept clear of is not who it was.
+ */
+function lookAround({ stand, stir }: Crowd): { stirred: boolean; changed: boolean } {
+  let stirred = false;
+  let changed = false;
+  const here = new Set<string>();
+  for (const { id, urgent } of movementLabels.getSnapshot()) {
+    const head = worldAnchors.getAnchor(agentAnchorId(id));
+    // One behind the crew's marker is labelled there and has no body.
+    if (head === undefined || drawnHelpers(worldAnchors).get(id) === null) continue;
+    here.add(id);
+    const [x, y, z] = head;
+    const small = y < SMALL_BELOW;
+    const stood = stand.get(id);
+    if (stood && stood.small === small && stayed(stood, x, z)) {
+      changed ||= stood.asking !== urgent;
+      stood.asking = urgent;
+      continue;
+    }
+    changed = stand.delete(id) || changed;
+    const moving = stir.get(id);
+    if (moving) {
+      moving.asking = urgent;
+      moving.small = small;
+    } else {
+      stir.set(id, { x, z, small, asking: urgent, seen: false });
+      stirred = true;
+    }
+  }
+  for (const id of stand.keys()) if (!here.has(id)) changed = stand.delete(id) || changed;
+  for (const id of stir.keys()) if (!here.has(id)) stir.delete(id);
+  return { stirred, changed };
+}
+
+const atPlace = (queue: readonly QueueArm[], { x, z }: Figure) =>
+  queue.some((arm) => {
+    const rank = Math.round((x - arm.x) / arm.step);
+    return (
+      rank >= 0 &&
+      Math.abs(z - arm.z) < AT_PLACE &&
+      Math.abs(x - arm.x - rank * arm.step) < AT_PLACE
+    );
+  });
 
 /** Project the landmark envelopes with the camera already used for the city. */
 export function PlaceSigns({ layout }: { layout: CityLayout }) {
@@ -67,6 +118,11 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
   const bounds = useRef(new Map<Element, ResizeObserverSize>());
   const projection = useMemo(() => new Matrix4(), []);
   const previous = useRef({ matrix: new Matrix4(), width: 0, height: 0 });
+  const crowd = useRef<Crowd>({ stand: new Map(), stir: new Map() });
+  /** Somebody came to rest or left since the names were placed. */
+  const stale = useRef(false);
+  /** Where each name last stood, while the camera and the sizes stay. */
+  const kept = useRef(new Map<string, ScreenBox>());
   const places = useMemo(
     () =>
       layout.areas
@@ -121,30 +177,30 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
     parent.append(layer);
     previous.current.width = 0;
     invalidate();
-    // The people waiting at Security are kept clear of too: place the signs again when the line
-    // changes, which no camera move tells.
-    const line = places.find(({ area }) => area.id === "security")?.area.queue ?? [];
-    let stood = JSON.stringify(standingIn(line));
+    // Those who stand are kept clear of too: place the names again when one comes to rest or
+    // leaves, which no camera move tells.
+    const people = crowd.current;
     // Everyone who moved in one frame has moved by the time the queued look runs.
     let asked = false;
     const compare = () => {
       asked = false;
-      const now = JSON.stringify(standingIn(line));
-      if (now === stood) return;
-      stood = now;
-      previous.current.width = 0;
-      invalidate();
+      const { stirred, changed } = lookAround(people);
+      if (changed) stale.current = true;
+      if (stirred || changed) invalidate();
     };
     const look = () => {
       if (asked) return;
       asked = true;
       queueMicrotask(compare);
     };
+    lookAround(people);
     const offAnchors = worldAnchors.subscribe(look);
     const offRows = movementLabels.subscribe(look);
     return () => {
       offAnchors();
       offRows();
+      people.stand.clear();
+      people.stir.clear();
       observer.disconnect();
       sizes.clear();
       layer.remove();
@@ -153,14 +209,39 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
   }, [gl, invalidate, places]);
 
   useFrame(({ camera, size }) => {
+    // One stands who is where the frame before saw them, on no way anywhere.
+    const { stand, stir } = crowd.current;
+    for (const [id, figure] of stir) {
+      const head = worldAnchors.getAnchor(agentAnchorId(id));
+      if (head === undefined) continue;
+      const [wx, , wz] = head;
+      // Whoever draws the body says whether it is on a way.
+      const onWay = drawnHelpers(worldAnchors).has(id) ? walkingHelpers : movingSessions;
+      if (figure.seen && stayed(figure, wx, wz) && !onWay(worldAnchors).has(id)) {
+        stir.delete(id);
+        stand.set(id, figure);
+        stale.current = true;
+        continue;
+      }
+      // A canvas that draws only on demand still needs the frame that compares.
+      if (!figure.seen) invalidate();
+      figure.x = wx;
+      figure.z = wz;
+      figure.seen = true;
+    }
+
     // The scene camera is orthographic. Project each envelope's highest screen point using
     // the signs of the projection row, independent of orbit, zoom and viewport.
     if (!(camera instanceof OrthographicCamera)) return;
     camera.updateMatrixWorld();
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const last = previous.current;
-    if (size.width === last.width && size.height === last.height && projection.equals(last.matrix))
-      return;
+    const same =
+      size.width === last.width && size.height === last.height && projection.equals(last.matrix);
+    if (same && !stale.current) return;
+    stale.current = false;
+    // A new view or size places every name afresh.
+    if (!same) kept.current.clear();
     last.matrix.copy(projection);
     last.width = size.width;
     last.height = size.height;
@@ -192,13 +273,38 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
 
     let waitingFeet = 0;
     const security = places.find(({ area }) => area.id === "security")?.area;
-    for (const [wx, wz] of standingIn(security?.queue ?? [])) {
-      const x = screenX(m[0] * wx + m[8] * wz + m[12]);
-      const bottom = screenY(m[1] * wx + m[9] * wz + m[13]);
-      occupied.push({ left: x - halfBody, top: bottom - bodyHeight, right: x + halfBody, bottom });
-      waitingFeet = Math.max(waitingFeet, bottom);
+    for (const figure of stand.values()) {
+      const x = screenX(m[0] * figure.x + m[8] * figure.z + m[12]);
+      const bottom = screenY(m[1] * figure.x + m[9] * figure.z + m[13]);
+      // A measured outline around these feet, at this zoom.
+      const drawn = ([l, t, r, b]: (typeof HELPER)[number]): ScreenBox => ({
+        left: x + l * scale,
+        top: bottom + t * scale,
+        right: x + r * scale,
+        bottom: bottom + b * scale,
+      });
+      if (figure.small) occupied.push(...HELPER.map(drawn));
+      else {
+        occupied.push({
+          left: x - halfBody,
+          top: bottom - bodyHeight,
+          right: x + halfBody,
+          bottom,
+        });
+        if (figure.asking) occupied.push(drawn(HAND_UP));
+      }
+      if (security && atPlace(security.queue, figure)) waitingFeet = Math.max(waitingFeet, bottom);
     }
 
+    const free = (box: ScreenBox) => !occupied.some((other) => overlaps(box, other));
+    const stands = (sign: HTMLSpanElement, id: string, box: ScreenBox) => {
+      sign.hidden = false;
+      occupied.push(box);
+      kept.current.set(id, box);
+      sign.style.left = `${(box.left + box.right) / 2}px`;
+      sign.style.top = `${box.bottom}px`;
+    };
+    const wanting: { sign: HTMLSpanElement; id: string; boxes: ScreenBox[] }[] = [];
     for (const [index, { area, parts }] of places.entries()) {
       const sign = elements.current[index];
       const border = sign && bounds.current.get(sign);
@@ -266,26 +372,39 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
           { center, bottom: Math.max(securityFeet, waitingFeet) + height + SIGN_GAP },
         );
       }
-      const box = choices
+      const boxes = choices
         .map(({ center, bottom }) => ({
           left: center - halfWidth,
           top: bottom - height,
           right: center + halfWidth,
           bottom,
         }))
-        .find(
+        .filter(
           (box) =>
-            box.left >= 0 &&
-            box.right <= size.width &&
-            box.top >= 0 &&
-            box.bottom <= size.height &&
-            !occupied.some((other) => overlaps(box, other)),
+            box.left >= 0 && box.right <= size.width && box.top >= 0 && box.bottom <= size.height,
         );
-      sign.hidden = box === undefined;
-      if (box) {
-        occupied.push(box);
-        sign.style.left = `${box.left + halfWidth}px`;
-        sign.style.top = `${box.bottom}px`;
+      wanting.push({ sign, id: area.id, boxes });
+    }
+
+    // A name whose place is still one of its choices, and free, keeps it, before any other
+    // looks for one: so that none is pushed off a place it stands well in.
+    const moving = wanting.filter(({ sign, id, boxes }) => {
+      const was = kept.current.get(id);
+      const box =
+        was &&
+        boxes.find(
+          (box) => Math.abs(box.left - was.left) < 0.5 && Math.abs(box.bottom - was.bottom) < 0.5,
+        );
+      if (!box || !free(box)) return true;
+      stands(sign, id, box);
+      return false;
+    });
+    for (const { sign, id, boxes } of moving) {
+      const box = boxes.find(free);
+      if (box) stands(sign, id, box);
+      else {
+        sign.hidden = true;
+        kept.current.delete(id);
       }
     }
   });

@@ -47,16 +47,14 @@ const ABOVE_AND_UNDER: readonly Box[] = [
 // M11.29: a helper as drawn at its own scale, its tools included, and of one that asks its head
 // and its raised hand, each as measured. Tighter than the boxes above: a helper steps aside only
 // where it would really cover one of the two.
-const HELPER: readonly Box[] = [
+export const HELPER: readonly Box[] = [
   [-12, -62, 13, -50],
   [-20, -50, 28, -36],
   [-27, -36, 28, -2],
   [-11, -2, 11, 7],
 ];
-const FACE: readonly Box[] = [
-  [-22, -80, 20, -30],
-  [20, -73, 44, -44],
-];
+export const HAND_UP: Box = [20, -73, 44, -44];
+const FACE: readonly Box[] = [[-22, -80, 20, -30], HAND_UP];
 const WHOLE: readonly Box[] = [...FACE, [-22, -30, 22, 6]];
 // How much farther from the viewer a helper may stand and still reach in front, tools first.
 const REACH_PX = 8;

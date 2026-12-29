@@ -52,6 +52,15 @@ export function identifyOnPage(agents: readonly ScopedAgent[], timeZone: string)
   return page;
 }
 
+/**
+ * Forgets who is not to stay, for a page whose sources give new IDs for as long as it is open
+ * (M12.06). Telling namesakes apart is slow among many, and the engine's page does not do this.
+ */
+export function forgetOnPage(stays: (projectId: string, agentId: string) => boolean): void {
+  const left = [...page].filter(([key]) => stays(...(JSON.parse(key) as [string, string])));
+  if (left.length !== page.size) page = new Map(left);
+}
+
 export const identityOnPage = (projectId: string, agentId: string): Identity | undefined =>
   page.get(keyOf(projectId, agentId));
 

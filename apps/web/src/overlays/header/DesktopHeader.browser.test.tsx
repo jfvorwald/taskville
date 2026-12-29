@@ -14,6 +14,7 @@ import {
 import { App } from "../../App.tsx";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { appEngine } from "../../wiring/livingMiniature.fixture.tsx";
+import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
 
 // M11.36: what the header says when the city may be behind. All data is synthetic.
@@ -445,9 +446,69 @@ it.each([
     expect(type(said)).toEqual(type(badge));
   }
   const agents = page.getByRole("button", { name: /^Agents/u }).element();
-  expect(partialSign().element().textContent).toBe("partial");
+  expect(partialSign().element().textContent).toBe("So far:");
   expect(type(partialSign().element())).toEqual(type(agents));
   expect(crowding()).toEqual([]);
+});
+
+// M11.45: the word stands in front of the counts and reads on into them, one word space away.
+it.each([
+  ["somebody asks", true, undefined],
+  ["somebody asks, in a light theme by day", true, "solarpunk" as const],
+  ["nobody asks", false, undefined],
+])("says so far, one word space before the counts, where %s", async (_name, asked, day) => {
+  await page.viewport(1440, 900);
+  await city((engine) => {
+    if (asked) {
+      const emit = eventLog("p");
+      engine.add("p", [
+        register(emit, "p-person"),
+        emit("request.opened", { requestId: "r1", kind: "input" }, { agentId: "p-person" }),
+      ]);
+    }
+    engine.hold(snapshotOfQ);
+  });
+  await expect.element(partialSign(), WAIT).toBeVisible();
+  // Chosen as a viewer does: what is only written on the page is written over at the next apply.
+  const settings = getSettingsStore();
+  const before = settings.getSnapshot();
+  if (day !== undefined) {
+    settings.set("theme", day);
+    settings.set("dayNight", "day");
+    await expect.poll(() => document.documentElement.dataset.theme, WAIT).toBe(day);
+  }
+  try {
+    await document.fonts.ready;
+    const sign = partialSign().element();
+    expect(sign.textContent).toBe("So far:");
+    const words = document.createRange();
+    words.selectNodeContents(sign);
+    const next = asked
+      ? page.getByRole("button", { name: "1 needs you", exact: true }).element()
+      : page.getByRole("button", { name: /^Agents/u }).element();
+    // What is seen of the button: its own paint where it has one, else its icon.
+    const painted = getComputedStyle(next).backgroundColor !== "rgba(0, 0, 0, 0)";
+    expect(painted).toBe(day !== undefined);
+    const seen = painted ? next : (next.querySelector("svg") as Element);
+    const gap = seen.getBoundingClientRect().left - words.getBoundingClientRect().right;
+    const size = Number.parseFloat(getComputedStyle(sign).fontSize);
+    expect(gap).toBeGreaterThan(size * 0.22);
+    expect(gap).toBeLessThan(size * 0.4);
+    expect(crowding()).toEqual([]);
+    // Under the pointer it is painted, and the paint stands clear of the words; nothing moves.
+    const places = () =>
+      [sign, next, seen].map((element) => JSON.stringify(element.getBoundingClientRect()));
+    const atRest = places();
+    await page.elementLocator(next).hover();
+    expect(next.matches(":hover")).toBe(true);
+    expect(getComputedStyle(next).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(places()).toEqual(atRest);
+    const clear = next.getBoundingClientRect().left - words.getBoundingClientRect().right;
+    expect(clear).toBeGreaterThanOrEqual(2);
+  } finally {
+    settings.set("theme", before.theme);
+    settings.set("dayNight", before.dayNight);
+  }
 });
 
 // Five projects still being read, each name as wide as a name of its length gets.
@@ -677,7 +738,8 @@ async function fourProjects() {
       engine.add(project, [register(eventLog(project), `${project}-person`)]);
     }
     for (const [id, project] of engine.projects) project.name = `WWWWWWWWW${id}`;
-    engine.fail(snapshotOfQ, garbled, 1_000);
+    // Two not loaded: with one the fourth filter came within a few pixels of fitting.
+    engine.fail((url) => isSnapshot(url) && /\/[qr]\//u.test(url), garbled, 1_000);
   });
   await expect.element(partialSign(), WAIT).toBeVisible();
   await expect.element(page.getByRole("combobox", { name: "Project" }), WAIT).toBeVisible();

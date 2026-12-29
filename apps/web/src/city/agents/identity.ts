@@ -78,6 +78,19 @@ export function presentProjects(ids: readonly string[]): void {
   recolour(before, [...listed, ...unlisted]);
 }
 
+/** Forgets the colours of projects that are not to stay, where projects come and go (M12.06). */
+export function forgetColoursOf(stays: (projectId: string) => boolean): void {
+  listed = listed.filter(stays);
+  unlisted = unlisted.filter(stays);
+  if (colours === null) return;
+  colours = new Map([...colours].filter(([projectId]) => stays(projectId)));
+  try {
+    globalThis.localStorage.setItem(COLOURS_KEY, JSON.stringify([...colours]));
+  } catch {
+    // Private mode, a full quota or no storage: there is nothing to take out.
+  }
+}
+
 /** The project's colour, the same for everyone in it and in every state. */
 export function projectColor(projectId: string): string {
   let index = colours?.get(projectId);

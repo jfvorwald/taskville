@@ -535,6 +535,7 @@ a loopback origin plus the bridge route.
 
 `200 { "status": "ok", "db": "ok", "walMode": true, "uptimeSeconds", "version" }`;
 `503` with `db: "error"` when the database cannot be read.
+While `taskville watch on` shares this computer, both also carry `"sharing": { "since", "run" }`: since when, and which run.
 
 ## Later routes (ARCHITECTURE.md section 10, not in this feature)
 

@@ -125,6 +125,11 @@ const fallback: Presentation = {
 };
 const Context = createContext<Presentation | null>(null);
 
+/** Whether anything here can open a recording: a page without the provider has no History. */
+export function useHistoryOffered(): boolean {
+  return useContext(Context) !== null;
+}
+
 export function useHistoryPresentation(): Presentation {
   return useContext(Context) ?? fallback;
 }

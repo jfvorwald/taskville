@@ -1,0 +1,185 @@
+// What says that something is shared (M12.05). `taskville watch on` holds `<home>/watch.lock`
+// while it runs and keeps `<home>/watch-state.json`, and both `watch status` and the engine's
+// `/health`, which puts "Shared" on the local page, read them here. Something is shared while the
+// lock and the state are one live process's and the state is fresh. The publisher sends under the
+// same test, so nothing is sent that the page does not show.
+//
+// Removing the lock therefore turns sharing off (`watch off`). The state's freshness is its
+// modification time, so that a process number that another program got after a `kill -9` keeps
+// nothing on.
+
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lutimesSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
+import { relayAddress } from "./address.ts";
+import type { PublisherProblem } from "./publisher.ts";
+
+export const WATCH_LOCK_FILE = "watch.lock";
+export const WATCH_STATE_FILE = "watch-state.json";
+/** A state that has not been touched for this long is taken for no publisher's. */
+export const STALE_MS = 10_000;
+
+/** A state holds one encoded state of 64 KiB at most, escaped once more, and little else. */
+const MAX_STATE_BYTES = 256 * 1024;
+
+export interface WatchRecord {
+  pid: number;
+  /** Made up anew by each `watch on`: how it knows its own sharing in what the engine says. */
+  run: string;
+  since: string;
+  relay: string;
+  engine: "following" | "not_following";
+  /** The last state the relay took, byte for byte. */
+  sent?: { at: string; body: string };
+  /** The status of the relay's latest answer. */
+  answer?: number;
+  problems: PublisherProblem[];
+}
+
+const PROBLEMS = {
+  engine_unreachable: true,
+  engine_version: true,
+  projection_failed: true,
+  relay_unreachable: true,
+  relay_refused: true,
+  relay_too_fast: true,
+  bad_key: true,
+  not_shown: true,
+} satisfies Record<PublisherProblem, true>;
+
+const INSTANT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+const RUN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+const isInstant = (value: unknown): value is string =>
+  typeof value === "string" && INSTANT.test(value);
+
+/**
+ * A plain file's text and age, under the checks the key file is read with: this user's, closed to
+ * others and no link. Undefined otherwise.
+ */
+export function readPlain(path: string, max: number): { text: string; at: number } | undefined {
+  let fd: number;
+  try {
+    const noFollow = constants.O_NOFOLLOW ?? 0;
+    fd = openSync(path, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    return undefined;
+  }
+  try {
+    const stats = fstatSync(fd);
+    const uid = process.getuid?.();
+    if (!stats.isFile() || stats.size > max) return undefined;
+    if ((uid !== undefined && stats.uid !== uid) || (stats.mode & 0o077) !== 0) return undefined;
+    return { text: readFileSync(fd, "utf8"), at: stats.mtimeMs };
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The record a text holds, field by field, or undefined: the file is not trusted. */
+function parseRecord(text: string): WatchRecord | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const { pid, run, since, relay, engine, sent, answer, problems } = value as Record<
+    string,
+    unknown
+  >;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 1 || pid > 2147483647) {
+    return undefined;
+  }
+  if (typeof run !== "string" || !RUN.test(run)) return undefined;
+  if (!isInstant(since)) return undefined;
+  if (typeof relay !== "string" || relayAddress(relay) === undefined) return undefined;
+  if (engine !== "following" && engine !== "not_following") return undefined;
+  if (!Array.isArray(problems)) return undefined;
+  if (!problems.every((p) => typeof p === "string" && Object.hasOwn(PROBLEMS, p))) return undefined;
+  const last = sent as { at?: unknown; body?: unknown } | undefined;
+  if (last !== undefined && !(isInstant(last?.at) && typeof last?.body === "string")) {
+    return undefined;
+  }
+  return {
+    pid,
+    run,
+    since,
+    relay,
+    engine,
+    ...(last === undefined ? {} : { sent: { at: last.at as string, body: last.body as string } }),
+    ...(typeof answer === "number" ? { answer } : {}),
+    problems: problems as PublisherProblem[],
+  };
+}
+
+/** The state file, and when it was last touched. */
+export function readRecord(home: string): (WatchRecord & { at: number }) | undefined {
+  const file = readPlain(join(home, WATCH_STATE_FILE), MAX_STATE_BYTES);
+  const record = file === undefined ? undefined : parseRecord(file.text);
+  return record === undefined ? undefined : { ...record, at: (file as { at: number }).at };
+}
+
+/**
+ * Writes the state, mode 0600, as a new file renamed into place, so that a reader gets a whole
+ * one and a link at the path is replaced. Where nothing changed it is only touched.
+ */
+export function writeRecord(home: string, record: WatchRecord): void {
+  const path = join(home, WATCH_STATE_FILE);
+  const text = `${JSON.stringify(record)}\n`;
+  if (readPlain(path, MAX_STATE_BYTES)?.text === text) {
+    const now = new Date();
+    lutimesSync(path, now, now);
+    return;
+  }
+  const temp = `${path}.${process.pid}.tmp`;
+  rmSync(temp, { force: true });
+  writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
+  replaceFile(temp, path);
+}
+
+export function removeRecord(home: string): void {
+  rmSync(join(home, WATCH_STATE_FILE), { force: true });
+}
+
+/** The process number in the publisher's lock. */
+export function lockHolder(home: string): number | undefined {
+  const text = readPlain(join(home, WATCH_LOCK_FILE), 32)?.text.trim();
+  return text !== undefined && /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
+}
+
+/** Whether the process is alive and this user's: the publisher is never another user's. */
+export function ownProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a state was touched of late. One dated ahead of the clock was not. */
+export const isFresh = (at: number, now: number = Date.now()): boolean =>
+  Math.abs(now - at) < STALE_MS;
+
+/** The publisher that is sharing now, or undefined. */
+export function sharing(home: string, now: number = Date.now()): WatchRecord | undefined {
+  const record = readRecord(home);
+  if (record === undefined || !isFresh(record.at, now)) return undefined;
+  if (lockHolder(home) !== record.pid || !ownProcessAlive(record.pid)) return undefined;
+  const { at: _, ...rest } = record;
+  return rest;
+}

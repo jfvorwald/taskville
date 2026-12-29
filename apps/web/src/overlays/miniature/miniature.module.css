@@ -45,6 +45,23 @@
   fill: var(--tv-need-line);
 }
 
+/* M11.45: amber on the tan of a light city by day was hard to find. There a request's line has the
+   dark edge its card has, which reads 3 to 1 against that ground. The other looks read as they
+   are, and keep their casing. */
+:global(:root[data-mode="day"]:is([data-theme="aero"], [data-theme="solarpunk"], [data-theme="steampunk"]))
+  .needLine
+  .casing {
+  stroke: var(--tv-need-ink);
+  stroke-width: 3.6;
+  opacity: 1;
+}
+
+:global(:root[data-mode="day"]:is([data-theme="aero"], [data-theme="solarpunk"], [data-theme="steampunk"]))
+  .needLine
+  circle {
+  stroke: var(--tv-need-ink);
+}
+
 .line[data-lit="true"] .stroke {
   stroke: var(--tv-focus);
   stroke-width: 2.4;
@@ -559,6 +576,13 @@
 
 .slots .detail {
   display: none;
+}
+
+/* The computer is part of who it is (M12.06). */
+.slots .detail[data-rig] {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .slots .action,

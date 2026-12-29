@@ -20,6 +20,108 @@ Entry format:
 
 ## Entries
 
+### L-295. A new rule of the city is looked for in every suite that takes pictures
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
+- **What happened** #682 lets a badly placed card move once after two seconds, and two browser tests had to learn it. A crew scenario compares pictures too. It passed once by luck, and `main` then failed it in 3 of 4 runs. The three merges after it ran no browser at all, so the next ticket met the failure.
+- **Lesson** Before calling a failure somebody else's, run the same test on `main` without the change, several times. When a rule about movement changes, look for every test that compares two moments, in all suites, and run each several times.
+- **Action** The scenario waits until the cards rest (#730).
+
+### L-294. An app may load only what is vouched for
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The desktop app looked for the engine at its usual port and opened whatever answered there. Any other program on the computer could have had that port, and with it a window that looks like Taskville. A review found it.
+- **Lesson** An answer on a known port proves nothing. Load a page only from an engine that the app started itself or that the user named, and test it with a stranger on the port.
+- **Action** Fixed on `m13/app` (#714), with that test.
+
+### L-293. Where work is capped, the order of the tries decides
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
+- **What happened** Placing 25 cards took a third of a second, so the search got a limit. The first version tried the gentlest rearrangements first, as small crowds do, and never came to the ones that seat the most: 16 cards where 22 fit. The pause between two searches also counted from their start, so a slow one was followed by the next at once until React gave up.
+- **Lesson** Limit work by counting steps, not time, so that every computer shows the same. Put first what matters most. Count a pause from the end of the work. Start a simulated crowd from a history of places, since an empty view hides the gap.
+- **Action** `apps/web/test/overlays/host/miniatureLayout.test.ts`, "with a big crowd" (#730).
+
+### L-292. A path somebody else wrote is judged before it is looked up
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** On Windows, asking the file system about `\\server\share` signs in to that server. The engine did so with folders that a hook, a transcript or a request named, before it compared them with the projects' folders.
+- **Lesson** Judge such a path by its text first. Hold every place that looks with one table of paths, so that a new place is one more row.
+- **Action** `apps/engine/test/named-paths.test.ts` (#726).
+
+### L-291. A preview is whole only when a test compares everything at the question
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #715 · **Recorded by** lead
+- **What happened** `init` added the project before it asked, and `install` left the backup out of what it showed. Every test looked at the end, none at the moment of the question. Then two reviews found that what was shown could change while a person read it.
+- **Lesson** Where a program asks before it writes, compare every byte at the question and after a no, and look again at what was shown right before writing.
+- **Action** `apps/cli/test/connect.test.ts` (#727).
+
+### L-290. Rest is a rule of the city, not a number in a test
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #682 · **Recorded by** lead
+- **What happened** The full browser run failed in two tests. One waited two seconds for the cards to stand still, and a new rule lets a badly placed card move once after about three. The other took its first picture when 9 of 12 projects were there. Neither was a fault of the page, and only a busy machine showed them.
+- **Lesson** A test that compares before and after waits for the state it names: everybody is there, nothing moved for longer than any rule of the city waits. Before calling such a failure a flake, watch the page without the step under test.
+- **Action** Both tests wait for that state (#722).
+
+### L-289. A server that must end ends its connections itself
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #720 · **Recorded by** lead
+- **What happened** Ctrl-C did not end the engine while a city was open. Node closes connections that are idle when a server closes, but the page opened its stream again on one it still had, and the server waited for it for good. No test had closed a server with a client that comes back.
+- **Lesson** Give open answers a short time, then close every connection. Test the end of a program with a client that reconnects.
+- **Action** #723.
+
+### L-288. Measure again after the fixes of a review
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #682 · **Recorded by** lead
+- **What happened** A replay of recorded crowds promised far more than the running page gave. Later a fix from a review, right by itself, undid half the gain, and only a new measurement showed it.
+- **Lesson** Measure the running page several times, and measure again after the last fix. The numbers in the report are of the commit that merges.
+- **Action** The report's numbers are from the last code change.
+
+### L-287. Who hands somebody over takes back what they said
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #705 · **Recorded by** lead
+- **What happened** One part of the city moves a helper until the crew layer draws it. The helper stayed "walking" for good in the first part's words, so names and cards made room for somebody who stood elsewhere.
+- **Lesson** When one part hands a thing to another, it takes back everything it said about it, and a test looks at what is still said after the handover.
+- **Action** #721.
+
+### L-286. What empties has to be tried empty
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #688 · **Recorded by** lead
+- **What happened** When a viewer's sign-in ended, the watch page took everybody off, and "+35 waiting" stood on it for good. A test counted the cards and found none. The city had never been emptied before: the local page always has a project.
+- **Lesson** Where a page must show nothing, look at all of its text, not only at what was thought of. Start the emptied part anew rather than clearing it piece by piece.
+- **Action** The drawn city starts anew when it empties, and the tests read the whole page (#706).
+
+### L-285. Try a crowd ten times the one in the pictures
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
+- **What happened** Every picture, test and measurement of the cards had at most 14 agents. With 25 the page stops for a moment while it places them, with 50 for much longer. Nobody had tried until a security review asked what one computer could do to the page.
+- **Lesson** For anything whose work grows with the number of agents, measure ten times the usual number once, and set a bound.
+- **Action** #704.
+
+### L-284. A check made once guards only the start
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #687 · **Recorded by** lead
+- **What happened** The command that shares asked the engine once, at the start, whether its page shows the sharing. An engine replaced by an older one while it ran took the mark away, and the states went on.
+- **Lesson** What must be true for as long as something runs is asked for as long as it runs, about this very run, and a late answer counts as a no.
+- **Action** The engine is asked every second and after each new connection; a yes holds for 2.5 seconds (#702).
+
+### L-283. A required field is a claim
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #684 · **Recorded by** lead
+- **What happened** A second source for the page had to fill in fields it knows nothing about: since when somebody waits, what kind of request it is, whether the engine is there. Each filled-in value was read somewhere and shown as a fact, such as "Needs you for 0s".
+- **Lesson** For every field a type demands from a source that may not know it, find who reads it and what they would say. Give "not known" a value of its own.
+- **Action** A table of the false claims and a test for each (#700); the rest is in #688.
+
+### L-282. A bound for all together lets one shut out the rest
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #686 · **Recorded by** lead
+- **What happened** The relay had a limit on connections and a limit on each computer's rate. One computer's key could still take every connection with requests it never finished, because nothing counted how many of its own were open.
+- **Lesson** For every bound that all share, ask what one of them can take of it.
+- **Action** Two requests at once per computer, with a test (#695).
+
+### L-281. Bytes that arrive are no sign of life
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #685 · **Recorded by** lead
+- **What happened** The publisher would have gone on sending the last state of an engine that hangs with its connection open. Watching for heartbeats alone would have missed one hanging answer behind them.
+- **Lesson** Count what was taken in, not what came, and send nothing while a part is being read again.
+- **Action** 45 seconds without anything taken in end the stream (#696).
+
+### L-280. The status of a check is only as good as its list
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #588 · **Recorded by** lead
+- **What happened** The smoke test in a real browser had been red on `main` since #676. The lead's full check ran the app and crews scenarios but never the root web configuration, so later merges were called green over it.
+- **Lesson** Compare the list of what a check runs with the list of all test configurations in the repository, and again whenever one is added.
+- **Action** The full check now runs `tests/e2e/web/playwright.config.ts` as well, and the repair of the test is in #588.
+
+### L-279. A tool for the end is tried at the end, when it is too late
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #692 · **Recorded by** lead
+- **What happened** `pnpm retro` asks for the project board, which this sign-in may not read, and read fifty commits at once, which GitHub refused. Both came out only when the milestone was nearly done.
+- **Lesson** Try the tools of the last step at the start of a milestone, with the access that will be used.
+- **Action** #692: the retrospective works without the board, says so, and reads one commit after another.
+
 ### L-278. The third odd case means the rule is wrong
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #677 · **Recorded by** lead
 - **What happened** Four reviews in a row found another mixture of names, words and buttons for which the header's row was too short, and each time a number was corrected. A sweep over 25 ordinary states then showed 14 of them broken, one with a single project not loaded.

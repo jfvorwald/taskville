@@ -12,7 +12,7 @@ import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
 import type { ReplayRate } from "../state/store.ts";
 import { BackToLive } from "./back-to-live.tsx";
-import { useHistoryPresentation } from "./HistoryProvider.tsx";
+import { useHistoryOffered, useHistoryPresentation } from "./HistoryProvider.tsx";
 import { HistoryTimeline } from "./HistoryTimeline.tsx";
 import styles from "./history.module.css";
 
@@ -23,6 +23,8 @@ const ON_TOP =
 export function HistoryControls({ surface }: { surface: Surface }) {
   const slot = useHeaderSlot("history");
   const history = useHistoryPresentation();
+  // A page fed by another source than the engine has no recordings to offer (M12.02).
+  const offered = useHistoryOffered();
   const range = history.range;
   const privacy = usePrivacy();
   // Which recording, where it is not the live one.
@@ -66,6 +68,8 @@ export function HistoryControls({ surface }: { surface: Surface }) {
     settings.getSnapshot,
   );
   useEffect(() => {
+    // With no History there is nothing for H to open, so the key is the page's (M12.02).
+    if (!offered) return;
     function keydown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         if (event.defaultPrevented || event.repeat || typing(event.target)) return;
@@ -85,7 +89,8 @@ export function HistoryControls({ surface }: { surface: Surface }) {
     }
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
-  }, [history]);
+  }, [history, offered]);
+  if (!offered) return null;
   // In the header's place in the page, so that the keyboard takes it with the header.
   const bar = (
     <div className={styles.header} data-history-bar="">
