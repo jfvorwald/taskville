@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   accessSync,
@@ -239,6 +240,22 @@ export interface ParentView {
   readlink(path: string): string;
   /** A system file's text. A view without it reads none. */
   read?(path: string): string | undefined;
+  /** What `ls -ld` prints of a path, which says whether it has an access list. */
+  list?(path: string): string | undefined;
+}
+
+/** `ls -ld` of the system, whose mode ends in a mark where there is an access list. */
+export function listPath(path: string): string | undefined {
+  try {
+    return execFileSync("/bin/ls", ["-ld", "--time-style=+", "--", path], {
+      env: { LC_ALL: "C" },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 const realView: ParentView = {
@@ -259,6 +276,7 @@ const realView: ParentView = {
       return undefined;
     }
   },
+  list: listPath,
 };
 
 /**
@@ -288,9 +306,27 @@ export function ownGroup(
   return others ? undefined : gid;
 }
 
-/** Whether another account may write it: `group`, where given, counts as this account alone. */
-const openToOthers = (stat: StatLike, group: number | undefined): boolean =>
-  (stat.mode & (group !== undefined && stat.gid === group ? 0o002 : GROUP_OTHER_WRITE)) !== 0;
+/** Nothing but a blank, or the mark of a security label, after the mode: no access list. */
+const NO_ACCESS_LIST = /^[-d][-rwxsStT]{9}[ .]/;
+
+/**
+ * Why another account may write what `stat` describes: by its mode, or by an access list. `group`,
+ * where given, counts as this account alone.
+ */
+function openTo(
+  path: string,
+  stat: StatLike,
+  group: number | undefined,
+  view: ParentView,
+): "mode" | "list" | undefined {
+  if ((stat.mode & GROUP_OTHER_WRITE) === 0) return undefined;
+  if (group === undefined || stat.gid !== group || (stat.mode & 0o002) !== 0) return "mode";
+  // With an access list the group's bits are its mask, so a second account may be let in by name.
+  // No answer counts as one.
+  return NO_ACCESS_LIST.test(view.list?.(path) ?? "") ? undefined : "list";
+}
+
+const closeList = (path: string) => `run setfacl -b ${path} or chmod g-w ${path} first`;
 
 const MAX_SYMLINK_HOPS = 40;
 
@@ -320,7 +356,12 @@ export function parentDirProblem(
   // An ancestor directory is unsafe when someone else owns it or can write it without the sticky bit.
   const dirProblem = (dir: string, stat: StatLike) => {
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
-    if (openToOthers(stat, group) && !(allowSticky && (stat.mode & STICKY) !== 0)) {
+    const open =
+      allowSticky && (stat.mode & STICKY) !== 0 ? undefined : openTo(dir, stat, group, view);
+    if (open === "list") {
+      return `${dir} may have an access list that lets another account write to it, and so replace ${path}; ${closeList(dir)}`;
+    }
+    if (open !== undefined) {
       // A sticky folder is every account's on purpose: no chmod of it is the answer.
       if ((stat.mode & STICKY) !== 0) {
         return `${dir} is shared by every account, so ${path} is not safe under it; keep it in a folder of your own`;
@@ -387,7 +428,11 @@ export function runtimeProblem(
     if (file.uid !== 0 && file.uid !== process.getuid?.()) {
       return `${resolved} is owned by another user, who could replace it`;
     }
-    if (openToOthers(file, group)) {
+    const open = openTo(resolved, file, group, view);
+    if (open === "list") {
+      return `${resolved} may have an access list that lets another account write to it; ${closeList(resolved)}`;
+    }
+    if (open !== undefined) {
       return `${resolved} is writable by other accounts; run chmod go-w ${resolved} first`;
     }
     accessSync(resolved, run ? constants.X_OK : constants.R_OK);

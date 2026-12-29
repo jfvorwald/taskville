@@ -206,13 +206,14 @@ export function planKeep(input: PlanInput, at?: string): Plan | string {
           : undefined;
   if (kind === undefined) return "Sharing cannot be kept on this system: use `watch on` alone.";
   const user = env.HOME;
-  if (kind !== "schtasks" && (user === undefined || !isAbsolute(user))) {
-    return "HOME is not set, so there is nowhere to write what keeps the sharing.";
-  }
-  const words = [node, "--max-semi-space-size=8", script, "watch", "run", "--home", home];
   const extension = EXTENSION[kind];
   // Only a file of our own name is ever taken for ours.
   const earlier = at?.endsWith(extension) && NAME.test(basename(at, extension)) ? at : undefined;
+  // A file that is there already needs no HOME to be found.
+  if (kind !== "schtasks" && earlier === undefined && !(user && isAbsolute(user))) {
+    return "HOME is not set, so there is nowhere to write what keeps the sharing.";
+  }
+  const words = [node, "--max-semi-space-size=8", script, "watch", "run", "--home", home];
   const name =
     earlier !== undefined && kind !== "schtasks" ? basename(earlier, extension) : nameFor(home);
 
@@ -237,7 +238,6 @@ export function planKeep(input: PlanInput, at?: string): Plan | string {
       link: join(units, "default.target.wants", unit),
       check: ctl("show-environment"),
       loaded: ctl("is-active", "--quiet", unit),
-      // `restart`, so that one which runs already takes up the new file.
       start: [ctl("daemon-reload"), ctl("enable", unit), ctl("restart", unit)],
       stop: [ctl("disable", "--now", unit)],
       forget: [ctl("daemon-reload")],
@@ -335,57 +335,21 @@ export function fileState(plan: Plan): "gone" | "ours" | "other" {
   }
 }
 
-/** The commands that remove by hand what is left alone. */
-export const removal = (plan: Plan): string[] => [
-  ...plan.stop.map((argv) => shownCommand(plan, argv)),
-  `rm ${shellWord(plan.file)}`,
-];
-
-const bytes = (path: string): Buffer | undefined => {
-  try {
-    return readFileSync(path);
-  } catch {
-    return undefined;
-  }
-};
-
-/** What was there before an attempt to write: it is put back where the attempt fails. */
-export const snapshot = (home: string, plan: Plan) => ({
-  record: bytes(join(home, KEEP_FILE)),
-  file: bytes(plan.file),
-  link: plan.link !== undefined && thereIs(plan.link),
-});
+/** Ends the job and leaves its files. */
+const halt = (plan: Plan): string[][] =>
+  plan.kind === "systemd" ? [["systemctl", "--user", "stop", plan.name]] : plan.stop;
 
 /**
- * Takes back what one attempt did, and returns what is left to do by hand. Where nothing was
- * there, or `watch off` came meanwhile, all of it goes. An earlier keeping stays as it was.
+ * The commands that remove by hand what is there under the plan's name: the file, and what enables
+ * it; without a file, a job the manager holds and a link. None where nothing is there.
  */
-export async function takeBack(
-  home: string,
-  plan: Plan,
-  services: Services,
-  was: ReturnType<typeof snapshot>,
-): Promise<string[]> {
-  const record = join(home, KEEP_FILE);
-  const turnedOff = readKept(home) === undefined;
-  const putBack = (path: string, old: Buffer, mode: number) => {
-    if (bytes(path)?.equals(old) !== true) put(path, old, mode);
-  };
-  if (turnedOff || was.file === undefined) {
-    const byHand = await takeAway(home, plan, services);
-    if (!turnedOff && was.record !== undefined) putBack(record, was.record, 0o600);
-    return byHand;
-  }
-  if (was.record !== undefined) putBack(record, was.record, 0o600);
-  putBack(plan.file, was.file, plan.mode);
-  if (!was.link && plan.link !== undefined) rmSync(plan.link, { force: true });
-  // Stopped, not disabled, and the manager reads the old file again.
-  const stop = plan.kind === "systemd" ? [["systemctl", "--user", "stop", plan.name]] : plan.stop;
-  const byHand: string[] = [];
-  for (const argv of [...stop, ...plan.forget]) {
-    if (!(await services.run(argv)).ok) byHand.push(shownCommand(plan, argv));
-  }
-  return byHand;
+export function removal(plan: Plan, held = false): string[] {
+  const shown = (argv: string[]) => shownCommand(plan, argv);
+  if (thereIs(plan.file)) return [...plan.stop.map(shown), `rm ${shellWord(plan.file)}`];
+  return [
+    ...(held ? halt(plan).map(shown) : []),
+    ...(plan.link !== undefined && thereIs(plan.link) ? [`rm ${shellWord(plan.link)}`] : []),
+  ];
 }
 
 /**
@@ -407,17 +371,17 @@ export async function takeAway(
   };
   const run = async (argv: string[]) => (await services?.run(argv))?.ok === true;
   remove(join(home, KEEP_FILE));
+  // Looked at right before the stop, and again before the removal: a changed one is not ours.
+  if (fileState(plan) === "other") return [...byHand, ...removal(plan)];
   for (const argv of plan.stop) await run(argv);
   // By what it says now, not by how the commands ended: there may have been nothing to stop.
   if (!(await run(plan.check)) || (await run(plan.loaded))) {
-    for (const argv of plan.stop) {
-      // Without `--now`'s second half there is nothing left to do but stop it.
-      const by = plan.kind === "systemd" ? ["systemctl", "--user", "stop", plan.name] : argv;
-      byHand.push(shownCommand(plan, by));
-    }
+    // Without `--now`'s second half there is nothing left to do but stop it.
+    for (const argv of halt(plan)) byHand.push(shownCommand(plan, argv));
   }
   if (plan.link !== undefined) remove(plan.link);
-  remove(plan.file);
+  if (fileState(plan) === "other") byHand.push(`rm ${shellWord(plan.file)}`);
+  else remove(plan.file);
   for (const argv of plan.forget) {
     if (!(await run(argv))) byHand.push(shownCommand(plan, argv));
   }
