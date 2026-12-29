@@ -589,8 +589,10 @@ async function keepOn(
     return byHand.length === 0 ? "" : ` To finish by hand:\n  ${byHand.join("\n  ")}`;
   };
   let since: string;
+  let written = false;
   try {
     writeFiles(home, plan, keptFor(home, relay, keep));
+    written = true;
     unlock();
     for (const argv of plan.start) {
       const { ok, out } = await services.run(argv);
@@ -604,8 +606,12 @@ async function keepOn(
     }
     since = found;
   } catch (error) {
+    // Something came between the last look and the write: refused as that look would have.
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      await refuseToWrite(services, home, plan);
+    }
     const message = error instanceof CliError ? error.message : (error as Error).message;
-    const rest = await undo();
+    const rest = written ? await undo() : "";
     return fail(
       `${message}, so nothing is kept. To see why: ${plan.why}${rest}`,
       error instanceof CliError ? error.code : EXIT.failure,
@@ -795,25 +801,26 @@ async function share(io: WatchIo, home: string, relay: string, keptRun = false):
 async function off(io: WatchIo, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, OFF);
   const { home } = context;
-  const running = sharing(home);
+  let running = sharing(home);
   // What the one that is stopped left, read before anything can take its place.
-  const record = readRecord(home);
+  let record = readRecord(home);
   const kept = readKept(home);
   // Without its lock the publisher sends nothing more, and the page shows no mark.
   const lock = join(home, WATCH_LOCK_FILE);
   // With the record goes the yes: from here on nothing starts again by itself. Each on its own,
   // as one that cannot go must not keep the other.
-  const stuck = [join(home, KEEP_FILE), lock].flatMap((path) => {
-    try {
-      rmSync(path, { force: true });
-      return [];
-    } catch (error) {
-      return [{ path, code: (error as NodeJS.ErrnoException).code }];
-    }
-  });
-  if (stuck.length > 0) {
+  const end = async (of: Kept | undefined) => {
+    const stuck = [join(home, KEEP_FILE), lock].flatMap((path) => {
+      try {
+        rmSync(path, { force: true });
+        return [];
+      } catch (error) {
+        return [{ path, code: (error as NodeJS.ErrnoException).code }];
+      }
+    });
+    if (stuck.length === 0) return;
     // The service is taken away all the same, which ends what it runs.
-    const keep = keptHere(io, home, kept);
+    const keep = keptHere(io, home, of);
     const rest = keep?.ours === true ? await takeAway(home, keep.plan, io.services) : [];
     const on = running !== undefined && stuck.some(({ path }) => path === lock);
     fail(
@@ -821,43 +828,53 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
         on ? `, or end process ${running?.pid}` : ""
       }.${rest.length === 0 ? "" : ` Also by hand:\n  ${rest.join("\n  ")}`}`,
     );
-  }
+  };
+  await end(kept);
 
-  const there = () =>
-    record !== undefined && readRecord(home)?.run === record.run && ownProcessAlive(record.pid);
-  const fresh = record !== undefined && isFresh(record.at);
-  if (fresh) {
-    const deadline = Date.now() + OFF_WAIT_MS;
-    while (there() && Date.now() < deadline) await sleep(100);
-  }
-  const left = fresh && there();
-  const now = readRecord(home);
-  if (!left && (now === undefined || now.run === record?.run)) removeRecord(home);
-  io.stdout(running === undefined ? "Sharing is already off.\n" : "Sharing is off.\n");
-  if (left) {
-    io.stdout(
-      `The \`taskville watch on\` process (number ${record?.pid}) has not ended yet. It sends nothing more, and ends by itself when it runs again.\n`,
-    );
-  }
   // One that `--keep` is writing just now sees its record gone and takes back what it wrote.
   const nothing = kept === undefined && keptHere(io, home, kept) === undefined;
-  if (nothing && !thereIs(join(home, KEEP_LOCK_FILE))) {
-    return EXIT.ok;
-  }
+  const keeping = !nothing || thereIs(join(home, KEEP_LOCK_FILE));
   // Where there is no home, nothing is writing into it, and none is made.
-  const release = existsSync(home) ? await takeKeepLock(home, KEEP_WAIT_MS) : undefined;
+  const release = keeping && existsSync(home) ? await takeKeepLock(home, KEEP_WAIT_MS) : undefined;
   try {
-    return await takeKept(io, home, kept);
+    // One written while this waited counts too.
+    let written = kept;
+    if (release !== undefined) {
+      written = readKept(home) ?? kept;
+      // The one that was waited for may have started a service, with a lock of its own.
+      const later = sharing(home);
+      if (later !== undefined) {
+        running = later;
+        record = readRecord(home);
+      }
+      await end(written);
+    }
+
+    const there = () =>
+      record !== undefined && readRecord(home)?.run === record.run && ownProcessAlive(record.pid);
+    const fresh = record !== undefined && isFresh(record.at);
+    if (fresh) {
+      const deadline = Date.now() + OFF_WAIT_MS;
+      while (there() && Date.now() < deadline) await sleep(100);
+    }
+    const left = fresh && there();
+    const now = readRecord(home);
+    if (!left && (now === undefined || now.run === record?.run)) removeRecord(home);
+    io.stdout(running === undefined ? "Sharing is already off.\n" : "Sharing is off.\n");
+    if (left) {
+      io.stdout(
+        `The \`taskville watch on\` process (number ${record?.pid}) has not ended yet. It sends nothing more, and ends by itself when it runs again.\n`,
+      );
+    }
+    return keeping ? await takeKept(io, home, written) : EXIT.ok;
   } finally {
     release?.();
   }
 }
 
 /** Takes away what keeps the sharing, and says what went and what is left. */
-async function takeKept(io: WatchIo, home: string, read: Kept | undefined): Promise<number> {
-  // The record as it was read, or one written while this waited. The file is looked at only now.
-  const kept = readKept(home) ?? read;
-  rmSync(join(home, KEEP_FILE), { force: true });
+async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Promise<number> {
+  // The file is looked at only now, after all the waiting.
   const keep = keptHere(io, home, kept);
   if (keep === undefined) {
     if (kept === undefined) return EXIT.ok;
@@ -975,7 +992,8 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
       ? undefined
       : { at: record.sent.at, body: visible(record.sent.body) };
 
-  const back = comingBack(io, home, running !== undefined);
+  // A `watch on` in a terminal is not the service.
+  const back = comingBack(io, home, running?.kept === true);
   if (context.json) {
     printJson(io, {
       sharing: running !== undefined,

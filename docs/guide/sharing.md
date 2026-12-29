@@ -22,7 +22,7 @@ The macOS part has not been run on a Mac yet. In WSL2, systemd has to be turned 
 
 The service runs while nobody watches. So no other account may be able to change Node, Taskville or the service's own folders. `--keep` refuses when another account can write to them. It prints the `chmod` command for the first one it finds. Run it and try again.
 
-Your own group does not count as another account when nobody else is in it. That is the normal case on Ubuntu, so a fresh checkout works as it is. A shared group, such as `staff` on a Mac, is refused. So is a file or folder with an access list that may let another account write to it. `setfacl -b <path>` takes the list away.
+Your own group does not count as another account when nobody else is in it. That is the normal case on Ubuntu, so a fresh checkout works as it is. A shared group, such as `staff` on a Mac, is refused. So is any group on a computer that also takes its accounts from a network directory. So is a file or folder with an access list that may let another account write to it. `setfacl -b <path>` takes the list away.
 
 ## After a restart
 

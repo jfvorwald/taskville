@@ -288,6 +288,15 @@ export function ownGroup(
   uid: number | undefined = process.getuid?.(),
   gid: number | undefined = process.getgid?.(),
 ): number | undefined {
+  // Another source of accounts (sssd, LDAP, winbind) may put a second one into the group. No such
+  // file, as with musl, means the two files are all there is.
+  const elsewhere = (view.read?.("/etc/nsswitch.conf") ?? "")
+    .replace(/#.*|\[[^\]\n]*\]/g, "")
+    .split("\n")
+    .map((line) => /^\s*(?:passwd|group|initgroups)(?![\w-])\s*:?(.*)$/.exec(line)?.[1] ?? "")
+    .flatMap((sources) => sources.split(/\s+/))
+    .some((source) => source !== "" && source !== "files" && source !== "systemd");
+  if (elsewhere) return undefined;
   const rows = (path: string) =>
     view
       .read?.(path)

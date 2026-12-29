@@ -308,11 +308,30 @@ const content = (plan: Plan): Buffer =>
     ? Buffer.from(`\u{FEFF}${plan.text}`, "utf16le")
     : Buffer.from(plan.text);
 
-/** The record first, then the file the system reads. */
+/** Writes a file only where there is none: EEXIST leaves what is there as it is. */
+function create(path: string, data: string | Buffer, mode: number): void {
+  try {
+    writeFileSync(path, data, { mode, flag: "wx" });
+    // The mode as said, whatever the umask took.
+    chmodSync(path, mode);
+  } catch (error) {
+    // Half written is ours to remove.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") rmSync(path, { force: true });
+    throw error;
+  }
+}
+
+/** The record first, then the file the system reads; neither replaces one, and both or none stay. */
 export function writeFiles(home: string, plan: Plan, kept: Kept): void {
-  writeKept(home, kept);
-  mkdirSync(dirname(plan.file), { recursive: true, mode: 0o700 });
-  put(plan.file, content(plan), plan.mode);
+  const record = join(home, KEEP_FILE);
+  create(record, keptText(kept), 0o600);
+  try {
+    mkdirSync(dirname(plan.file), { recursive: true, mode: 0o700 });
+    create(plan.file, content(plan), plan.mode);
+  } catch (error) {
+    rmSync(record, { force: true });
+    throw error;
+  }
 }
 
 export const thereIs = (path: string): boolean => {

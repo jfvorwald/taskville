@@ -196,22 +196,23 @@ where `--keep` was agreed to.
 
 ### Keeping it across a restart
 
-What runs unattended is held to more than what a person starts. `watch on --keep` takes a relay
-over `https` only: a relay on this computer is plain `http`, and after a restart whoever takes its
-port first would get the key. It also asks that no other account can replace what the service
-starts or what starts it: Node, the Taskville entry file, the folder of the service's file and,
-for systemd, the folder that enables it, each with every folder above it, through links, belong to
-this user or root and are not writable by others (a sticky folder such as `/tmp` does not count as
-closed). Writable by the group is allowed only where that group is this user's own and nobody else
-is in it: `/etc/group` lists no other member for it, `/etc/passwd` lists this account and no other
-with it as its group. Where either file does not say so, the group counts as shared. On Linux the
-group's bits of a file with an access list are the list's mask, so a path allowed this way is also
-asked for a list (`/bin/ls -ld --time-style=+`, a `+` after the mode). One that has a list, or
-where `ls` gives no such answer, counts as open, and the sentence names `setfacl -b` and
-`chmod g-w`. So a checkout made under a umask of 002 in an account with its own group is taken as
-it is. The hook installer of `install` is stricter and takes no group. The refusal is one sentence
-with the path and what helps. The rule covers these files and folders, not every file that the
-entry file imports.
+What runs unattended is held to more than what a person starts. `watch on --keep` takes a relay over
+`https` only: a relay on this computer is plain `http`, and after a restart whoever takes its port
+first would get the key. It also asks that no other account can replace what the service starts or
+what starts it: Node, the Taskville entry file, the folder of the service's file and, for systemd,
+the folder that enables it, each with every folder above it, through links, belong to this user or
+root and are not writable by others (a sticky folder such as `/tmp` does not count as closed).
+Writable by the group is allowed only where that group is this user's own and nobody else is in it:
+`/etc/group` lists no other member for it, `/etc/passwd` lists this account and no other with it as
+its group. Where either file does not say so, the group counts as shared, as it does where
+`/etc/nsswitch.conf` takes `passwd`, `group` or `initgroups` from another source than `files` and
+`systemd` (sssd, LDAP, winbind). On Linux the group's bits of a file with an access list are the
+list's mask, so a path allowed this way is also asked for a list (`/bin/ls -ld --time-style=+`, a
+`+` after the mode). One that has a list, or where `ls` gives no such answer, counts as open, and
+the sentence names `setfacl -b` and `chmod g-w`. On a Mac only owner and mode are judged so far. So
+a checkout made under a umask of 002 in an account with its own group is taken as it is. The hook
+installer of `install` is stricter and takes no group. The refusal is one sentence with the path and
+what helps. The rule covers these files and folders, not every file that the entry file imports.
 
 `--keep` is not ready on Windows: it says so in one sentence and writes nothing.
 
@@ -246,11 +247,13 @@ may write to is refused. Where the service manager does not answer, nothing is w
 whether or not it can be read (`watch off` comes first, also for the same relay), and where this
 home's unit, agent or task file, the link that enables it (also one that leads nowhere) or a job of
 its name that the service manager holds is there without one: it prints the commands that remove
-what is there. So it never replaces a file, a link or a stored key. That is looked at before the
-question and again after the yes, before the first write. Where a command then fails or the service
-does not share within 15 s, all that the attempt made is taken away again. Only a publisher that
-says in its state file that a service started it counts as that service's (`kept`, a field that
-stays on this computer): a `watch on` that comes in between does not.
+what is there. It replaces no file and no link; a key stored for another relay gives way only to the
+line you give when it asks, as with `watch on`. That is looked at before the question and again
+after the yes, before the first write; and each of the two files is created only where there is
+none. Where a command then fails or the service does not share within 15 s, all that the attempt
+made is taken away again. Only a publisher that says in its state file that a service started it
+counts as that service's (`kept`, a field that stays on this computer): a `watch on` that comes in
+between does not.
 
 One `--keep` at a time writes: `<home>/watch-keep.lock` is held from the yes until the service
 shares, and by `watch off` while it takes away. A second `--keep` changes nothing and says so.
@@ -274,9 +277,11 @@ A systemd user service starts when the user logs in, or at boot where lingering 
 WSL2 it says that the service starts when WSL does.
 
 `watch off` removes the record and the lock, each on its own: one that cannot be removed is named
-and does not keep the other. It then has the service manager stop and forget the service and removes
-the file (and the link that `enable` made), also where the manager, the engine or the relay does not
-answer. What it could not take away is printed as the commands that do it.
+and does not keep the other. Where a `--keep` is still at work, `off` waits for it and removes both
+again, so that a service it started meanwhile sends nothing more. It then has the service manager
+stop and forget the service and removes the file (and the link that `enable` made), also where the
+manager, the engine or the relay does not answer. What it could not take away is printed as the
+commands that do it.
 
 The service file is this home's only where the record names this home and the file is byte for byte
 what the record says was written, or is gone. That is looked at when `off` has finished waiting,
