@@ -24,6 +24,7 @@ import { acquireLock } from "../../src/commands/serve.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { planKeep } from "../../src/watch/keep/service.ts";
 import { windowsShown } from "../../src/watch/keep/windows.ts";
+import { RIG_KEY_FILE } from "../../src/watch/secrets.ts";
 import { sharing } from "../../src/watch/state.ts";
 import { spellings } from "./helpers.ts";
 import { type Rig, rig, WAIT } from "./keep-rig.ts";
@@ -520,7 +521,7 @@ describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
 
     expect(await command.done).toBe(1);
     expect(command.said.err).toMatch(/Task Scheduler.*does not answer.*nothing was written/);
-    expect(existsSync(join(on.at.engine.home, "rig-key"))).toBe(false);
+    expect(existsSync(join(on.at.engine.home, RIG_KEY_FILE))).toBe(false);
     on.nothingWritten();
   });
 
