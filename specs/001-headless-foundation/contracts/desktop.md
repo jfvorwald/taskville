@@ -52,7 +52,7 @@ Then, in this order:
    as Taskville.
 3. If something answers as Taskville on the port and neither of the above vouches for it, the app
    loads nothing from it and asks for its link.
-4. Otherwise the app starts `taskville start --no-open` under Electron's Node as a utility process.
+4. Otherwise, or where the port or the home's configuration is not valid, the app starts `taskville start --no-open` under Electron's Node as a utility process.
 
 "Answers as Taskville" is `/health` refusing a caller with no credential with `401` and
 `error.code` `unauthorized`, with no redirect followed and no more than 4 KB read. `localhost` is

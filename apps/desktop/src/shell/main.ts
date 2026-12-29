@@ -3,10 +3,10 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
-import { DEFAULT_PORT, loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
 import { answersAsTaskville, chooseEngine, saysStopped } from "../rules/engine.ts";
+import { lookOrigin } from "../rules/launch.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
@@ -46,16 +46,6 @@ const redact = (message: string) => message.replace(/#pair=[^\s'"]+/g, "#pair=..
 // Electron puts the address of a failed load into a warning, and it may carry the code.
 process.removeAllListeners("warning");
 process.on("warning", (warning) => console.warn(redact(`${warning.name}: ${warning.message}`)));
-
-/** Where an engine started from this home would listen. */
-function port(): number {
-  try {
-    const wanted = portFlag === undefined ? undefined : Number(portFlag);
-    return loadConfig({ home, port: wanted }).config.port;
-  } catch {
-    return DEFAULT_PORT;
-  }
-}
 
 let settings: Settings = {};
 let settingsFile = "";
@@ -297,8 +287,8 @@ async function choose(again: number): Promise<void> {
   for (const at of turnedAway) await dropLink(at);
   const choice = await chooseEngine({
     recorded: lookHome,
-    remembered: linkFor(settings, HOME_STORE),
-    fallback: `http://127.0.0.1:${port()}`,
+    remembered: () => linkFor(settings, HOME_STORE),
+    fallback: lookOrigin(home, portFlag),
     answers: answersAsTaskville,
   });
   if (choice.kind === "refused") return showPage({ state: "problem", message: choice.why });

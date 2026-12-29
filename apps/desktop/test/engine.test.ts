@@ -78,7 +78,7 @@ describe("chooseEngine", () => {
     const asked: string[] = [];
     return chooseEngine({
       recorded: async () => (alive.record === true ? record : undefined),
-      remembered,
+      remembered: () => remembered,
       fallback,
       answers: async (origin) => {
         asked.push(origin);
@@ -108,7 +108,7 @@ describe("chooseEngine", () => {
     expect(
       await chooseEngine({
         recorded: async () => found,
-        remembered,
+        remembered: () => remembered,
         fallback,
         answers: async (origin) => {
           asked.push(origin);
@@ -143,7 +143,7 @@ describe("chooseEngine", () => {
     const asked: string[] = [];
     await chooseEngine({
       recorded: async () => undefined,
-      remembered: undefined,
+      remembered: () => undefined,
       fallback,
       answers: async (origin) => {
         asked.push(origin);
@@ -151,6 +151,43 @@ describe("chooseEngine", () => {
       },
     });
     expect(asked).toEqual([fallback]);
+  });
+
+  // Looking at the home can cost the saved link: it named that address, or was refused.
+  it("does not go by a link that went while the home was looked at", async () => {
+    let saved: string | undefined = remembered;
+    const asked: string[] = [];
+    expect(
+      await chooseEngine({
+        recorded: async () => {
+          saved = undefined;
+          return undefined;
+        },
+        remembered: () => saved,
+        fallback,
+        answers: async (origin) => {
+          asked.push(origin);
+          return true;
+        },
+      }),
+    ).toEqual({ kind: "ask" });
+    expect(asked).toEqual([fallback]);
+  });
+
+  it("starts one where the port is not known, and asks no address: the start says why", async () => {
+    const asked: string[] = [];
+    expect(
+      await chooseEngine({
+        recorded: async () => undefined,
+        remembered: () => undefined,
+        fallback: undefined,
+        answers: async (origin) => {
+          asked.push(origin);
+          return true;
+        },
+      }),
+    ).toEqual({ kind: "start" });
+    expect(asked).toEqual([]);
   });
 });
 
