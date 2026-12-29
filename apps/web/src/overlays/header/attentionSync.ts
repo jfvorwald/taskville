@@ -20,12 +20,18 @@ export interface AttentionState {
   feed: AttentionFeed;
   /** False until the first snapshot; what a notification must not treat as new. */
   ready: boolean;
+  /** The engine is not heard from: what is held may be old. */
+  lost: boolean;
 }
 
 export type AttentionStore = StoreApi<AttentionState>;
 
 export function createAttentionStore(): AttentionStore {
-  return createStore<AttentionState>()(() => ({ feed: EMPTY_ATTENTION_FEED, ready: false }));
+  return createStore<AttentionState>()(() => ({
+    feed: EMPTY_ATTENTION_FEED,
+    ready: false,
+    lost: false,
+  }));
 }
 
 /** The app-wide store. Tests and tools build their own with `createAttentionStore`. */
@@ -135,6 +141,11 @@ export function useAttentionFeed(store: AttentionStore = attentionStore): Attent
 /** True once the feed delivered its first snapshot, so its totals can be trusted. */
 export function useAttentionReady(store: AttentionStore = attentionStore): boolean {
   return useStore(store, (s) => s.ready);
+}
+
+/** True while the engine is not heard from. */
+export function useAttentionLost(store: AttentionStore = attentionStore): boolean {
+  return useStore(store, (s) => s.lost);
 }
 
 /** The viewer's strict teammate attribution, rendering again when it changes. */

@@ -179,6 +179,11 @@ describe("formatTabTitle", () => {
     expect(formatTabTitle(Number.NaN)).toBe("Taskville");
     expect(formatTabTitle(2.9)).toBe("(2) Taskville");
   });
+
+  it("gives no count where the engine is not heard from, and says so", () => {
+    expect(formatTabTitle(2, undefined, true)).toBe("Taskville - not connected");
+    expect(formatTabTitle(0, "Watch", true)).toBe("Watch - not connected");
+  });
 });
 
 describe("isDesktopNotificationsEnabled", () => {

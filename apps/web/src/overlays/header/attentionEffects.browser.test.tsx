@@ -100,6 +100,20 @@ describe("tab title", () => {
   });
 });
 
+describe("tab title without the engine", () => {
+  it("shows no count while the engine is lost, and the count again after", async () => {
+    const store = createAttentionStore();
+    await render(<Effects store={store} />);
+    store.setState({ feed: feedOf(project("beta", "Beta", "b", "c")), ready: true });
+    await vi.waitFor(() => expect(document.title).toBe("(2) Taskville"));
+    store.setState({ lost: true });
+    await vi.waitFor(() => expect(document.title).toBe("Taskville - not connected"));
+    store.setState({ lost: false });
+    await vi.waitFor(() => expect(document.title).toBe("(2) Taskville"));
+    document.title = "";
+  });
+});
+
 describe("tab title on unmount", () => {
   afterEach(() => {
     document.title = "";
