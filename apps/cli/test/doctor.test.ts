@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -211,6 +219,29 @@ describe("taskville doctor", () => {
       /^fail hooks[^\n]*\n {6}fix:.*taskville install claude-code/,
     );
   });
+
+  it("hooks: takes localhost and a last slash for the same engine, and another port not", async () => {
+    const s = await healthy();
+    for (const url of ["http://localhost:4999", `${URL_OK}/`]) {
+      expect(line((await s.run(["--url", url])).stdout, "hooks"), url).toMatch(/^ok hooks/);
+    }
+    const other = await s.run(["--url", "http://localhost:4998"]);
+    expect(line(other.stdout, "hooks")).toMatch(/^fail hooks/);
+  });
+
+  it.each([".claude", join(".claude", "settings.local.json")])(
+    "hooks: reads no settings of a project through a linked %s, and says so",
+    async (linked) => {
+      const s = await healthy({ hooks: "project" });
+      const at = join(s.project, linked);
+      const moved = join(s.root, "moved");
+      renameSync(at, moved);
+      symlinkSync(moved, at);
+      const hooks = line((await s.run()).stdout, "hooks");
+      expect(hooks).toMatch(/^fail hooks/);
+      expect(hooks).toContain(`${at} is a link, so it was not read`);
+    },
+  );
 
   it("hooks: fails when they point at another Taskville home", async () => {
     const sb = await healthy({ hooks: "other-home" });

@@ -1,4 +1,12 @@
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { onLocalDrive, presentHomeProblem } from "@taskville/engine/src/config/private-files.ts";
@@ -119,6 +127,10 @@ function readJson(path: string): Settings | undefined {
 
 type Hook = { command: string; args?: string[] };
 
+/** An engine's address as the hooks take it: `localhost` is 127.0.0.1, a last slash says nothing. */
+const engineAt = (url: string) =>
+  url.replace(/(?<=.)\/+$/, "").replace(/^http:\/\/localhost:/, "http://127.0.0.1:");
+
 /**
  * The Taskville hooks in the file that name this Taskville home and engine URL: commands for the
  * shell, or on Windows programs with arguments.
@@ -130,7 +142,8 @@ function matchingHooks(
   windows: boolean,
 ): Hook[] {
   const wantHome = `TASKVILLE_HOME=${shellQuote(home)} `;
-  const wantUrl = `TASKVILLE_URL=${shellQuote(url)} `;
+  const sameEngine = (named: string | undefined) =>
+    named !== undefined && engineAt(named) === engineAt(url);
   return Object.values(settings?.hooks ?? {})
     .flat()
     .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []))
@@ -138,8 +151,10 @@ function matchingHooks(
     .map((handler) => handler as Hook)
     .filter(({ command, args }) =>
       windows
-        ? args?.[3] === home && args[4] === url
-        : args === undefined && command.includes(wantHome) && command.includes(wantUrl),
+        ? args?.[3] === home && sameEngine(args[4])
+        : args === undefined &&
+          command.includes(wantHome) &&
+          sameEngine(/ TASKVILLE_URL='([^']*)' /.exec(` ${command}`)?.[1]),
     );
 }
 
@@ -152,7 +167,29 @@ function programProblem(io: Io, program: string): string | undefined {
     return "which is not on a local drive, so it was not looked up";
   }
   // A program is named by its full path, so a Node that moved takes the hooks with it.
-  return existsSync(program) ? undefined : "which is not there";
+  try {
+    const found = statSync(program, { throwIfNoEntry: false });
+    if (found === undefined) return "which is not there";
+    return found.isFile() ? undefined : "which is not a file";
+  } catch {
+    return "which cannot be looked at";
+  }
+}
+
+/**
+ * The link on the way to a project's hook settings, if there is one. A project can come from
+ * anyone, so a link in it is not followed: it may lead to a share.
+ */
+function linkedSettings(dir: string): string | undefined {
+  const folder = join(dir, ".claude");
+  for (const path of [folder, join(folder, "settings.local.json")]) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) return path;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function checkHooks(io: Io, home: string, url: string): Check {
@@ -170,38 +207,45 @@ function checkHooks(io: Io, home: string, url: string): Check {
   const user = userDir === undefined ? [] : inFile(join(userDir, "settings.json"));
   if (user.length > 0) found.push({ scope: "user", hooks: user });
   // Project settings live at the project root; look in this folder and each parent.
+  const links: string[] = [];
   for (let dir = resolve(io.cwd); ; dir = dirname(dir)) {
-    const project = inFile(join(dir, ".claude", "settings.local.json"));
+    const link = linkedSettings(dir);
+    if (link !== undefined) links.push(`; ${link} is a link, so it was not read`);
+    const project = link === undefined ? inFile(join(dir, ".claude", "settings.local.json")) : [];
     if (project.length > 0) found.push({ scope: "project", hooks: project });
     if (project.length > 0 || dirname(dir) === dir) break;
   }
   if (found.length === 0) {
     return fail(
       "hooks",
-      `no Claude Code hooks point at ${home} and ${url}`,
+      visible(`no Claude Code hooks point at ${home} and ${url}${links.join("")}`),
       "taskville install claude-code --scope user  (or --scope project)",
     );
   }
-  // Claude Code runs the hooks of both files, so every program in either has to be there.
+  // Claude Code runs the hooks of both files, so every program and hook program in either has to
+  // be a file.
   const bad = windows
     ? found.flatMap(({ scope, hooks }) =>
-        [...new Set(hooks.map((hook) => hook.command))].flatMap((program) => {
-          const why = programProblem(io, program);
-          return why === undefined
-            ? []
-            : [{ scope, says: `the hooks in ${scope} settings run ${program}, ${why}` }];
-        }),
+        [...new Set(hooks.flatMap((hook) => [hook.command, hook.args?.[0] ?? ""]))].flatMap(
+          (program) => {
+            const why = programProblem(io, program);
+            return why === undefined
+              ? []
+              : [{ scope, says: `the hooks in ${scope} settings run ${program}, ${why}` }];
+          },
+        ),
       )
     : [];
   if (bad.length > 0) {
     const scopes = [...new Set(bad.map(({ scope }) => `--scope ${scope}`))].join(" and ");
     return fail(
       "hooks",
-      visible(bad.map(({ says }) => says).join("; ")),
+      visible(`${bad.map(({ says }) => says).join("; ")}${links.join("")}`),
       `taskville install claude-code again, with ${scopes}`,
     );
   }
-  return ok("hooks", `installed in ${found.map((f) => f.scope).join(" and ")} settings for ${url}`);
+  const scopes = found.map((f) => f.scope).join(" and ");
+  return ok("hooks", visible(`installed in ${scopes} settings for ${url}${links.join("")}`));
 }
 
 function checkShim(io: Io, home: string): Check {
