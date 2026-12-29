@@ -1,0 +1,158 @@
+// The window that connects a project (M13.05). The folder is picked in the system's dialog, the
+// change shown is what `taskville init` printed, and the yes answers that very run's question. The
+// page sends no path and nothing to compare: both are held here, in the run that waits.
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { type BrowserWindow, dialog, ipcMain } from "electron";
+import {
+  CHANGED,
+  changedMeanwhile,
+  DONE,
+  NOT_PROVEN,
+  PREVIEW,
+  START,
+  THERE,
+  visible,
+  whyNot,
+} from "../rules/connect.ts";
+import { createPageWindow } from "./page.ts";
+import { type Run, runTaskville } from "./taskville-run.ts";
+
+const FILE = fileURLToPath(new URL("./page/connect.html", import.meta.url));
+const PRELOAD = fileURLToPath(new URL("./page/connect-preload.js", import.meta.url));
+const ADDRESS = pathToFileURL(FILE).href;
+
+/** What the page shows. */
+export interface View {
+  say: string;
+  /** Whether something went wrong, which is read out at once. */
+  failed?: boolean;
+  /** What `init` printed, whole. */
+  change?: string;
+  /** Its question: with one, there is a yes. */
+  question?: string;
+  /** Whether a folder can be chosen. */
+  pick?: boolean;
+  /** What the button that writes nothing and closes says. */
+  close: "Not now" | "No" | "Close";
+}
+
+export interface ConnectDeps {
+  home: string;
+  /** The home's engine, if its city is in front and it proves itself now; else why not. */
+  engine(): Promise<string | { why: string }>;
+  windowOptions(): Electron.BrowserWindowConstructorOptions;
+}
+
+export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
+  let window: BrowserWindow | undefined;
+  /** The window's command: at work, or waiting at its question. */
+  let run: Run | undefined;
+  /** The question that waits for a yes. */
+  let asked: { origin: string; folder: string } | undefined;
+  let writing: Promise<unknown> | undefined;
+
+  /** A no to whatever waits. A run that has its yes is left to finish. */
+  function drop(): void {
+    asked = undefined;
+    if (run?.answered === false) run.end();
+    run = undefined;
+  }
+
+  const failed = (say: string, pick = true): View => ({ say, failed: true, pick, close: "Close" });
+
+  /** Runs `init` in `folder` up to its question; `say` goes above what it printed. */
+  async function preview(folder: string, say: string): Promise<View | undefined> {
+    const origin = await engine();
+    if (typeof origin !== "string") return failed(origin.why, false);
+    drop();
+    const args = ["init", "--ask-first", "--home", home, "--url", origin];
+    const command = runTaskville(folder, args);
+    run = command;
+    const step = await command.first;
+    // Closed, or another folder picked, meanwhile.
+    if (run !== command) return undefined;
+    if (step.ask !== undefined) {
+      asked = { origin, folder };
+      const question = visible(step.ask);
+      return { say, change: visible(step.text), question, pick: true, close: "No" };
+    }
+    drop();
+    if (step.code !== 0) return failed(whyNot(step.code, step.stderr));
+    return { say: THERE, change: visible(step.text), pick: true, close: "Close" };
+  }
+
+  async function pick(): Promise<View | undefined> {
+    if (window === undefined) return undefined;
+    const chosen = await dialog.showOpenDialog(window, {
+      title: "Choose a project's folder",
+      properties: ["openDirectory"],
+    });
+    const folder = chosen.canceled ? undefined : chosen.filePaths[0];
+    return folder === undefined || window === undefined ? undefined : preview(folder, PREVIEW);
+  }
+
+  async function yes(): Promise<View | undefined> {
+    const waiting = asked;
+    const command = run;
+    if (waiting === undefined || command === undefined) return undefined;
+    asked = undefined;
+    // Looked at again: the run sends the home's token to the address it began with.
+    const origin = await engine();
+    if (run !== command) return undefined;
+    if (origin !== waiting.origin) {
+      drop();
+      return failed(typeof origin === "string" ? NOT_PROVEN : origin.why);
+    }
+    const done = command.yes();
+    writing = done;
+    const step = await done;
+    if (writing === done) writing = undefined;
+    if (run !== command) return undefined;
+    drop();
+    if (changedMeanwhile(step.code, step.stderr)) return preview(waiting.folder, CHANGED);
+    if (step.code !== 0) return failed(whyNot(step.code, step.stderr));
+    return { say: DONE, change: visible(step.text), pick: true, close: "Close" };
+  }
+
+  async function first(): Promise<View> {
+    const origin = await engine();
+    if (typeof origin !== "string") return { say: origin.why, close: "Close" };
+    return { say: START, pick: true, close: "Not now" };
+  }
+
+  /** Calls of this window's own page, and of nothing else. */
+  const own = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
+    event.sender === window?.webContents && event.senderFrame?.url.startsWith(ADDRESS) === true;
+  for (const [name, step] of Object.entries({ view: first, pick, yes })) {
+    ipcMain.handle(`taskville:connect-${name}`, (event) => (own(event) ? step() : undefined));
+  }
+  ipcMain.on("taskville:connect-close", (event) => {
+    if (own(event)) window?.close();
+  });
+
+  return {
+    /** One window at a time: the one there is comes forward. */
+    open(): void {
+      if (window !== undefined) {
+        window.focus();
+        return;
+      }
+      const opened = createPageWindow(
+        { ...windowOptions(), width: 640, height: 640, title: "Connect a project" },
+        PRELOAD,
+      );
+      window = opened;
+      opened.on("closed", () => {
+        window = undefined;
+        drop();
+      });
+      void opened.loadFile(FILE).then(
+        () => opened.show(),
+        () => {},
+      );
+    },
+    drop,
+    /** A write that is on its way. */
+    writing: (): Promise<unknown> | undefined => writing,
+  };
+}

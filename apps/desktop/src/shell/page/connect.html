@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src file:; script-src file:" />
+    <title>Connect a project</title>
+    <link rel="stylesheet" href="../../../../web/src/styles/tokens.css" />
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body class="connect">
+    <main>
+      <h1>Connect a project</h1>
+      <p id="say" class="body" role="status"></p>
+      <p id="wrong" class="error" role="alert"></p>
+      <pre id="change" tabindex="0" aria-label="What init printed" hidden></pre>
+      <p id="question" class="body" hidden></p>
+    </main>
+    <footer>
+      <button id="close" type="button">Close</button>
+      <button id="pick" type="button" hidden>Choose a folder...</button>
+      <button id="yes" type="button" hidden>Yes, connect</button>
+    </footer>
+    <script src="connect.js"></script>
+  </body>
+</html>

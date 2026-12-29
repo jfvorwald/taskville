@@ -1,7 +1,15 @@
 // The real app and real engines, each with a home of its own under a temporary folder.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -154,6 +162,17 @@ export interface Launch {
   profile: string;
   /** More of Chromium's own switches. */
   switches?: string[];
+  /** More of the app's environment. */
+  env?: Record<string, string>;
+  /** Let the app offer to connect a project by itself, as it does once for a new profile. */
+  offer?: boolean;
+}
+
+/** The offer to connect a project is a window of its own: only the tests of it want it. */
+function alreadyOffered(profile: string): void {
+  const file = join(profile, "taskville-desktop.json");
+  const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  writeFileSync(file, JSON.stringify({ ...kept, connectOffered: true }));
 }
 
 const argv = ({ home, port, profile, switches = [] }: Launch) => [
@@ -294,9 +313,11 @@ export function startFromTerminal(
 }
 
 export async function startApp(launch: Launch) {
+  if (launch.offer !== true) alreadyOffered(launch.profile);
   const app: ElectronApplication = await _electron.launch({
     executablePath: ELECTRON,
     args: argv(launch),
+    env: { ...(process.env as Record<string, string>), ...launch.env },
   });
   let output = "";
   app.process().stdout?.on("data", (chunk) => {
