@@ -111,11 +111,14 @@ describe("watch status after the clock was set", { timeout: 60_000 }, () => {
     expect(text).toContain(`Sharing may be on: process ${pid} holds it`);
     expect(text).toContain("dated ahead of this computer's clock");
     expect(text).toContain("`taskville watch off`");
-    expect(await json(at)).toMatchObject({
+    const told = await json(at);
+    expect(told).toMatchObject({
       sharing: null,
       since: SINCE,
       problems: [{ code: "not_renewed" }],
     });
+    // Why it is dated ahead was not looked into.
+    expect(text + JSON.stringify(told)).not.toMatch(/set back/);
 
     // The remedy that it names.
     const off = at.watch(["off"]);

@@ -13,6 +13,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -72,13 +73,13 @@ const state = () =>
     });
 
 /** `start`, until it listens (then stopped) or gives up. */
-async function start(): Promise<{ code: number; stderr: string }> {
+async function start(at = home): Promise<{ code: number; stderr: string }> {
   const controller = new AbortController();
   let stderr = "";
   const { run: main } = await import("../src/main.ts");
   const code = await main(["start", "--no-open", "--port", String(await freePort())], {
     cwd: nowhere,
-    env: { TASKVILLE_HOME: home, TASKVILLE_WEB_DIR: web },
+    env: { TASKVILLE_HOME: at, TASKVILLE_WEB_DIR: web },
     sourceCheckout: false,
     signal: controller.signal,
     stdout: (s) => {
@@ -230,6 +231,22 @@ describe("start", () => {
     expect(result.stderr).toContain(`${evidence} was written by a newer Taskville`);
   });
 });
+
+// Only the engine's own sentence tells of a newer schema, not a folder's name in another refusal.
+it.skipIf(process.platform === "win32")(
+  "start does not take a folder's name for the version of a database",
+  async () => {
+    const odd = join(dir.path, "schema 999 is newer");
+    rmSync(odd, { recursive: true, force: true });
+    cpSync(backup, odd, { recursive: true });
+    renameSync(join(odd, "taskville.db"), join(dir.path, "led-to.db"));
+    symlinkSync(join(dir.path, "led-to.db"), join(odd, "taskville.db"));
+    const result = await start(odd);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("safely (it is a link)");
+    expect(result.stderr).not.toContain("newer Taskville");
+  },
+);
 
 // A line break in the path would put a line of its own, as a command, into the message.
 it.skipIf(process.platform === "win32")(

@@ -87,6 +87,9 @@ Commands:
 Global options: --home <dir>, --url <base>, --json
 `;
 
+/** What the system starts, and nobody has to type: told to who asks for it by name. */
+const STARTED = `  watch run [--home <dir>]                    What \`watch on --keep\` has the system start: shares what is kept`;
+
 const isHelp = (arg: string | undefined): boolean => arg === "--help" || arg === "-h";
 
 /**
@@ -95,14 +98,17 @@ const isHelp = (arg: string | undefined): boolean => arg === "--help" || arg ===
  */
 function commandUsage(name: string, sub: string | undefined): string {
   const [head, commands = "", globals] = USAGE.split(/\n\n(?:Commands:\n)?/);
-  const own = commands.split(/\n(?= {2}\S)/).filter((block) => block.startsWith(`  ${name} `));
+  const isOwn = (block: string) => block.startsWith(`  ${name} `);
+  const own = commands.split(/\n(?= {2}\S)/).filter(isOwn);
   // A block's first line names what it is about, as in `watch off | watch status`.
   const about = new RegExp(`(?:^ {2}|\\| )${name} \\[?([a-z][a-z|-]*)`, "g");
-  const named = own.filter((block) =>
-    [...(block.split("\n")[0] as string).matchAll(about)].some((found) =>
-      (found[1] as string).split("|").includes(sub ?? ""),
-    ),
-  );
+  const named = [...own, STARTED]
+    .filter(isOwn)
+    .filter((block) =>
+      [...(block.split("\n")[0] as string).matchAll(about)].some((found) =>
+        (found[1] as string).split("|").includes(sub ?? ""),
+      ),
+    );
   return `${head}\n\n${(named.length > 0 ? named : own).join("\n")}\n\n${globals}`;
 }
 

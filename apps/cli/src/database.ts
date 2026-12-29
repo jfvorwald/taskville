@@ -91,7 +91,11 @@ export function openingDatabase<T>(
     return open();
   } catch (error) {
     const { message, code, name } = error as Error & { code?: string };
-    const version = /schema (?:version )?(\d+) is newer/.exec(message)?.[1];
+    // The whole start of the engine's sentence: another refusal names a path, which may hold any words.
+    const version =
+      name === "StorageError"
+        ? /^(?:database schema version|evidence\.db schema) (\d+) is newer than /.exec(message)?.[1]
+        : undefined;
     if (version !== undefined) {
       throw refuse(sentences(newer(home, file, kind, Number(version))));
     }

@@ -53,7 +53,7 @@ const FORMS: [string, string[]][] = [
   ["watch off", ["watch off | watch status"]],
   ["watch status", ["watch off | watch status"]],
   ["watch name", ["watch name [(--project <id>"]],
-  ["watch run", ["watch on"]],
+  ["watch run", ["watch run [--home <dir>]"]],
   ["install", ["install claude-code|codex"]],
   ["install claude-code", ["install claude-code|codex"]],
   ["install codex", ["install claude-code|codex"]],
@@ -82,6 +82,11 @@ describe("--help and -h", () => {
     expect(stdout).not.toContain("project add");
     expect(stdout).not.toContain("init");
     expect((await run(["status", "-h"])).stdout).not.toContain("watch");
+    // What the system starts is told to who asks for it by name.
+    expect((await run(["watch", "run", "-h"])).stdout).not.toContain("watch on [");
+    for (const wide of [["--help"], ["watch", "--help"]]) {
+      expect((await run(wide)).stdout).not.toContain("watch run");
+    }
   });
 
   it.each([

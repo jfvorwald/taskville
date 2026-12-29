@@ -4,16 +4,7 @@
 // (M12.10) it shows the file it writes for the system too, and the service runs `watch run`.
 
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  lstatSync,
-  openSync,
-  realpathSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -86,6 +77,7 @@ import {
   readRecord,
   removeRecord,
   sharing,
+  type Unread,
   WATCH_LOCK_FILE,
   WATCH_STATE_FILE,
   type WatchRecord,
@@ -166,26 +158,11 @@ const unwritten = (home: string, file: string, error: unknown): unknown => {
   return unusable === undefined ? error : new CliError(EXIT.failure, unusable);
 };
 
-/**
- * Why the publisher's lock cannot be looked for or read in the home, where that is not its being
- * absent.
- */
-function unlookable(home: string): string | undefined {
-  const lock = join(home, WATCH_LOCK_FILE);
-  try {
-    // What a link leads to is not looked at: on Windows that may be a share.
-    if (!lstatSync(lock).isFile()) return undefined;
-    // Opened as whoever reads it does: an access list on Windows can refuse that alone.
-    const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = constants;
-    closeSync(openSync(lock, O_RDONLY | O_NOFOLLOW | O_NONBLOCK));
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code !== "ENOENT") {
-      return homeUnusable(home, error) ?? `${visible(lock)} cannot be looked at (${code})`;
-    }
-  }
-  return undefined;
-}
+/** Why a file of the home could not be read. */
+const unreadable = (home: string, unread: Unread): string => {
+  const why = unread.code === undefined ? "" : ` (${unread.code})`;
+  return homeUnusable(home, unread) ?? `${visible(unread.path)} cannot be read${why}`;
+};
 
 /** The chosen names; a folder that cannot be looked into is said so. */
 function namesOf(home: string): Names {
@@ -287,8 +264,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const refusal = failedHome(io, context.home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
   // Said of the folder, before what is in it is taken for a record that is not read.
-  const closed = unlookable(context.home);
-  if (closed !== undefined) fail(closed);
+  lockHolder(context.home, (error) => fail(unreadable(context.home, error)));
   // Whether it can be kept is said first: nothing is asked where it cannot.
   const keep = values.keep === true ? await keeping(io, context.home, relay) : undefined;
   const running = sharing(context.home);
@@ -1288,18 +1264,14 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const { home } = context;
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
-  // Only a lock that is not there says that there is none.
-  const refuseUnlookable = () => {
-    const closed = unlookable(home);
-    if (closed !== undefined) fail(`Cannot tell whether this computer is shared: ${closed}`);
-  };
-  refuseUnlookable();
   // A state dated ahead when first looked at may no longer seem so after the wait for its beat.
   const looked = Date.now();
-  const { on, record } = await lookForSharing(home, io.signal);
-  // It may have been closed while the beat was waited for.
-  if (on === false) refuseUnlookable();
-  // Where the clock is why it cannot be told more, that is said in one sentence.
+  const { on, record, unread } = await lookForSharing(home, io.signal);
+  // Only a lock that is not there says that there is none.
+  if (unread !== undefined) {
+    fail(`Cannot tell whether this computer is shared: ${unreadable(home, unread)}`);
+  }
+  // Where the date is why it cannot be told more, that is said in one sentence.
   // The 10 s are for one that runs. Of one that has ended, no time after now is its end.
   const ahead =
     record !== undefined &&
@@ -1319,7 +1291,7 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
     on === undefined && record !== undefined
       ? `Sharing may be on: process ${record.pid} holds it and has not renewed its state while this looked.`
       : undefined;
-  const setBack = "Its state is dated ahead of this computer's clock, which was set back since.";
+  const dated = "Its state is dated ahead of this computer's clock.";
   // What was sent is bytes of the safe list; a file written by another hand is made harmless.
   const sent =
     record?.sent === undefined
@@ -1330,7 +1302,7 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const back = comingBack(io, home, on !== false && record?.kept === true);
   if (context.json) {
     if (unsure !== undefined) {
-      const message = `${unsure} \`taskville watch off\` ends it for certain.${ahead ? ` ${setBack}` : ""}`;
+      const message = `${unsure} \`taskville watch off\` ends it for certain.${ahead ? ` ${dated}` : ""}`;
       problems.push({ code: "not_renewed" as PublisherProblem, message });
     }
     printJson(io, {
@@ -1355,7 +1327,7 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
       `${unsure}\nIt was on since ${record.since}, to ${record.relay}. \`taskville watch off\` ends it for certain.\n`,
     );
     if (leaves) io.stdout(`This leaves your computer: what it sends goes to ${record.relay}.\n`);
-    if (ahead) io.stdout(`${setBack}\n`);
+    if (ahead) io.stdout(`${dated}\n`);
   } else {
     io.stdout("Sharing is off.\n");
     if (record === undefined) {

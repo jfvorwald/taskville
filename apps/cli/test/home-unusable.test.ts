@@ -9,7 +9,15 @@ import { run as main } from "../src/main.ts";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
 
 /** While set, the names file cannot be written: the disk is full. */
-const disk = vi.hoisted(() => ({ full: false, forLocks: false, forTokens: false, shut: false }));
+const disk = vi.hoisted(() => ({
+  full: false,
+  forLocks: false,
+  forTokens: false,
+  shut: false,
+  /** The name of a file that opens and cannot be read, and the number it was opened as. */
+  bad: undefined as string | undefined,
+  badFd: undefined as number | undefined,
+}));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
@@ -22,7 +30,20 @@ vi.mock("node:fs", async (original) => {
           path: String(args[0]),
         });
       }
-      return fs.openSync(...args);
+      const fd = fs.openSync(...args);
+      if (disk.bad !== undefined && String(args[0]).endsWith(disk.bad)) disk.badFd = fd;
+      return fd;
+    },
+    closeSync: (fd: number) => {
+      if (disk.badFd === fd) disk.badFd = undefined;
+      fs.closeSync(fd);
+    },
+    // As a failing disk or a share that went away does: with a code, and no path.
+    readFileSync: (...args: Parameters<typeof fs.readFileSync>) => {
+      if (typeof args[0] === "number" && args[0] === disk.badFd) {
+        throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO", syscall: "read" });
+      }
+      return fs.readFileSync(...args);
     },
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       // As a full disk fails a write to an open file: with a code, and no path.
@@ -213,6 +234,41 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("Cannot tell whether this computer is shared");
     expect(result.stderr).toContain(lock);
+  });
+
+  it.each([
+    ["watch.lock", "its lock"],
+    ["watch-state.json", "the state of a live publisher"],
+  ])(
+    "is not said by `watch status` to be sharing nothing, where %s opens and cannot be read (%s)",
+    async (bad) => {
+      const home = folder("home", 0o700);
+      writeFileSync(join(home, "watch.lock"), `${process.pid}`, { mode: 0o600 });
+      writeFileSync(join(home, "watch-state.json"), "{}", { mode: 0o600 });
+      for (const more of [[], ["--json"]]) {
+        disk.bad = bad;
+        const result = await cli(["watch", "status", "--home", home, ...more], {
+          cwd: dir.path,
+        }).finally(() => {
+          disk.bad = undefined;
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain("Cannot tell whether this computer is shared");
+        expect(result.stderr).toContain(join(home, bad));
+        expect(result.stderr).toContain("EIO");
+      }
+    },
+  );
+
+  it("is said by `watch status` to be sharing nothing without a lock, whatever its last state", async () => {
+    const home = folder("home", 0o700);
+    writeFileSync(join(home, "watch-state.json"), "{}", { mode: 0o600 });
+    disk.bad = "watch-state.json";
+    const result = await cli(["watch", "status", "--home", home], { cwd: dir.path }).finally(() => {
+      disk.bad = undefined;
+    });
+    expect(result).toMatchObject({ code: 0, stdout: "Sharing is off.\n" });
   });
 
   // On Windows a link may name a share, and a look at what it leads to signs in there.
