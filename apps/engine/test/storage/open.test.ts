@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import {
   StorageError,
   UNSORTED_PROJECT_ID,
 } from "../../src/storage/index.ts";
+import { mode as modeOf } from "../access.ts";
 import { envelope, HASH_A, useTempDir } from "./helpers.ts";
 
 const dir = useTempDir();
@@ -120,7 +121,7 @@ describe("openStorage", () => {
 
 describe("file modes", () => {
   function looseBits(path: string): number {
-    return statSync(path).mode & 0o077;
+    return modeOf(path) & 0o077;
   }
 
   it("creates the database, WAL, and SHM files readable by the owner only", () => {
@@ -131,7 +132,7 @@ describe("file modes", () => {
         tx.insertProject({ id: "demo", name: "Demo", roots: [], builtin: false, createdAt: "t" });
         tx.appendEvent(envelope("demo", 1), HASH_A);
       });
-      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(modeOf(path)).toBe(0o600);
       for (const suffix of ["-wal", "-shm"]) {
         expect(existsSync(path + suffix)).toBe(true);
         expect(looseBits(path + suffix)).toBe(0);
@@ -149,7 +150,7 @@ describe("file modes", () => {
     chmodSync(`${path}-wal`, 0o644);
     const storage = openStorage(path);
     try {
-      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(modeOf(path)).toBe(0o600);
       expect(looseBits(`${path}-wal`)).toBe(0);
     } finally {
       storage.close();

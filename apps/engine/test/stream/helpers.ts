@@ -13,7 +13,7 @@ export const BASE = "http://127.0.0.1:4807";
 export function useDbPath(): () => string {
   let dir = "";
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "taskville-stream-"));
+    dir = mkdtempSync(join(tmpdir(), "tv-stream-"));
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });

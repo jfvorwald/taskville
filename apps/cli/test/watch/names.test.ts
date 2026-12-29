@@ -1,9 +1,10 @@
 // The names the owner chose for what others see (M12.05). A name that the safe list refuses would
 // stop the whole state from being sent, so none may get from here to the publisher.
 
-import { chmodSync, lstatSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mode as modeOf } from "../../../engine/test/access.ts";
 import { NAMES_FILE, readNames, setName } from "../../src/watch/names.ts";
 import { tempDir } from "../helpers.ts";
 
@@ -31,14 +32,14 @@ describe("chosen names", () => {
       session: "Watchers",
       projects: { "kite-fen": "Folded Gull", "lantern-shoal": "Tin Heron" },
     });
-    expect(statSync(file()).mode & 0o777).toBe(0o600);
+    expect(modeOf(file())).toBe(0o600);
   });
 
   it("makes the home, closed to others, where there is none yet", () => {
     const fresh = join(home, "not-there");
     setName(fresh, "sessions", "Watchers");
     expect(readNames(fresh).session).toBe("Watchers");
-    expect(statSync(fresh).mode & 0o777).toBe(0o700);
+    expect(modeOf(fresh)).toBe(0o700);
   });
 
   it.each([

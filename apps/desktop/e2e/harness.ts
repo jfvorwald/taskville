@@ -1,7 +1,15 @@
 // The real app and real engines, each with a home of its own under a temporary folder.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -154,6 +162,17 @@ export interface Launch {
   profile: string;
   /** More of Chromium's own switches. */
   switches?: string[];
+  /** More of the app's environment. */
+  env?: Record<string, string>;
+  /** Let the app offer to connect a project by itself, as it does once for a new profile. */
+  offer?: boolean;
+}
+
+/** The offer to connect a project is a window of its own: only the tests of it want it. */
+function alreadyOffered(profile: string): void {
+  const file = join(profile, "taskville-desktop.json");
+  const kept = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  writeFileSync(file, JSON.stringify({ ...kept, connectOffered: true }));
 }
 
 const argv = ({ home, port, profile, switches = [] }: Launch) => [
@@ -294,9 +313,11 @@ export function startFromTerminal(
 }
 
 export async function startApp(launch: Launch) {
+  if (launch.offer !== true) alreadyOffered(launch.profile);
   const app: ElectronApplication = await _electron.launch({
     executablePath: ELECTRON,
     args: argv(launch),
+    env: { ...(process.env as Record<string, string>), ...launch.env },
   });
   let output = "";
   app.process().stdout?.on("data", (chunk) => {
@@ -349,9 +370,31 @@ export async function startApp(launch: Launch) {
     if (address === undefined || !matches(new URL(address))) return undefined;
     return app.windows().find((page) => page.url() === address);
   };
+  /** `until`, and what the app was doing instead: without that, a crash looks like a slow start. */
+  const appUntil = <T>(what: string, probe: () => Promise<T>): Promise<NonNullable<T>> =>
+    until(what, probe).catch(async (error: Error) => {
+      const { exitCode, signalCode } = app.process();
+      const windows = app.windows().map(async (page) => {
+        const says = page.evaluate(
+          () =>
+            `[${document.documentElement.dataset.session}] ${document.body.textContent.slice(0, 400)}`,
+        );
+        return `  ${page.url()} ${await says.catch(String)}`;
+      });
+      const stop = new Promise<string[]>((done) => setTimeout(done, 5000, ["  no answer"]));
+      throw new Error(
+        [
+          error.message,
+          open ? "the app is open" : `the app has ended (${exitCode ?? signalCode})`,
+          `in front: ${open ? await Promise.race([shownAddress(), stop]).catch(String) : "nothing"}`,
+          ...(await Promise.race([Promise.all(windows), stop])),
+          `it printed: ${output.slice(-2000)}`,
+        ].join("\n"),
+      );
+    });
   /** Waits for the city of `origin`, paired, in front. */
   const city = (origin: string): Promise<Page> =>
-    until(`the paired city of ${origin}`, async () => {
+    appUntil(`the paired city of ${origin}`, async () => {
       const page = await shownPage((url) => url.origin === origin);
       // The page's own word that it is paired, and something of the city on the screen.
       const paired = await page?.evaluate(
@@ -363,7 +406,7 @@ export async function startApp(launch: Launch) {
     });
   /** Waits for the app's own page in one of its states. */
   const ownPage = (state: string): Promise<Page> =>
-    until(`the app's page "${state}"`, () =>
+    appUntil(`the app's page "${state}"`, () =>
       shownPage((url) => url.protocol === "file:" && url.searchParams.get("state") === state),
     );
   /** The store of the window a person sees: the name of its partition's folder. */

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { localLine } from "../src/redact/context.ts";
 import { maskMarker, redactJson, redactText } from "../src/redact/index.ts";
 
+/** Windows counts CPU time in steps of this many microseconds: less reads as none at all. */
+const TICK = 15_625;
+
 /** The least of five runs, in CPU time: other work on the machine makes this process wait. */
 function cpuTime(work: () => unknown): number {
   const runs = Array.from({ length: 5 }, () => {
@@ -10,7 +13,7 @@ function cpuTime(work: () => unknown): number {
     const { user, system } = process.cpuUsage(before);
     return user + system;
   });
-  return Math.min(...runs);
+  return Math.max(TICK, Math.min(...runs));
 }
 
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");

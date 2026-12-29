@@ -26,7 +26,8 @@ afterAll(() => {
 const SETTINGS = '{\n  "model": "opus"\n}\n';
 
 function sandbox() {
-  const dir = tempDir("taskville-connect-");
+  // Under 20 characters: a longer random name in a Windows path may read as a key.
+  const dir = tempDir("tv-connect-");
   dirs.push(dir);
   const repo = join(dir.path, "my-app");
   const home = join(dir.path, "home");
@@ -77,6 +78,26 @@ describe("connecting a project", () => {
   type Sandbox = ReturnType<typeof sandbox>;
   const init = (sb: Sandbox, args: string[], confirm?: (question: string) => Promise<boolean>) =>
     cli(["init", ...args, ...at()], { env: { HOME: sb.home }, cwd: sb.repo, confirm });
+
+  // `core.worktree` in a folder's own `.git/config` tells git that its top is somewhere else.
+  it.each([
+    ["beside it, under a name that begins the same", ["my-app-2"]],
+    ["in another folder", ["other", "there"]],
+  ])("writes nothing where git places the repository %s", async (_what, elsewhere) => {
+    const sb = sandbox();
+    const there = join(sb.repo, "..", ...elsewhere);
+    mkdirSync(there, { recursive: true });
+    spawnSync("git", ["config", "core.worktree", there], { cwd: sb.repo });
+    const all = () => ({ files: contents(join(sb.repo, "..")), there: readdirSync(there) });
+    const before = all();
+    for (const args of [["--yes"], ["--ask-first"]]) {
+      const r = await init(sb, args, async () => true);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toMatch(/does not hold this folder .*nothing was written/);
+    }
+    expect(all()).toEqual(before);
+    expect(await isAdded(realpathSync(there))).toBe(false);
+  });
 
   describe("init --ask-first", () => {
     it("shows the project, the backup and the diff, and has written nothing when it asks", async () => {
@@ -243,7 +264,8 @@ describe("connecting a project", () => {
       expect(await isAdded(sb.top)).toBe(true);
     });
 
-    it.each(["a\u001b]52;c;eA==\u0007b", "tab at the end\t"])(
+    // Windows allows no control character in a folder name.
+    it.skipIf(process.platform === "win32").each(["a\u001b]52;c;eA==\u0007b", "tab at the end\t"])(
       "prints and adds nothing of a folder with a control character: %j",
       async (name) => {
         const sb = sandbox();
@@ -273,6 +295,17 @@ describe("connecting a project", () => {
       expect(readFileSync(sb.settings, "utf8")).toBe(SETTINGS);
       expect(existsSync(`${sb.settings}.taskville-backup`)).toBe(false);
     });
+  });
+
+  // The app shows this sentence as it is.
+  it("says that git is missing, and not that the folder is no repository", async () => {
+    const sb = sandbox();
+    const r = await cli(["init", "--ask-first", ...at()], {
+      env: { HOME: sb.home, PATH: sb.home },
+      cwd: sb.repo,
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe("taskville: git was not found. Install Git, then try again.\n");
   });
 
   describe("--piped", () => {

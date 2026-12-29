@@ -90,7 +90,9 @@ function project(text) {
   const payload = { hook_event_name: hook, session_id: value.session_id };
   const cwd = value.cwd;
   if (typeof cwd === "string") {
-    const absolute = cwd.startsWith("/");
+    // Windows sends a drive or a share, and its parts are read at either slash.
+    const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cwd);
+    const absolute = windows || cwd.startsWith("/");
     // A masked or omitted absolute path would change where the event is routed.
     if (
       absolute &&
@@ -99,7 +101,7 @@ function project(text) {
       return null;
     }
     if (cwd.length <= 4096) {
-      if (isUnsafeContext(cwd, "/")) return null;
+      if (isUnsafeContext(cwd, windows ? /[\\/]/ : "/")) return null;
       if (absolute) payload.cwd = cwd;
     }
   }
