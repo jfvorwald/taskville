@@ -17,7 +17,7 @@ import {
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
-import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
+import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
@@ -170,10 +170,9 @@ const alreadyOn = (record: WatchRecord): never =>
 
 /** The address of the engine found in the home. */
 function engineUrl(io: Io, home: string): string {
-  return (
-    discoverUrl(io, home) ??
-    fail("No engine is running; `taskville start` runs one", EXIT.unreachable)
-  );
+  const found = discover(io, home);
+  if (typeof found === "object") return fail(found.refused);
+  return found ?? fail("No engine is running; `taskville start` runs one", EXIT.unreachable);
 }
 
 async function on(io: WatchIo, args: string[]): Promise<number> {

@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { Logger } from "pino";
 import type { PairingStore } from "../auth/pairing.ts";
+import { engineProof, PROOF_BYTES } from "../auth/proof.ts";
 import { allows, type CredentialKind, type Scope } from "../auth/scopes.ts";
 import { safeEqual } from "../auth/secrets.ts";
 import { apiError } from "./errors.ts";
@@ -127,6 +128,17 @@ export function requireScope(scope: Scope): MiddlewareHandler<AppEnv> {
       return apiError(c, 403, "credential_not_allowed", "This credential cannot use this route");
     }
     return next();
+  };
+}
+
+/** Adds `Taskville-Proof` to whatever is answered to a challenge; one of another form is ignored. */
+export function prove(key: string, origin: string): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    await next();
+    const challenge = c.req.header("taskville-challenge");
+    if (challenge !== undefined && PROOF_BYTES.test(challenge)) {
+      c.res.headers.set("Taskville-Proof", engineProof(key, origin, challenge));
+    }
   };
 }
 

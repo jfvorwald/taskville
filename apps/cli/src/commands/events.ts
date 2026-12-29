@@ -270,6 +270,7 @@ async function readCity(client: EngineClient, io: Io, printer: CityPrinter): Pro
 }
 
 async function followAll(io: Io, context: Context): Promise<number> {
+  if (context.refused !== undefined) throw new CliError(EXIT.failure, context.refused);
   const client = new LiveEngineClient({
     url: context.url,
     home: context.home,

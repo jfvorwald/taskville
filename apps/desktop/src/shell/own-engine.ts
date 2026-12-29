@@ -1,0 +1,83 @@
+// An engine of the app's own: `taskville start --no-open` under Electron's Node, as a utility
+// process. Its output is read here and nowhere else: not stored, not shown, not passed on.
+import { fileURLToPath } from "node:url";
+import { utilityProcess } from "electron";
+import { engineOver, failureSentence } from "../rules/engine.ts";
+import { linkInOutput, type PairingLink } from "../rules/link.ts";
+
+const CLI = fileURLToPath(new URL("../../../cli/src/main.ts", import.meta.url));
+/** A first start of a checkout builds the web client before the engine listens. */
+const START_LIMIT_MS = 180_000;
+const STOP_LIMIT_MS = 5000;
+const KEPT = 16 * 1024;
+
+export interface OwnEngine {
+  link: PairingLink;
+  stop(): Promise<void>;
+}
+
+export function startOwnEngine(args: string[], died: () => void): Promise<OwnEngine> {
+  return new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(CLI, ["start", "--no-open", ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+      serviceName: "Taskville engine",
+    });
+    let printed = "";
+    let complaints = "";
+    let link: PairingLink | undefined;
+    let stopping = false;
+    // Not `child.kill()`: `start` takes SIGTERM as the wish to stop cleanly, and an engine that has
+    // failed or never got going would stay.
+    const end = () => {
+      if (child.pid !== undefined) process.kill(child.pid, "SIGKILL");
+    };
+    const limit = setTimeout(() => {
+      end();
+      reject(new Error("The engine gave no link in three minutes. Try again."));
+    }, START_LIMIT_MS);
+    const exited = new Promise<void>((done) => {
+      child.once("exit", (code) => {
+        clearTimeout(limit);
+        done();
+        // The pipes may still hold the last lines when the process is gone.
+        setTimeout(() => {
+          if (link === undefined) reject(new Error(failureSentence(complaints, code)));
+          else if (!stopping) died();
+        }, 100);
+      });
+    });
+    const stop = async () => {
+      stopping = true;
+      const pid = child.pid;
+      if (!child.kill() || pid === undefined) return;
+      let slow: NodeJS.Timeout | undefined;
+      await Promise.race([
+        exited,
+        new Promise<void>((done) => {
+          slow = setTimeout(() => {
+            process.kill(pid, "SIGKILL");
+            done();
+          }, STOP_LIMIT_MS);
+        }),
+      ]);
+      clearTimeout(slow);
+    };
+    const endIfOver = () => {
+      if (engineOver(printed, complaints)) end();
+    };
+    child.stdout?.on("data", (chunk) => {
+      printed = (printed + chunk).slice(-KEPT);
+      endIfOver();
+      if (link !== undefined) return;
+      link = linkInOutput(printed);
+      if (link === undefined) return;
+      printed = "";
+      clearTimeout(limit);
+      resolve({ link, stop });
+    });
+    child.stderr?.on("data", (chunk) => {
+      complaints = (complaints + chunk).slice(-KEPT);
+      endIfOver();
+    });
+  });
+}
