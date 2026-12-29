@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { mermaidBlocks, validateMermaid } from "../src/mermaid.ts";
-import { renderRetro } from "../src/render.ts";
+import { renderRetro, shortTitle } from "../src/render.ts";
 import { example, NOW } from "./example-snapshot.ts";
 
 const template = readFileSync(
@@ -54,6 +54,16 @@ describe("renderRetro", () => {
     expect(out).toContain('"One fix round" : 0');
   });
 
+  it("says that sizes are not measured where the board was not read", () => {
+    const { board: _, ...unread } = example;
+    const out = renderRetro({ snapshot: unread, template, now: NOW, key: "M9" });
+    expect(out).toContain(
+      "Not measured: the project board could not be read, and sizes are on it.",
+    );
+    expect(out).not.toContain("no merged S tickets");
+    for (const block of mermaidBlocks(out)) expect(validateMermaid(block.source)).toEqual([]);
+  });
+
   it("notes the most tickets in progress at one moment under the parallelism chart", () => {
     expect(md).toContain("Most in progress at one moment: 2 (2026-01-02T10:00 UTC).");
   });
@@ -89,4 +99,13 @@ describe("renderRetro", () => {
     });
     expect(again).toContain("## What went well *(written)*\n\nLanes ran in parallel.\n");
   });
+});
+
+describe("the timeline's titles", () => {
+  it.each(["[M9.01] Alpha tooling", "M9.01: Alpha tooling", "M9.01 \u00b7 Alpha tooling"])(
+    "cuts the key off %j, which stands before it",
+    (title) => {
+      expect(shortTitle(title)).toBe("Alpha tooling");
+    },
+  );
 });

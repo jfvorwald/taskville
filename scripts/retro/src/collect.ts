@@ -16,7 +16,7 @@ import {
   reduceRun,
   ticketKeyOf,
 } from "./reduce.ts";
-import type { Snapshot } from "./types.ts";
+import type { PullRecord, Snapshot } from "./types.ts";
 
 type Raw = { [key: string]: unknown };
 
@@ -68,6 +68,10 @@ const BOARD_QUERY = `query($owner: String!, $number: Int!, $after: String) {
     }
   }
 }`;
+
+/** Whether a read of the board failed because the sign-in has no right to it. */
+export const boardUnread = (error: unknown): boolean =>
+  /required scopes/.test(String((error as { stderr?: unknown }).stderr ?? error));
 
 async function boardItems(owner: string, project: number): Promise<Raw[]> {
   const items: Raw[] = [];
@@ -122,11 +126,12 @@ export async function collect({ key, project, now }: CollectOptions): Promise<Sn
   const rawPulls = (await list(`repos/${repo}/pulls?state=all&per_page=100`)).filter((p) =>
     ticketKeys.has(ticketKeyOf(String(p.title)) ?? ""),
   );
-  const pulls = await Promise.all(
-    rawPulls.map(async (p) =>
-      reducePull(p, await list(`repos/${repo}/pulls/${p.number}/commits?per_page=100`)),
-    ),
-  );
+  // One after another: GitHub turns away many reads of commits at once.
+  const pulls: PullRecord[] = [];
+  for (const p of rawPulls) {
+    const commits = await list(`repos/${repo}/pulls/${p.number}/commits?per_page=100`);
+    pulls.push(reducePull(p, commits));
+  }
 
   const branches = new Set([...ticketKeys, ...pulls.map((p) => p.headRef)]);
   const since = milestone.createdAt.slice(0, 10);
@@ -145,7 +150,11 @@ export async function collect({ key, project, now }: CollectOptions): Promise<Sn
     }),
   );
 
-  const board = reduceBoard(await boardItems(owner, project), repo);
+  // Without a right to the board, what only it knows is left unmeasured.
+  const items = await boardItems(owner, project).catch((error: unknown) => {
+    if (boardUnread(error)) return undefined;
+    throw error;
+  });
   const ticketNumbers = new Set(issues.map((i) => String(i.number)));
   // Task reports come from the default branch on GitHub, not the local checkout, which may be
   // behind or on another branch.
@@ -170,7 +179,13 @@ export async function collect({ key, project, now }: CollectOptions): Promise<Sn
       milestone,
       issues,
       pulls,
-      board: Object.fromEntries(Object.entries(board).filter(([n]) => ticketNumbers.has(n))),
+      ...(items === undefined
+        ? {}
+        : {
+            board: Object.fromEntries(
+              Object.entries(reduceBoard(items, repo)).filter(([n]) => ticketNumbers.has(n)),
+            ),
+          }),
       runs,
       taskReports,
       ...(agentCost.length > 0 ? { agentCost } : {}),

@@ -26,7 +26,7 @@ const keys = (tickets: Ticket[]) => tickets.map((t) => t.key).join(", ");
 /** A gantt task name: no `:`, `;`, or `#` (Mermaid syntax), at most 40 characters. */
 export function shortTitle(title: string): string {
   const clean = title
-    .replace(/^\[[^\]]*\]\s*/, "")
+    .replace(/^(?:\[[^\]]*\]|M\d+\.[A-Za-z0-9]+(?::| ·))\s*/, "")
     .replace(/[:;#]/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -175,9 +175,11 @@ export function buildView(model: RetroModel, snapshot: Snapshot, now: Date, key:
     cycle_l: cycle[2] ?? 0,
     cycle_note: [
       "Average over merged tickets with a size on the board.",
-      unmeasuredSizes.length > 0
-        ? `Not measured: ${unmeasuredSizes.map((s) => `${s} (no merged ${s} tickets)`).join(", ")}.`
-        : "",
+      snapshot.board === undefined
+        ? "Not measured: the project board could not be read, and sizes are on it."
+        : unmeasuredSizes.length > 0
+          ? `Not measured: ${unmeasuredSizes.map((s) => `${s} (no merged ${s} tickets)`).join(", ")}.`
+          : "",
     ]
       .filter(Boolean)
       .join(" "),
