@@ -135,16 +135,11 @@ export function readState(path: string, windows = false): FileState {
   }
 }
 
-/**
- * Writes `text` to `path` atomically: a new file in the same directory, flushed, then renamed
- * over the old one. `mode` is the old file's (0600 for a new file).
- */
-export function writeAtomic(path: string, text: string | Buffer, mode: number | undefined): void {
-  const dir = dirname(path);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const temp = join(dir, `.${basename(path)}.taskville-${randomUUID()}.tmp`);
+/** Makes `path` with `text`, flushed. Whatever is there already stays, and this fails (EEXIST). */
+function writeNew(path: string, text: string | Buffer, mode: number | undefined): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const fd = openSync(
-    temp,
+    path,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
     0o600,
   );
@@ -154,13 +149,27 @@ export function writeAtomic(path: string, text: string | Buffer, mode: number | 
     fchmodSync(fd, mode ?? 0o600);
     fsyncSync(fd);
     closeSync(fd);
-    renameSync(temp, path);
   } catch (error) {
     try {
       closeSync(fd);
     } catch {
       // already closed
     }
+    rmSync(path, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Writes `text` to `path` atomically: a new file in the same directory, flushed, then renamed
+ * over the old one. `mode` is the old file's (0600 for a new file).
+ */
+export function writeAtomic(path: string, text: string | Buffer, mode: number | undefined): void {
+  const temp = join(dirname(path), `.${basename(path)}.taskville-${randomUUID()}.tmp`);
+  writeNew(temp, text, mode);
+  try {
+    renameSync(temp, path);
+  } catch (error) {
     rmSync(temp, { force: true });
     throw error;
   }
@@ -177,6 +186,11 @@ export function removeFile(path: string): void {
 /** The backup of the settings file as it was before the first install, kept next to it. */
 export const backupPath = (settingsPath: string) => `${settingsPath}.taskville-backup`;
 
+/** A settings file and the backup beside it, as they were when the preview was made of them. */
+export interface SettingsState extends FileState {
+  backup: Buffer | undefined;
+}
+
 /** The bytes of the backup, undefined for none. Anything but a regular file is someone else's. */
 export function backupBytes(settingsPath: string): Buffer | undefined {
   const path = backupPath(settingsPath);
@@ -189,12 +203,23 @@ export function backupBytes(settingsPath: string): Buffer | undefined {
 /**
  * Keeps the file as it is, or notes that there is none with an empty backup: install refuses an
  * empty settings file (not valid JSON), so a real original is never empty. It is taken by an
- * install into a file that holds nothing of Taskville's, so a backup already there is of a file
- * that has changed since, and is replaced.
+ * install into a file that holds nothing of Taskville's, so the backup that was there for the
+ * preview is of a file that has changed since, and is replaced. Any other that is there is not.
  */
-export function writeBackup(settingsPath: string, original: FileState): void {
+export function writeBackup(settingsPath: string, original: SettingsState): void {
+  const path = backupPath(settingsPath);
+  const changed = () =>
+    fail(`the backup ${path} changed while waiting; the hooks were not written, run it again`);
   // The bytes that were read, never text decoded from them.
-  writeAtomic(backupPath(settingsPath), original.bytes ?? Buffer.alloc(0), original.mode);
+  const bytes = original.bytes ?? Buffer.alloc(0);
+  if (!sameBytes(original.backup, backupBytes(settingsPath))) changed();
+  try {
+    if (original.backup === undefined) writeNew(path, bytes, original.mode);
+    else writeAtomic(path, bytes, original.mode);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") changed();
+    throw error;
+  }
 }
 
 /** Whether a file still holds what was read of it; undefined is no file. */
@@ -202,10 +227,7 @@ export const sameBytes = (before: Buffer | undefined, now: Buffer | undefined): 
   now === undefined ? before === undefined : before?.equals(now) === true;
 
 /** What `writeBackup` would do, for the preview, over the `backup` that is there. */
-export function backupPreview(
-  settingsPath: string,
-  original: FileState & { backup: Buffer | undefined },
-): string[] {
+export function backupPreview(settingsPath: string, original: SettingsState): string[] {
   const path = backupPath(settingsPath);
   const replaces =
     original.backup !== undefined && !sameBytes(original.backup, original.bytes ?? Buffer.alloc(0));

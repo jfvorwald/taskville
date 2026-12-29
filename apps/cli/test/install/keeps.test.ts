@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readState, writeBackup } from "../../src/commands/install-files.ts";
+import { backupBytes, readState, writeBackup } from "../../src/commands/install-files.ts";
 import { realTempDir } from "../helpers.ts";
 import { guardRealSettings, read, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
 
@@ -169,7 +169,7 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
       if (before !== undefined) write(file, before);
       await done("install", tool);
       await done("uninstall", tool);
-      if (backedUp) writeBackup(file, readState(file));
+      if (backedUp) writeBackup(file, { ...readState(file), backup: backupBytes(file) });
       return file;
     }
 
@@ -276,6 +276,20 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
       if (verb === "install") expect(existsSync(sb.tv)).toBe(false);
     },
   );
+
+  it.each([
+    ["comes", undefined],
+    ["changes", "older\n"],
+  ])("that %s as it is written is left as it is", (_name, before) => {
+    sb = sandbox();
+    const file = userFile(sb, tool);
+    write(file, mine);
+    if (before !== undefined) write(backupOf(file), before);
+    const state = { ...readState(file), backup: backupBytes(file) };
+    write(backupOf(file), "theirs\n");
+    expect(() => writeBackup(file, state)).toThrow(/changed while waiting.*hooks were not written/);
+    expect(read(backupOf(file))).toBe("theirs\n");
+  });
 
   it("that is no regular file stops the uninstall before the yes", async () => {
     sb = sandbox();

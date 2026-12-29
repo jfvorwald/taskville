@@ -311,6 +311,70 @@ describe.skipIf(WINDOWS)("uninstall claude-code after install --otel", () => {
     expect(read(sb.projectSettings)).not.toContain("CLAUDE_CODE_ENABLE_TELEMETRY");
   });
 
+  // M11.56 (#787). What the file had under the names that --otel writes: the value it writes too,
+  // and another.
+  const HAD = { CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_METRICS_EXPORTER: "prometheus" };
+  const change = (over: (settings: Record<string, unknown>) => void) => {
+    const settings = json(sb.projectSettings);
+    over(settings);
+    write(sb.projectSettings, `${JSON.stringify(settings, null, 2)}\n`);
+  };
+
+  it.each([
+    ["one install", [["--otel"]]],
+    ["an install without --otel and one with it", [[], ["--otel"]]],
+  ])("gives back what the file had under its names after %s and a later edit", async (_n, runs) => {
+    sb = sandbox();
+    write(sb.projectSettings, `${JSON.stringify({ env: { ...HAD, MY_VAR: "1" } }, null, 2)}\n`);
+    for (const extra of runs) {
+      const r = await tv(sb, ["install", "claude-code", ...PROJECT, ...extra, "--yes"]);
+      expect(r.code, r.stderr).toBe(0);
+    }
+    expect(env(sb.projectSettings)).toMatchObject(ENV);
+    change((settings) => {
+      settings.model = "sonnet";
+    });
+    const r = await uninstall();
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(sb.projectSettings)).toEqual({ env: { ...HAD, MY_VAR: "1" }, model: "sonnet" });
+  });
+
+  it("does not bring back a value that was taken out since", async () => {
+    sb = sandbox();
+    write(sb.projectSettings, `${JSON.stringify({ env: HAD }, null, 2)}\n`);
+    await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
+    change((settings) => {
+      delete (settings.env as Record<string, unknown>).OTEL_METRICS_EXPORTER;
+    });
+    await uninstall();
+    expect(json(sb.projectSettings)).toEqual({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: "1" } });
+  });
+
+  it.each([
+    ["the first --otel", []],
+    ["another --otel", ["--otel"]],
+  ])("refuses %s over a value that no backup holds, and says the way", async (_name, extra) => {
+    sb = sandbox();
+    await tv(sb, ["install", "claude-code", ...PROJECT, ...extra, "--yes"]);
+    change((settings) => {
+      settings.env = { ...(settings.env as object), OTEL_METRICS_EXPORTER: "prometheus" };
+    });
+    const before = read(sb.projectSettings);
+    const args = ["install", "claude-code", ...PROJECT, "--otel", "--yes"];
+    const r = await tv(sb, args);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/OTEL_METRICS_EXPORTER.*nothing was written.*uninstall/);
+    expect(r.stderr).not.toContain("prometheus");
+    expect(read(sb.projectSettings)).toBe(before);
+    // The way it names: the value is kept, and then in the backup.
+    expect((await uninstall()).code).toBe(0);
+    expect(json(sb.projectSettings)).toEqual({ env: { OTEL_METRICS_EXPORTER: "prometheus" } });
+    expect((await tv(sb, args)).code).toBe(0);
+    expect(env(sb.projectSettings)).toMatchObject(ENV);
+    expect((await uninstall()).code).toBe(0);
+    expect(json(sb.projectSettings)).toEqual({ env: { OTEL_METRICS_EXPORTER: "prometheus" } });
+  });
+
   it("drops an env object that becomes empty and leaves a look-alike helper alone", async () => {
     sb = sandbox();
     await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
