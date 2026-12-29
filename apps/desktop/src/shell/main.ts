@@ -2,17 +2,11 @@
 // specs/001-headless-foundation/contracts/desktop.md). `pnpm desktop` starts it.
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  type EngineRecord,
-  liveEngine,
-  processRuns,
-  proves,
-  readRecord,
-} from "@taskville/cli/src/runtime-info.ts";
-import { DEFAULT_PORT, loadConfig } from "@taskville/engine/src/config/config.ts";
+import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
-import { answersAsTaskville, chooseEngine, saysStopped } from "../rules/engine.ts";
+import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
+import { lookOrigin } from "../rules/launch.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
@@ -53,16 +47,6 @@ const redact = (message: string) => message.replace(/#pair=[^\s'"]+/g, "#pair=..
 process.removeAllListeners("warning");
 process.on("warning", (warning) => console.warn(redact(`${warning.name}: ${warning.message}`)));
 
-/** Where an engine started from this home would listen. */
-function port(): number {
-  try {
-    const wanted = portFlag === undefined ? undefined : Number(portFlag);
-    return loadConfig({ home, port: wanted }).config.port;
-  } catch {
-    return DEFAULT_PORT;
-  }
-}
-
 let settings: Settings = {};
 let settingsFile = "";
 /** The window the person sees. */
@@ -77,10 +61,11 @@ const linkPages = new Map<BrowserWindow, { at: string; gone: Promise<void> }>();
 /** The kinds of step that requests have asked for and that have not begun. */
 const waiting = new Set<string>();
 let quitting = false;
-/** The home's record, where there is one to believe. */
-function recorded(): EngineRecord | undefined {
+/** The address the home records. A home that is not read may name any: the saved link's then. */
+function homeAddress(): string | undefined {
   const found = readRecord(home);
-  return found !== undefined && !("refused" in found) ? found : undefined;
+  if (found !== undefined && "refused" in found) return linkFor(settings, HOME_STORE);
+  return found?.origin;
 }
 
 const record = createRecordRule({
@@ -218,6 +203,10 @@ async function dropLink(at: string | undefined): Promise<void> {
   turnedAway.delete(at);
 }
 
+/** `liveEngine`, and whatever the home names meanwhile loses its link: it is the home's. */
+const lookHome = () =>
+  lookAtHome({ names: homeAddress, live: () => liveEngine(home), drop: dropLink });
+
 /**
  * After a load from the link store, whatever came of it: a record may name the address by now, or
  * the home be refused. Then the link and what it left go, and an engine is chosen again.
@@ -256,7 +245,7 @@ async function startAndShow(): Promise<void> {
   } catch (error) {
     clearTimeout(slow);
     // Another start may have won: then there is an engine to show after all.
-    if ((await liveEngine(home)) !== undefined) return decide();
+    if ((await lookHome()) !== undefined) return decide();
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
@@ -288,12 +277,12 @@ const decide = (again = 0): Promise<void> => orSay(() => choose(again));
 /** Which engine to show, and shows it. */
 async function choose(again: number): Promise<void> {
   await stopOwn();
-  await dropLink(recorded()?.origin);
+  await dropLink(homeAddress());
   for (const at of turnedAway) await dropLink(at);
   const choice = await chooseEngine({
-    recorded: () => liveEngine(home),
-    remembered: linkFor(settings, HOME_STORE),
-    fallback: `http://127.0.0.1:${port()}`,
+    recorded: lookHome,
+    remembered: () => linkFor(settings, HOME_STORE),
+    fallback: lookOrigin(home, portFlag),
     answers: answersAsTaskville,
   });
   if (choice.kind === "refused") return showPage({ state: "problem", message: choice.why });
@@ -324,8 +313,10 @@ async function useLink(given: string): Promise<string | undefined> {
   }
   // Looked at before anything is asked: a record that goes while an engine answers is still minded.
   const ofHome = record.names(link.origin);
+  // Seen to name the address: the link to it goes now, whatever is answered below.
+  if (ofHome) await dropLink(link.origin);
   // A home that is refused, or whose engine gives no answer, takes no link at all.
-  const found = await liveEngine(home);
+  const found = await lookHome();
   if (found !== undefined && "refused" in found) return found.refused;
   // An engine from before keys is restarted first: a link to another one is no way round that.
   if (found?.proven === false) return OLD_ENGINE;
@@ -335,7 +326,6 @@ async function useLink(given: string): Promise<string | undefined> {
   if (ofHome) {
     if (record.old(link.origin)) return OLD_ENGINE;
     if (!(await record.allows(link.origin))) return unsent(RECORD_UNPROVEN);
-    await dropLink(link.origin);
   } else if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
@@ -408,7 +398,11 @@ function start(): void {
     return false;
   };
   lockCitySession(session.fromPartition(HOME_STORE), () => origin, record.allows, refused);
-  lockCitySession(linkStore, () => origin, linkAllows, refused);
+  // What a page leaves behind (a worker) outlives it: the store has an address only while a page of
+  // its own is there.
+  const linkOrigin = () =>
+    [...linkPages.values()].some((page) => page.at === origin) ? origin : "";
+  lockCitySession(linkStore, linkOrigin, linkAllows, refused);
   servePage({
     link: (given) => queued(() => useLink(given)),
     retry: () => void queued(decide),

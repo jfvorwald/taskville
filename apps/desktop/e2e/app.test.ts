@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -55,10 +56,11 @@ async function expectCodeNowhere(app: App, code: string, dirs: string[]): Promis
 const codeIn = (urls: string[]) => urls.map((url) => /#pair=([\w-]+)/.exec(url)?.[1]).find(Boolean);
 
 /**
- * Holds the next clearing of the link store, which the app does before it pairs by a record or
- * with an engine of its own: something can then be changed between what it asked and what it loads.
+ * Holds the next clearing of a store: of the link store, which the app does before it pairs with an
+ * engine of its own, or of a home's store, which it does as it loads a page there. Something can
+ * then be changed between what the app asked and what it loads.
  */
-async function holdLinkClear(app: App) {
+async function holdClear(app: App, store = LINK_STORE) {
   await app.app.evaluate(({ session }, name) => {
     const of = session.fromPartition(name) as unknown as {
       clearStorageData: (options?: object) => Promise<void>;
@@ -73,7 +75,7 @@ async function holdLinkClear(app: App) {
           },
         });
       });
-  }, LINK_STORE);
+  }, store);
   return {
     reached: () =>
       until("the clearing to be held", () => app.app.evaluate(() => "release" in globalThis)),
@@ -215,7 +217,7 @@ describe("with no engine running", () => {
     const origin = `http://127.0.0.1:${port}`;
     const app = await startApp({ home, port, profile: folder("profile") });
     // The clearing that comes before the app's own engine pairs.
-    const clear = await holdLinkClear(app);
+    const clear = await holdClear(app);
     await clear.reached();
     process.kill(record(home)?.pid as number, "SIGKILL");
     await until("the engine to die", async () => !(await answering(origin)));
@@ -933,7 +935,7 @@ describe("an engine that changed while it was opened", () => {
     other.asked.length = 0;
     writeRecord(home, other.origin);
     // After it has proved itself, before its page is loaded.
-    const clear = await holdLinkClear(app);
+    const clear = await holdClear(app, homeStore(home));
     await pasteLink(app, `${other.origin}/#pair=abc`);
     await clear.reached();
     writeRecord(home, other.origin, another);
@@ -1908,7 +1910,7 @@ describe("an address of a link that the home comes to record", () => {
     const app = await startApp({ home, port: other.port, profile: folder("profile") });
     await pasteLink(app, `${other.origin}/#pair=abc`);
     const page = await app.city(other.origin);
-    const clearing = await holdLinkClear(app);
+    const clearing = await holdClear(app);
     writeRecord(home, other.origin);
     await page.evaluate(() => {
       void fetch("/recorded").catch(() => {});
@@ -1927,5 +1929,141 @@ describe("an address of a link that the home comes to record", () => {
     await app.city(other.origin);
     await app.close();
     await other.close();
+  });
+});
+
+// The home names the address of a saved link, and the link is refused all the same: what the link
+// store kept of the address goes too, or it would be used again once the record is gone.
+describe.skipIf(!ENGINE_RUNS)("a refused link to an address that the home names", () => {
+  /** Takes connections and answers nothing, to a challenge as to anything else. */
+  const silent = async (port: number) => {
+    const server = createServer(() => {});
+    await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+    return () =>
+      new Promise<void>((done) => {
+        server.close(() => done());
+        server.closeAllConnections();
+      });
+  };
+
+  it.each([
+    ["cannot be proved", "stranger", () => ({}), /could not prove/],
+    ["is from before keys", "stranger", () => ({ proof: undefined }), /Restart the engine/],
+    [
+      "is not running",
+      "stranger",
+      () => ({ pid: spawnSync(process.execPath, ["-e", "0"]).pid }),
+      /not running/,
+    ],
+    ["gives no answer", "silent", () => ({}), /does not answer/],
+    // Such a home is not read, so nobody can say that it does not name the address.
+    ["is recorded in a home others can write", "stranger", () => ({}), /writable/, 0o775],
+  ] as const)(
+    "leaves nothing of the earlier link: an engine that %s",
+    async (_w, who, more, said, mode: number = 0o700) => {
+      const port = await freePort();
+      const engine = await serve(folder("home"), port);
+      // What answers at the app's own port: a link is asked for, and no engine is started.
+      const fallback = await impostor();
+      const home = folder("home");
+      const profile = folder("profile");
+      const launch = { home, port: fallback.port, profile };
+      const first = await startApp(launch);
+      await pasteLink(first, engine.link);
+      await first.city(engine.origin);
+      await first.close();
+      await engine.stop();
+
+      const second = await startApp(launch);
+      const ask = await second.ownPage("ask");
+      const close = who === "silent" ? await silent(port) : (await stranger(port)).close;
+      writeRecord(home, engine.origin, more());
+      chmodSync(home, mode);
+      await pasteLink(second, `${engine.origin}/#pair=abc`);
+      await expect
+        .poll(() => ask.getByRole("alert").textContent(), { timeout: 15_000 })
+        .toMatch(said);
+      await second.close();
+      chmodSync(home, 0o700);
+      rmSync(join(home, "engine.json"));
+      await close();
+
+      const other = await stranger(port);
+      const third = await startApp(launch);
+      await until("the app to have chosen", async () => {
+        const shown = new URL((await third.shownAddress()) as string);
+        return other.sessions.length > 0 || shown.searchParams.get("state") === "ask";
+      });
+      expect(other.sessions).toEqual([]);
+      expect(other.asked).toEqual([]);
+      expect(readFileSync(join(profile, "taskville-desktop.json"), "utf8")).not.toContain(
+        engine.origin,
+      );
+      await third.close();
+      await other.close();
+      await fallback.close();
+    },
+  );
+});
+
+// A page can register a worker, which outlives it: a link store with no page of an address has none.
+describe("a worker that a link's page has left behind", () => {
+  const WORKER =
+    'const ask = () => fetch("/worker").catch(() => {}).finally(() => setTimeout(ask, 50)); ask();';
+  const PAGE =
+    '<link rel="icon" href="data:,"><script>navigator.serviceWorker.register("/worker.js")</script>';
+
+  /** A link's engine whose page registers a worker that keeps asking it. */
+  const withWorker = (port = 0) =>
+    impostor((request, response) => {
+      const worker = request.url === "/worker.js";
+      response.writeHead(200, { "content-type": worker ? "text/javascript" : "text/html" });
+      response.end(worker ? WORKER : html("paired", PAGE));
+    }, port);
+  const asking = (asked: string[]) =>
+    until("the worker to ask", () => asked.filter((path) => path === "/worker").length > 3);
+  const later = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+  it.skipIf(!ENGINE_RUNS)("does not turn the app's own engine there over and over", async () => {
+    const port = await freePort();
+    const other = await withWorker(port);
+    const home = folder("home");
+    const app = await startApp({ home, port, profile: folder("profile") });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await app.city(other.origin);
+    await asking(other.asked);
+    await other.close();
+    // A record of an engine that has gone names the address: the app chooses, and starts one.
+    const gone = spawnSync(process.execPath, ["-e", "0"]).pid;
+    writeRecord(home, other.origin, { pid: gone });
+    await until("its own engine's record", () => (record(home)?.pid ?? gone) !== gone);
+    const engine = record(home)?.pid;
+    await app.city(other.origin);
+    expect(await app.storeOf()).toMatch(/^home-/);
+    await later(3000);
+    expect(record(home)?.pid).toBe(engine);
+    await app.close();
+  });
+
+  it("sends nothing once its address has no page", async () => {
+    const other = await withWorker();
+    // What answers at the app's own port: once the link is dropped, a link is asked for.
+    const fallback = await impostor();
+    const home = folder("home");
+    const app = await startApp({ home, port: fallback.port, profile: folder("profile") });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await app.city(other.origin);
+    await asking(other.asked);
+    writeRecord(home, other.origin);
+    await app.ownPage("ask");
+    // The record goes: the address is nobody's again, and nothing has a page there.
+    rmSync(join(home, "engine.json"));
+    await later(500);
+    other.asked.length = 0;
+    await later(2000);
+    expect(other.asked).toEqual([]);
+    await app.close();
+    await other.close();
+    await fallback.close();
   });
 });

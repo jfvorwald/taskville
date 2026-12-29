@@ -5,6 +5,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -20,7 +21,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { liveEngine, processRuns, proves, readRecord } from "../src/runtime-info.ts";
+import { liveEngine, processRuns, proves, readRecord, recordText } from "../src/runtime-info.ts";
 import { reapAll, unreaped } from "./zombie.ts";
 
 const servers: Server[] = [];
@@ -381,5 +382,19 @@ describe("a recorded engine whose process runs and that gives no answer", () => 
     signalling("ESRCH");
     expect(await liveEngine(record(`http://127.0.0.1:${port}`))).toBeUndefined();
     expect(asked).toBe(0);
+  });
+});
+
+// Otherwise a good record: the length alone says it is not one.
+describe("a record that is too long (M13.04)", () => {
+  const platforms: NodeJS.Platform[] =
+    process.platform === "win32" ? ["win32"] : [process.platform, "win32"];
+
+  it.each(platforms)("is not read, by the rules of %s", (platform) => {
+    const home = record("http://127.0.0.1:4807");
+    const file = join(home, "engine.json");
+    writeFileSync(file, `${readFileSync(file, "utf8")}${" ".repeat(65_536)}`);
+    expect(recordText(home, platform)).toBe("");
+    expect(readRecord(home, platform)).toBeUndefined();
   });
 });

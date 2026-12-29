@@ -83,8 +83,11 @@ describe("the engine's record on Windows", () => {
     expect(recordText(link, "win32", windows().run)).toEqual(refused("is a link"));
   });
 
-  it("is not read where it is longer than a record is", () => {
-    expect(recordText(temp("x".repeat(65_537)), "win32", windows().run)).toBe("");
+  it("is not read where it is longer than a record is, and nothing is asked", () => {
+    const { run, asked } = windows();
+
+    expect(recordText(temp("x".repeat(65_537)), "win32", run)).toBe("");
+    expect(asked).toEqual([]);
   });
 
   // Windows gives the right to make these links to few.

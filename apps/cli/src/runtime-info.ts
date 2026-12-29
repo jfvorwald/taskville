@@ -108,6 +108,10 @@ export const answersAsTaskville = (origin: string): Promise<boolean> =>
 /** A record is one short line. */
 const RECORD_LIMIT = 65_536;
 
+/** The open file's text, or "" where it is too long to be a record. */
+const shortText = (fd: number, size: number): string =>
+  size > RECORD_LIMIT ? "" : readFileSync(fd, "utf8");
+
 /**
  * The record's text, undefined where there is none, or why it is not read: whoever can write it
  * says where the next request with a secret goes. Every reader of `engine.json` reads it here.
@@ -137,10 +141,18 @@ function checkedOnWindows(home: string, path: string, run: RunPowerShell): strin
   if (away !== undefined) return { refused: away };
   if (lstatSync(home).isSymbolicLink()) return { refused: `${home} is a link; refusing to use it` };
   const found = lstatSync(path);
+  // Over-long is no record, whoever may write it: nothing of it is believed, so nothing is asked.
+  if (found.size > RECORD_LIMIT) return "";
   const problem = privateHomeProblem(home, { platform: "win32", run });
   if (problem !== undefined) return { refused: problem };
   if (!found.isFile()) return { refused: `${path} is not a plain file; refusing to use it` };
-  return found.size > RECORD_LIMIT ? "" : readFileSync(path, "utf8");
+  const opened = openSync(path, "r");
+  try {
+    // Its length again: it can have grown since.
+    return shortText(opened, fstatSync(opened).size);
+  } finally {
+    closeSync(opened);
+  }
 }
 
 /** `recordText`, throwing where the file system does. */
@@ -170,7 +182,7 @@ function checkedText(home: string, path: string): string | Refused {
     if ((stat.mode & 0o022) !== 0) {
       return { refused: `${path} is writable by group or other; run chmod 600 ${path} first` };
     }
-    return stat.size > RECORD_LIMIT ? "" : readFileSync(fd, "utf8");
+    return shortText(fd, stat.size);
   } finally {
     closeSync(fd);
   }

@@ -10,10 +10,10 @@ export type Recorded = (Chosen & { proven: boolean }) | { refused: string } | un
 export interface Probes {
   /** The engine recorded in the Taskville home, if it lives: `taskville start`'s own check. */
   recorded(): Promise<Recorded>;
-  /** The origin of the last link that was given to the app. */
-  remembered: string | undefined;
-  /** Where an engine started from this home would listen. */
-  fallback: string;
+  /** The origin of the last link that was given to the app: a look at the home can take it away. */
+  remembered(): string | undefined;
+  /** Where an engine started from this home would listen, if that can be known. */
+  fallback: string | undefined;
   answers(origin: string): Promise<boolean>;
 }
 
@@ -40,10 +40,31 @@ export async function chooseEngine(probes: Probes): Promise<Choice> {
     const { proven, ...engine } = found;
     return proven ? { kind: "show", recorded: true, ...engine } : { kind: "old" };
   }
-  if (probes.remembered !== undefined && (await probes.answers(probes.remembered))) {
-    return { kind: "show", recorded: false, origin: probes.remembered };
+  const remembered = probes.remembered();
+  if (remembered !== undefined && (await probes.answers(remembered))) {
+    return { kind: "show", recorded: false, origin: remembered };
   }
-  return { kind: (await probes.answers(probes.fallback)) ? "ask" : "start" };
+  // Not known: a start fails on what is wrong with the port or the configuration, and says so.
+  const other = probes.fallback !== undefined && (await probes.answers(probes.fallback));
+  return { kind: other ? "ask" : "start" };
+}
+
+/**
+ * A look at the home's engine, after which every address the home named has lost its saved link,
+ * also one whose record went while its engine was asked: `live` reads the record as `names` does,
+ * at once, before it asks anybody.
+ */
+export async function lookAtHome<Found>(home: {
+  names(): string | undefined;
+  live(): Promise<Found>;
+  drop(at: string | undefined): Promise<void>;
+}): Promise<Found> {
+  const before = home.names();
+  const found = await home.live();
+  const after = home.names();
+  await home.drop(before);
+  if (after !== before) await home.drop(after);
+  return found;
 }
 
 export { answersAsTaskville } from "@taskville/cli/src/runtime-info.ts";
