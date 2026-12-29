@@ -171,7 +171,9 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     const refused = await engine("start", home);
     expect(refused.code).toBe(1);
     oneSentence(refused.stderr);
-    expect(refused.stderr).toContain(join(home, "spool"));
+    expect(refused.stderr).toContain(
+      `${join(home, "spool")}, in the Taskville folder (a file is where a folder has to be)`,
+    );
     rmSync(join(home, "spool"));
     expect(await engine("start", home)).toMatchObject({ listened: true });
   });

@@ -264,6 +264,46 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(await follow(taken.stderr)).toHaveLength(2);
   });
 
+  it("takes for a repository what Git does", { timeout: 20_000 }, async () => {
+    const asking = (root: string) =>
+      run(["import", "git", "--project", "configured", "--root", root]);
+    // A head with nothing in it, beside all that belongs to one.
+    const headless = join(dir.path, "headless");
+    for (const name of ["objects", "refs"]) {
+      mkdirSync(join(headless, ".git", name), { recursive: true });
+    }
+    writeFileSync(join(headless, ".git", "HEAD"), "");
+    // A pipe that nobody writes to: whoever just reads it waits for good.
+    const piped = join(dir.path, "piped");
+    mkdirSync(piped);
+    if (process.platform !== "win32") execFileSync("mkfifo", [join(piped, ".git")]);
+    for (const root of [headless, piped]) {
+      const refused = await asking(root);
+      expect(refused.stderr).not.toContain("project add");
+      expect(refused.stderr).toContain("there is no history to import");
+    }
+    // A bare one has a history and no folder of files.
+    const bare = join(dir.path, "only-history.git");
+    execFileSync("git", ["clone", "-q", "--bare", repository("to-be-bare"), bare]);
+    expect(await follow((await asking(bare)).stderr.split("Or give")[1] as string)).toHaveLength(2);
+  });
+
+  it("offers a repository in a root that is none a project of its own", async () => {
+    const workspace = join(dir.path, "workspace");
+    mkdirSync(workspace);
+    const add = ["project", "add", "--id", "workspace", "--name", "workspace"];
+    expect((await run([...add, "--root", workspace])).code).toBe(0);
+    const inner = join(workspace, "repo");
+    execFileSync("cp", ["-R", repository("to-be-inside"), inner]);
+
+    const refused = await run(["import", "git", "--project", "workspace", "--root", inner]);
+
+    expect(refused.stderr).toContain(`${workspace} is in no Git repository`);
+    const [added, imported] = await follow(refused.stderr);
+    expect(added).toContain("Added project");
+    expect(imported).toContain("Import done");
+  });
+
   it("takes a linked worktree and a submodule's folder for repositories", async () => {
     const whole = repository("has-worktree");
     const git = (...args: string[]) =>

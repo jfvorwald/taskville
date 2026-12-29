@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { slugify } from "@taskville/engine/src/config/config.ts";
+import { GitFailure, runImportGit } from "@taskville/engine/src/importers/git/run.ts";
 import { projectTextProblem } from "@taskville/engine/src/projects/index.ts";
 import type { ImportStarted, ImportStatusWire, ProjectsResponse } from "@taskville/protocol";
 import { isAbort } from "../client.ts";
@@ -72,40 +73,31 @@ function isFolder(path: string): boolean {
   }
 }
 
-/**
- * Whether `at` holds a repository's `.git`, by what Git itself looks for before it goes on to the
- * folder above: a head, and the objects and refs, which a linked worktree shares with another.
- */
-function holdsRepository(at: string): boolean {
-  const own = join(at, ".git");
+/** Asks Git as the import asks it, so that no command is offered which the import refuses. */
+const askGit = (cwd: string, args: string[]): Promise<string> =>
+  runImportGit(cwd, args, new AbortController().signal, {
+    timeoutMs: 10_000,
+    maxOutputBytes: 64 * 1024,
+  });
+
+/** Why `path` has no history to import, or undefined. */
+async function noHistory(path: string): Promise<string | undefined> {
   try {
-    // A worktree or a submodule has a file there that names its folder.
-    const named = isFolder(own)
-      ? "."
-      : /^gitdir: (.+?)[\r\n]*$/.exec(readFileSync(own, "utf8"))?.[1];
-    if (named === undefined) return false;
-    const folder = named === "." ? own : resolve(at, named);
-    const shared = join(folder, "commondir");
-    const common = existsSync(shared)
-      ? resolve(folder, readFileSync(shared, "utf8").trim())
-      : folder;
-    return (
-      existsSync(join(folder, "HEAD")) &&
-      isFolder(join(common, "objects")) &&
-      isFolder(join(common, "refs"))
-    );
-  } catch {
-    return false;
+    await askGit(path, ["rev-parse", "--git-dir"]);
+    return undefined;
+  } catch (error) {
+    const none = error instanceof GitFailure && error.message === "not_a_repository";
+    const why = none ? "is in no Git repository" : "cannot be read by Git";
+    return `${visible(path)} ${why}, so there is no history to import.`;
   }
 }
 
 /** The top of the Git repository that `path` is in, past links, or undefined. */
-function repositoryTop(path: string): string | undefined {
-  for (let at = real(path); ; at = dirname(at)) {
-    if (holdsRepository(at)) return at;
-    if (dirname(at) === at) return undefined;
-  }
-}
+const repositoryTop = (path: string): Promise<string | undefined> =>
+  askGit(path, ["rev-parse", "--show-toplevel"]).then(
+    (top) => resolve(top.replace(/\r?\n$/, "")),
+    () => undefined,
+  );
 
 /** What a printed command is made with: what was asked for, and the global options as typed. */
 interface Asked {
@@ -139,9 +131,9 @@ function command({ io, values }: Asked, words: string[]): string {
 }
 
 /** The message, or where a command in it cannot be pasted safely, `why` and no command. */
-function withCommands(why: string, message: () => string): string {
+async function withCommands(why: string, message: () => Promise<string>): Promise<string> {
   try {
-    return message();
+    return await message();
   } catch (error) {
     if (!(error instanceof Unpasteable)) throw error;
     return `${why} The name ${visible(error.message)} holds a character that cannot be pasted safely, so no command is printed.`;
@@ -155,14 +147,13 @@ const importing = (asked: Asked, projectId: string, root: string): string =>
  * The two commands that make a project of its own for `folder` and import it, or why none can be
  * made. No command changes a project's roots, so that is the way for a folder no project has.
  */
-function itsOwn(
+async function itsOwn(
   asked: Asked,
   projects: Projects,
   folder: string,
-): { commands: string } | { not: string } {
-  if (asked.kind === "git" && repositoryTop(folder) === undefined) {
-    return { not: `${visible(folder)} is in no Git repository, so there is no history to import.` };
-  }
+): Promise<{ commands: string } | { not: string }> {
+  const none = asked.kind === "git" ? await noHistory(folder) : undefined;
+  if (none !== undefined) return { not: none };
   const name = basename(folder).trim().slice(0, 100) || "project";
   const platform = asked.io.platform ?? process.platform;
   // What the engine would refuse is not offered.
@@ -176,13 +167,22 @@ function itsOwn(
 const OWN = "that folder a project of its own, then import it:";
 
 /** Why the engine takes `root` for no root of the project, and what does work. */
-function otherRoot(asked: Asked, projects: Projects, projectId: string, root: string): string {
+async function otherRoot(
+  asked: Asked,
+  projects: Projects,
+  projectId: string,
+  root: string,
+): Promise<string> {
   const named = `the project "${visible(projectId)}"`;
   // One that can be imported: a root that was deleted or moved is refused too, and `git` needs a
   // history.
-  const offered = (path: string) =>
-    isFolder(path) && (asked.kind !== "git" || repositoryTop(path) !== undefined);
-  const first = projects.find((p) => p.id === projectId)?.roots.find(offered);
+  const offered = async (path: string) =>
+    isFolder(path) && (asked.kind !== "git" || (await noHistory(path)) === undefined);
+  const firstOffered = async (paths: readonly string[]) => {
+    for (const path of paths) if (await offered(path)) return path;
+    return undefined;
+  };
+  const first = await firstOffered(projects.find((p) => p.id === projectId)?.roots ?? []);
   const has =
     first === undefined ? "" : ` Import a root that it has:\n${importing(asked, projectId, first)}`;
   if (!isFolder(root)) return `There is no folder at ${visible(root)}.${has}`;
@@ -194,7 +194,8 @@ function otherRoot(asked: Asked, projects: Projects, projectId: string, root: st
   const above = (isRoot(any) && !isRoot(own) ? [any, own] : [own, any]).filter(
     (at) => at !== undefined,
   );
-  const found = isRoot(own) ? own : (above.find((at) => offered(at.root)) ?? above[0]);
+  const best = isRoot(own) ? own?.root : await firstOffered(above.map((at) => at.root));
+  const found = above.find((at) => at.root === best) ?? above[0];
   if (found !== undefined) {
     const same = isRoot(found);
     // Its own root, refused all the same: naming it again would only be refused again.
@@ -205,13 +206,17 @@ function otherRoot(asked: Asked, projects: Projects, projectId: string, root: st
     const what = same
       ? `is a root of ${of}`
       : `lies inside ${visible(found.root)}, a root of ${of}, and only a whole root is imported`;
-    if (!offered(found.root)) {
-      return `${visible(root)} ${what}. ${visible(found.root)} is in no Git repository, so there is no history to import.`;
+    const none = asked.kind === "git" ? await noHistory(found.root) : undefined;
+    if (none !== undefined) {
+      const why = `${visible(root)} ${what}. ${none}`;
+      // A repository inside a plain folder has a history of its own.
+      const made = same ? undefined : await itsOwn(asked, projects, root);
+      return made === undefined || "not" in made ? why : `${why} Give ${OWN}\n${made.commands}`;
     }
     return `${visible(root)} ${what}:\n${importing(asked, found.projectId, found.root)}`;
   }
   const why = `${visible(root)} is not a root of ${named}, and no command changes a project's roots.`;
-  const made = itsOwn(asked, projects, root);
+  const made = await itsOwn(asked, projects, root);
   if ("not" in made) return `${why} ${made.not}${has}`;
   return has === ""
     ? `${why} Give ${OWN}\n${made.commands}`
@@ -302,17 +307,17 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       }
       const why = `No project root contains ${visible(flagRoot ?? io.cwd)}.`;
       // One that was named, or a repository's: any folder a command is typed in could be the home.
-      const folder = flagRoot ?? repositoryTop(io.cwd);
+      const folder = flagRoot ?? (await repositoryTop(io.cwd));
       const elsewhere =
         flagProject === undefined ? undefined : locate(projects, flagRoot ?? io.cwd).best;
-      const message = withCommands(why, () => {
+      const message = await withCommands(why, async () => {
         // The named project has no root at all, and another has this folder.
         if (flagProject !== undefined && elsewhere !== undefined) {
           return otherRoot(asked, projects, flagProject, elsewhere.root);
         }
         const made =
           folder !== undefined && isFolder(folder)
-            ? itsOwn(asked, projects, folder)
+            ? await itsOwn(asked, projects, folder)
             : {
                 not: "Pass --project <id> and --root <path>, as `taskville project list` shows them.",
               };
@@ -341,7 +346,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
     if (code === "root_not_configured") {
       const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
       const asRoot = `The engine takes ${visible(root)} for no root of the project "${visible(projectId)}".`;
-      const message = withCommands(asRoot, () => otherRoot(asked, projects, projectId, root));
+      const message = await withCommands(asRoot, () => otherRoot(asked, projects, projectId, root));
       throw new CliError(EXIT.failure, message);
     }
     const refusal = code === undefined ? undefined : REFUSALS.get(code);
