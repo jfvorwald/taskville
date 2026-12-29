@@ -7,9 +7,9 @@ Two steps. First a test version with invented rigs that only the owner can open,
 ## What is built
 
 ```text
-rig: taskville watch on --https, rig key--> /v1/state --+
-                                                        +--> one Durable Object: the relay of the local half
-owner's browser --sign-in at the edge--> page, /v1/view-+
+rig: taskville watch on --https, pass and key--> /v1/state --+
+                                                             +--> one Durable Object: the relay of the local half
+owner's browser --sign-in at the edge--> page, /v1/view------+
 ```
 
 | Part | Where | What it is |
@@ -21,12 +21,13 @@ owner's browser --sign-in at the edge--> page, /v1/view-+
 
 ## Rules added to those of the local half
 
-- **Two ways in, one check each.** `/v1/state` is open at the edge and takes a rig key and nothing else. Everything else needs the sign-in, checked twice: at the edge, and again in the Worker (signature, audience, address on the list). The Worker does not trust that the edge did its part.
+- **Nothing is open to strangers.** The edge in front lets a rig through to `/v1/state` only with a pass made for machines, and a browser to everything else only after the sign-in. The Worker does not trust that the edge did its part: it checks the rig key itself, and the sign-in again (signature, audience, address on the list).
+- **One line for a rig.** What the owner pastes once at `watch on` is the rig key, or the key and the pass in one line. Both are kept in the same private file and go over TLS only. The pass opens nothing but the way to `/v1/state`; the key decides whose state it is.
 - **The page's files are behind the sign-in too.** Signed out, every path answers with a refusal, and says nothing about what is there.
 - **No route for the owner either.** Rigs are added and cancelled by the owner's own deploy login, which replaces one secret of the Worker: rig, name and digest of each. That restarts the relay, so a cancel counts at once. No request can change the list.
 - **What is stored:** when each rig was last heard. The state is in memory only, as approved. After a restart rigs are offline until they are heard, at most 15 seconds.
 - **The key is sent over TLS only.** The publisher takes `https://<name>` with an ordinary certificate check, or a loopback address as before. No other `http`, no address with a user, path or query, no redirect, no proxy from the environment, no way to switch the certificate check off, also not by `NODE_TLS_REJECT_UNAUTHORIZED`.
-- **It cannot use up what other sites need.** A plan without charges has daily limits that every site of the account shares. To a hosted relay the publisher sends a change at most every 2 seconds (4 a second stays for loopback), so a rig that is busy all day sends at most 43,200 requests and an ordinary day far fewer. The Worker refuses what cannot be a rig key before it wakes the relay, and holds each address to a rate.
+- **It cannot use up what other sites need.** A plan without charges has daily limits that every site of the account shares. To a hosted relay the publisher sends a change at most every 2 seconds (4 a second stays for loopback), so a rig that is busy all day sends at most 43,200 requests and an ordinary day far fewer. A stranger does not reach the Worker at all. The Worker refuses what cannot be a rig key before it wakes the relay, and holds each address to a rate.
 - **Test and live are apart:** their own Worker, relay, secrets, sign-in and address. The test one only ever gets invented rigs. It says "Test" and its release ID on the page; the live one shows neither.
 - **A release goes live as it was tested:** the same files, compared by hash. Nothing is built again.
 
@@ -42,7 +43,7 @@ It never keeps the engine running and never counts as somebody who can answer.
 
 | ID | Title | After | Owns | Done when |
 | --- | --- | --- | --- | --- |
-| M12.08 | The publisher reaches a relay over TLS | - | `apps/cli/src/watch/`, `apps/cli/src/commands/watch.ts`, `contracts/cli.md` | A real TLS server with a wrong name, an expired and an unknown certificate gets no key. Every other form of address is refused as written. The pace is seen on the wire |
+| M12.08 | The publisher reaches a relay over TLS | - | `apps/cli/src/watch/`, `apps/cli/src/commands/watch.ts`, `contracts/cli.md` | A real TLS server with a wrong name, an expired and an unknown certificate gets neither key nor pass. Every other form of address is refused as written. The pace is seen on the wire |
 | M12.09 | The relay as a Worker | - | `apps/relay/src/worker/`, `scripts/release/` for the watch release, `apps/relay/test/worker/` | It runs in the real Workers runtime on this computer: rigs, view, page, signed out, wrong audience, not on the list, cancelled key, restart. All routes are a list in a test. The frozen folder is the same bytes when built twice |
 | M12.10 | Sharing comes back after a restart | 08 | `apps/cli/src/watch/keep/`, `apps/cli/src/commands/watch.ts`, `contracts/cli.md` | With a throwaway home: written after a yes only, exactly what was shown; off takes all of it away. Really run under systemd here, and under the Windows scheduler and launchd only where a machine allows it |
 | M12.11 | The test version, and the proof that strangers are refused | 08, 09 | the private repository; here only `docs/tasks/M12.11.md` | The owner has the link. Root, page files, view, unknown paths and every fallback address refuse somebody signed out. Three invented rigs on the page |
