@@ -2,25 +2,17 @@
 // signal to ask with, and a kill there leaves the record, the lock and any held request.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { freePort } from "../../cli/test/free-port.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 const PARENT_PORT = new URL("../e2e/parent-port.ts", import.meta.url).href;
 
 const scratch = mkdtempSync(join(tmpdir(), "tv-stop-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-
-const freePort = () =>
-  new Promise<number>((done) => {
-    const server = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
 
 describe("an engine whose parent holds its port", () => {
   it("stops cleanly when asked, and at no other message", async () => {
