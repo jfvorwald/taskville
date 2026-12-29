@@ -58,7 +58,9 @@ describe("bootEngine", () => {
   });
 
   it("expires every request still open, once, when the engine starts", async () => {
-    const first = bootInProcess(dbPath());
+    // Windows names no boot, and the request's date is long before the machine came up.
+    const computer = () => ({ bootId: "boot-1", uptimeMs: 60_000 });
+    const first = bootInProcess(dbPath(), { computer });
     addProject(first.engine.storage, "demo");
     await ingest(first.app, [
       input("q1", {
@@ -71,7 +73,7 @@ describe("bootEngine", () => {
     expect(before?.state.requests["req-1"]?.state).toBe("open");
     first.engine.close();
 
-    const second = bootInProcess(dbPath());
+    const second = bootInProcess(dbPath(), { computer });
     engine = second.engine;
     expect(engine.expired).toEqual([{ projectId: "demo", requestId: "req-1" }]);
     const projection = engine.storage.projection<ProjectState>("demo");
@@ -90,7 +92,7 @@ describe("bootEngine", () => {
     );
     engine.close();
 
-    engine = bootInProcess(dbPath()).engine;
+    engine = bootInProcess(dbPath(), { computer }).engine;
     expect(engine.expired).toEqual([]);
     expect(engine.storage.head("demo")).toBe(3);
   });
