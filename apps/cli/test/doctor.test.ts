@@ -243,6 +243,16 @@ describe("taskville doctor", () => {
     },
   );
 
+  it("hooks: fails when the context filter they run is not a file", async () => {
+    const h = await healthy({ hooks: "project" });
+    const filter = join(h.tv, "hooks", "context-filter.mjs");
+    rmSync(filter);
+    mkdirSync(filter);
+    const r = await h.run();
+    expect(r.code).toBe(1);
+    expect(line(r.stdout, "hooks")).toContain(`${filter}, which is not a file`);
+  });
+
   it("hooks: fails when they point at another Taskville home", async () => {
     const sb = await healthy({ hooks: "other-home" });
     const r = await sb.run();

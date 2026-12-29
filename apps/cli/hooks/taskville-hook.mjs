@@ -183,14 +183,17 @@ function enginePort(home) {
   const target = origin(urlArg || "http://127.0.0.1:4807");
   const port = /^http:\/\/127\.0\.0\.1:([0-9]{1,5})$/.exec(target)?.[1];
   if (port === undefined) return undefined;
-  const info = readSmall(join(home, "engine.json"))?.replace(/[\r\n]/g, "");
-  if (info === undefined || !info.startsWith("{") || !info.endsWith("}")) return undefined;
-  const url = /^.*"url":"([^"\\]*)"/.exec(info)?.[1];
-  const pid = /^.*"pid":([0-9]*)[,}]/.exec(info)?.[1] ?? "";
-  if (!url || origin(url) !== target || !/^[0-9]{1,7}$/.test(pid) || Number(pid) === 0) {
+  let info;
+  try {
+    info = JSON.parse(readSmall(join(home, "engine.json")));
+  } catch {
     return undefined;
   }
-  return isRunning(Number(pid)) ? Number(port) : undefined;
+  // The record's own two members, and no others: an inner object says nothing.
+  const { url, pid } = info ?? {};
+  if (typeof url !== "string" || origin(url) !== target) return undefined;
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 9_999_999) return undefined;
+  return isRunning(pid) ? Number(port) : undefined;
 }
 
 function isRunning(pid) {

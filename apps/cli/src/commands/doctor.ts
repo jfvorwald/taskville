@@ -17,7 +17,13 @@ import { readToken } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
 import { EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
-import { isTaskvilleHook, SHIM_NAME, shellQuote, WINDOWS_HOOK_NAME } from "./install-settings.ts";
+import {
+  isTaskvilleHook,
+  SHIM_NAME,
+  shellQuote,
+  WINDOWS_FILTER_NAME,
+  WINDOWS_HOOK_NAME,
+} from "./install-settings.ts";
 
 const USAGE = "taskville doctor [--json] [--home <dir>] [--url <base>]";
 const REPO_PACKAGE = fileURLToPath(new URL("../../../../package.json", import.meta.url));
@@ -158,6 +164,17 @@ function matchingHooks(
     );
 }
 
+/** Why `path` is no file that could be run or read, or undefined. */
+function notAFile(path: string): string | undefined {
+  try {
+    const found = statSync(path, { throwIfNoEntry: false });
+    if (found === undefined) return "which is not there";
+    return found.isFile() ? undefined : "which is not a file";
+  } catch {
+    return "which cannot be looked at";
+  }
+}
+
 /**
  * Why hooks cannot run `program`, or undefined. A project's settings can name anything, so nothing
  * on a share or a network drive is looked up: that would sign in to the server it names.
@@ -167,13 +184,7 @@ function programProblem(io: Io, program: string): string | undefined {
     return "which is not on a local drive, so it was not looked up";
   }
   // A program is named by its full path, so a Node that moved takes the hooks with it.
-  try {
-    const found = statSync(program, { throwIfNoEntry: false });
-    if (found === undefined) return "which is not there";
-    return found.isFile() ? undefined : "which is not a file";
-  } catch {
-    return "which cannot be looked at";
-  }
+  return notAFile(program);
 }
 
 /**
@@ -222,20 +233,21 @@ function checkHooks(io: Io, home: string, url: string): Check {
       "taskville install claude-code --scope user  (or --scope project)",
     );
   }
-  // Claude Code runs the hooks of both files, so every program and hook program in either has to
-  // be a file.
-  const bad = windows
-    ? found.flatMap(({ scope, hooks }) =>
-        [...new Set(hooks.flatMap((hook) => [hook.command, hook.args?.[0] ?? ""]))].flatMap(
-          (program) => {
-            const why = programProblem(io, program);
-            return why === undefined
-              ? []
-              : [{ scope, says: `the hooks in ${scope} settings run ${program}, ${why}` }];
-          },
-        ),
-      )
-    : [];
+  // Claude Code runs the hooks of both files, so every program, hook program and context filter
+  // that either uses has to be a file.
+  const filter = join(home, "hooks", WINDOWS_FILTER_NAME);
+  const usesFilter = ({ command, args }: Hook) =>
+    windows ? args?.[2] === "context" : command.includes(" --context ");
+  const bad = found.flatMap(({ scope, hooks }) => {
+    const programs = windows ? hooks.flatMap((hook) => [hook.command, hook.args?.[0] ?? ""]) : [];
+    const needed = [...new Set(programs)].map((path) => ({ path, why: programProblem(io, path) }));
+    if (hooks.some(usesFilter)) needed.push({ path: filter, why: notAFile(filter) });
+    return needed.flatMap(({ path, why }) =>
+      why === undefined
+        ? []
+        : [{ scope, says: `the hooks in ${scope} settings run ${path}, ${why}` }],
+    );
+  });
   if (bad.length > 0) {
     const scopes = [...new Set(bad.map(({ scope }) => `--scope ${scope}`))].join(" and ");
     return fail(

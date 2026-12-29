@@ -628,6 +628,34 @@ describe.each(ways)("$name", (way) => {
   });
 });
 
+// Read by search, as the shell scripts do, an inner object's members would count.
+describe("taskville-hook.mjs reads engine.json as JSON", () => {
+  it.each<[string, (record: { url: string; pid: number }) => string]>([
+    ["only an inner object", (r) => JSON.stringify({ was: r, note: "" })],
+    ["an inner object after its own", (r) => JSON.stringify({ url: "x", pid: 0, was: r })],
+    ["a list", (r) => JSON.stringify([r])],
+    ["text that only looks like it", (r) => `{"url":"${r.url}","pid":${r.pid},}`],
+    ["its pid as text", (r) => JSON.stringify({ ...r, pid: `${r.pid}` })],
+  ])("takes %s for no engine", async (_what, written) => {
+    const w = await world(status(200, "{}"));
+    w.record(written({ url: w.engine.url, pid: process.pid }));
+
+    const { sent, waits } = await deliver(node, w);
+    const answer = await run(w, node.permission(w), '{"hook_event_name":"PermissionRequest"}');
+
+    expect([sent.length, waits.length, answer.stdout]).toEqual([0, 1, ""]);
+  });
+
+  it("takes its own members however they are written", async () => {
+    const w = await world();
+    w.record(`{\n  "pid": ${process.pid},\n  "was": {"pid": 0},\n  "url": "${w.engine.url}"\n}`);
+
+    const { sent, waits } = await deliver(node, w);
+
+    expect([sent.length, waits.length]).toEqual([1, 0]);
+  });
+});
+
 /** A process number that was used and is free again. */
 function deadPid(): number {
   return spawnSync(RUNTIME, ["-e", ""]).pid;
