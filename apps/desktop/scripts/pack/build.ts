@@ -6,7 +6,6 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -34,6 +33,7 @@ import { layOut } from "./layout.ts";
 import { notices, packageDirs } from "./licenses.ts";
 import { closeModes, type Entry, listing, problemsOf } from "./listing.ts";
 import { nodeRuntime } from "./node.ts";
+import { replaceBuild } from "./publish.ts";
 import { brandWindows } from "./windows.ts";
 
 /** What the finished binary no longer does, whatever it is started with. */
@@ -100,19 +100,31 @@ export async function buildDesktop(root: string, outDir: string): Promise<Build>
     throw new Error(`There is no build for ${platform}`);
   }
   const name = `Taskville-${platform}-${arch}`;
+  const archiveName = `${name}${platform === "linux" ? ".tar.gz" : ".zip"}`;
   mkdirSync(outDir, { recursive: true });
   const out = realpathSync(outDir);
-  const folder = join(out, name);
-  const manifestFile = `${folder}.manifest.json`;
-  const archive = `${folder}${platform === "linux" ? ".tar.gz" : ".zip"}`;
-  // Only what an earlier build wrote is removed.
-  if (existsSync(folder) && !existsSync(manifestFile)) {
-    throw new Error(`${folder} is there and no build wrote it; remove it or choose another --out`);
-  }
-  writeFileSync(manifestFile, "{}\n");
-  rmSync(folder, { recursive: true, force: true });
-  rmSync(archive, { force: true });
+  let id = "";
+  await replaceBuild(out, name, archiveName, async (staging) => {
+    id = await make(root, staging, out, platform, name, join(staging, archiveName));
+  });
+  return {
+    folder: join(out, name),
+    archive: join(out, archiveName),
+    manifest: join(out, `${name}.manifest.json`),
+    id,
+  };
+}
 
+/** Writes the folder, its archive and its manifest into `staging`; returns the build's id. */
+async function make(
+  root: string,
+  staging: string,
+  out: string,
+  platform: "linux" | "darwin" | "win32",
+  name: string,
+  archive: string,
+): Promise<string> {
+  const folder = join(staging, name);
   const lockfile = checkLockfile(root);
   const commit = git(root, "rev-parse", "HEAD");
   const dirty = git(root, "status", "--porcelain") !== "";
@@ -224,9 +236,9 @@ export async function buildDesktop(root: string, outDir: string): Promise<Build>
       node: node.version,
       files: listing(folder),
     };
-    writeFileSync(manifestFile, json(manifest));
-    archiveFolder(out, name, archive);
-    return { folder, archive, manifest: manifestFile, id };
+    writeFileSync(join(staging, `${name}.manifest.json`), json(manifest));
+    archiveFolder(staging, name, archive);
+    return id;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
