@@ -241,7 +241,10 @@ function checkHooks(io: Io, home: string, url: string): Check {
   const bad = found.flatMap(({ scope, hooks }) => {
     const programs = windows ? hooks.flatMap((hook) => [hook.command, hook.args?.[0] ?? ""]) : [];
     const needed = [...new Set(programs)].map((path) => ({ path, why: programProblem(io, path) }));
-    if (hooks.some(usesFilter)) needed.push({ path: filter, why: notAFile(filter) });
+    // `<home>/hooks` or the filter may be a link, which can lead to a share as a program can.
+    if (hooks.some(usesFilter)) {
+      needed.push({ path: filter, why: windows ? programProblem(io, filter) : notAFile(filter) });
+    }
     return needed.flatMap(({ path, why }) =>
       why === undefined
         ? []

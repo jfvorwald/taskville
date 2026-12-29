@@ -694,6 +694,15 @@ describe("doctor on Windows", () => {
       },
       "which is not a file",
     ],
+    [
+      "is a link to a share",
+      (filter: string) => {
+        rmSync(filter);
+        // Said to be a file, so that Windows makes the link without asking the share.
+        symlinkSync("//server/share/context-filter.mjs", filter, "file");
+      },
+      "which is not on a local drive, so it was not looked up",
+    ],
   ])("fails the hooks whose context filter %s", async (_what, spoil, why) => {
     sb = sandbox();
     await tv(sb, [...claude, "--yes"]);
