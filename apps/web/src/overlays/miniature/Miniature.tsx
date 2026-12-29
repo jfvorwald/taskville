@@ -392,6 +392,9 @@ export function Miniature({
       viewport,
       reserved,
       people: [...people.values()].map(({ body }) => body),
+      hands: new Map(
+        [...people.values()].flatMap(({ body, palm }) => (palm ? [[body, palm]] : [])),
+      ),
       walking,
       ways: ways(anchors),
       doors: land.current.doors,
