@@ -96,3 +96,12 @@
   color: var(--tv-need-text);
   font-weight: 700;
 }
+
+/* The test version's mark and release (M12.09), quiet beside the foot's words. */
+.stage {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--tv-radius);
+  box-shadow: inset 0 0 0 1px var(--tv-rule);
+  font-size: 0.8em;
+}
