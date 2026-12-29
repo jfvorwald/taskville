@@ -1,9 +1,12 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { slugify } from "@taskville/engine/src/config/config.ts";
 import { GitFailure, runImportGit } from "@taskville/engine/src/importers/git/run.ts";
 import { projectTextProblem } from "@taskville/engine/src/projects/index.ts";
-import { mayLookUp } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
+import {
+  isMatchablePath,
+  mayLookUp,
+} from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ImportStarted, ImportStatusWire, ProjectsResponse } from "@taskville/protocol";
 import { isAbort } from "../client.ts";
 import type { Io, Values } from "../context.ts";
@@ -11,6 +14,7 @@ import { parseCommand, printJson, visible } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { shellWord } from "../watch/keep/format.ts";
 import { freeId } from "./init.ts";
+import { isWholeOnWindows, NOT_MATCHABLE } from "./projects.ts";
 
 const USAGE = "taskville import git|transcripts [--project <id>] [--root <path>] [--json]";
 const KINDS = ["git", "transcripts"];
@@ -203,9 +207,15 @@ function itsOwn(asked: Asked, projects: Projects, folder: string): WayOn | { not
   };
 }
 
-/** On Windows a look at such a path signs in to the computer it names. */
-const farOff = (path: string) =>
-  `${visible(path)} is on the network and in no project, so it was not looked at.`;
+/**
+ * Why `path` may not be looked at (`mayLookUp`). On Windows a look at one on the network signs in
+ * to the computer it names. One whose folder is not certain is not repeated: its name may be a
+ * secret.
+ */
+const notLookedAt = (path: string, platform: string | undefined) =>
+  isMatchablePath(path, platform)
+    ? `${visible(path)} is on the network and in no project, so it was not looked at.`
+    : `The folder to import ${NOT_MATCHABLE}.`;
 
 /**
  * Why the engine takes `root` for no root of the project, and what does work. `whole` is what
@@ -236,7 +246,8 @@ async function otherRoot(
           commands: [importing(asked, projectId, first)],
         };
   const known = projects.flatMap((p) => p.roots);
-  if (!mayLookUp(root, known, asked.io.platform)) return withWays(asked, farOff(root), [has]);
+  const { platform } = asked.io;
+  if (!mayLookUp(root, known, platform)) return withWays(asked, notLookedAt(root, platform), [has]);
   if (!isFolder(root)) return withWays(asked, `There is no folder at ${visible(root)}.`, [has]);
   const isRoot = (at: { root: string } | undefined) =>
     at !== undefined && real(at.root) === real(root);
@@ -323,10 +334,11 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
   );
   const client = context.client();
   const flagProject = typeof values.project === "string" ? values.project : undefined;
+  const windows = (io.platform ?? process.platform) === "win32";
   const flagRoot =
     typeof values.root === "string"
-      ? isAbsolute(values.root)
-        ? resolve(values.root)
+      ? windows && isWholeOnWindows(values.root)
+        ? win32.resolve(values.root)
         : resolve(io.cwd, values.root)
       : undefined;
   const asked: Asked = { io, kind, values };
@@ -336,7 +348,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
     const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
     const known = projects.flatMap((p) => p.roots);
     if (flagRoot !== undefined && !mayLookUp(flagRoot, known, io.platform)) {
-      throw new CliError(EXIT.failure, farOff(flagRoot));
+      throw new CliError(EXIT.failure, notLookedAt(flagRoot, io.platform));
     }
     const { best, tied } = locate(projects, flagRoot ?? io.cwd, flagProject);
     if (tied.length > 1) {

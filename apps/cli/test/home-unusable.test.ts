@@ -5,6 +5,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WatchIo } from "../src/commands/watch.ts";
 import { run as main } from "../src/main.ts";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
 
@@ -424,4 +425,36 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
       await running.stop();
     }
   });
+
+  it.each([[[]], [["--yes"]]])(
+    "`watch on` says so of a rig key that cannot be read %j",
+    async (more) => {
+      const home = join(dir.path, "home");
+      const running = await startServe(home, await freePort(), () => new Date());
+      const key = join(home, "watch-key");
+      try {
+        writeFileSync(key, "synthetic\n", { mode: 0o000 });
+        let asked = 0;
+        const io: Partial<WatchIo> = {
+          cwd: dir.path,
+          readSecret: async () => {
+            asked++;
+            return "";
+          },
+        };
+        const argv = ["watch", "on", "--relay", "http://127.0.0.1:9", ...more, "--home", home];
+        const result = await cli(argv, io);
+        expect(result.code).toBe(1);
+        oneSentence(result.stderr);
+        expect(result.stderr).toContain(
+          `cannot use ${key}, in the Taskville folder (permission denied)`,
+        );
+        expect(asked).toBe(0);
+        expect(existsSync(join(home, "watch.lock"))).toBe(false);
+      } finally {
+        rmSync(key, { force: true });
+        await running.stop();
+      }
+    },
+  );
 });

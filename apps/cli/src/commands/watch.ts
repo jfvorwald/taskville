@@ -151,7 +151,7 @@ const ofHome = (home: string, error: unknown): unknown => {
   return unusable === undefined ? error : new CliError(EXIT.failure, unusable);
 };
 
-/** A failed write of `file` in the home. A write to an open file names no path. */
+/** A failed read or write of `file` in the home. One of an open file names no path. */
 const unwritten = (home: string, file: string, error: unknown): unknown => {
   const { code, path = join(home, file) } = error as NodeJS.ErrnoException;
   const unusable = code === undefined ? undefined : homeUnusable(home, { code, path });
@@ -453,7 +453,11 @@ function needsKey(home: string, relay: string): boolean {
   const address = relayAddress(relay);
   // An address that is none is refused by the preview, and nothing is asked.
   if (address === undefined) return false;
-  return !hasKeyFile(home) || keyOfAnotherRelay(home, address) !== undefined;
+  try {
+    return !hasKeyFile(home) || keyOfAnotherRelay(home, address) !== undefined;
+  } catch (error) {
+    throw unwritten(home, RIG_KEY_FILE, error);
+  }
 }
 
 /**

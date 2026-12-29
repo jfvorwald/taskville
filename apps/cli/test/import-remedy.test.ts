@@ -400,6 +400,31 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     }
   });
 
+  it("on Windows says of a folder no session could be matched against what is wrong with it", async () => {
+    for (const [kind, more, offered] of [
+      ["transcripts", ["--project", "configured"], 1],
+      ["git", ["--project", "configured"], 1],
+      ["git", [], 0],
+    ] as const) {
+      for (const odd of [
+        "C:\\invented-secret.",
+        "C:\\invented-secret \\repo",
+        "C:\\invented|secret",
+      ]) {
+        const argv = ["import", kind, ...more, "--root", odd, "--home", home, "--url", engine.url];
+        const refused = await cli([...argv], { cwd: nowhere, platform: "win32" });
+        expect(refused.code).toBe(1);
+        expect(refused.stderr).not.toContain("on the network");
+        expect(refused.stderr).toContain(
+          "name a folder on a drive or a network share, without a name ending in a dot or a space",
+        );
+        // As `project add` does it: a folder's name may be a secret.
+        expect(refused.stderr).not.toContain("secret");
+        expect(commands(refused.stderr)).toHaveLength(offered);
+      }
+    }
+  });
+
   it("says that it does not know of an odd one either, and waits for none", async () => {
     const asking = (root: string) =>
       run(["import", "git", "--project", "configured", "--root", root]);

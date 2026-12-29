@@ -153,8 +153,11 @@ function look(home: string, file: string, kind: Kind): Trouble | undefined {
       const version = Number(Object.values(db.prepare(kind.version).get() ?? {})[0] ?? 0);
       if (version > kind.latest) return newer(home, file, kind, version);
       if (journal) return undefined;
-      // Such a file is taken for a new one, and its tables are then in the way of the new ones.
-      if (version === 0 && hasTable(db, kind.tables(kind.latest))) return damaged(home, file, kind);
+      // Such a file is taken for a new one, and its tables are then in the way of the new ones. Its
+      // own record of the schema is not: a start takes the empty one that an earlier one left.
+      const first = kind.tables(0);
+      const later = kind.tables(kind.latest).filter((table) => !first.includes(table));
+      if (version === 0 && hasTable(db, later)) return damaged(home, file, kind);
       for (const table of kind.tables(version)) {
         db.prepare(`SELECT * FROM ${table} NOT INDEXED LIMIT 1`).get();
       }

@@ -327,6 +327,24 @@ describe("doctor and status with no engine running", () => {
     expect(state()).toEqual(before);
   });
 
+  // As a first start that ended between the two leaves it.
+  it("call nothing damaged that holds only its own record of the schema, still empty", async () => {
+    rmSync(db);
+    change(
+      db,
+      "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT",
+    );
+    const before = state();
+    expect((await doctor()).engine).toMatchObject({
+      message: "no engine is running",
+      fix: "taskville start",
+    });
+    expect((await run(["status", "--project", "kept"])).stderr).not.toContain(db);
+    expect(state()).toEqual(before);
+    expect((await start()).code).toBe(0);
+    expect(await projects()).toEqual(["unsorted"]);
+  });
+
   it("call nothing damaged whose latest writes are still in its journal", async () => {
     // As a crash leaves it: the file is behind what the journal beside it holds. The file alone
     // lacks a table here.
