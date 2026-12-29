@@ -124,6 +124,11 @@
   outline-offset: 2px;
 }
 
+/* A long name gets the width of a request, so that more of it is read (M11.50). */
+.layer > .card[data-long] {
+  max-width: calc(368 * var(--tv-u, 1px));
+}
+
 /* Amber and dark ink in every theme; the dark edge carries the outline on a pale city. */
 .need {
   color: var(--tv-need-ink);
@@ -204,6 +209,70 @@
   overflow-wrap: anywhere;
   font-size: calc(15 * var(--tv-u, 1px));
   font-weight: 650;
+}
+
+/* On a card beside the city the first row stays one (M11.50). A long name gives way first, from what
+   comes before the folder that tells two of a name apart, or before its last word where there is
+   none; then the project does, and before any other name. The whole name is still in the text, and
+   in the list. A row of a list wraps as before, and shows all of it. */
+.layer > .card .who {
+  flex-wrap: nowrap;
+}
+
+.layer > .card .name {
+  display: flex;
+  max-width: none;
+  white-space: nowrap;
+}
+
+.layer > .card .name > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* The parts of a long name stand in the row by themselves, so that they give way in turn: its start
+   down to a little of it, then the project, then the folder that others have too, and only then what
+   tells it apart, which may be all of it. That loses its start: two of a kind mostly differ at their
+   end. */
+.layer > .card .name[data-long] {
+  display: contents;
+}
+
+.layer > .card .name[data-long] > [data-start] {
+  flex-shrink: 1000000000;
+  min-width: 1.5em;
+}
+
+/* Right behind its parent, across the gap of the row. */
+.layer > .card .name[data-long] > [data-rest] {
+  flex-shrink: 1000;
+  min-width: 1.5em;
+  margin-inline-start: -7px;
+}
+
+/* The project and the wait stand in the row by themselves too: only the project gives way. */
+.layer > .card .where {
+  display: contents;
+}
+
+.layer > .card .where > :first-child {
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+}
+
+.layer > .card .project {
+  flex-shrink: 1000000;
+  max-width: calc(16em + 6px);
+}
+
+.layer > .card .name[data-long] > [data-sign] {
+  white-space: nowrap;
+}
+
+.layer > .card .name[data-long] > [data-sign=""] {
+  direction: rtl;
 }
 
 .time {

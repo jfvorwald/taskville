@@ -285,13 +285,18 @@ function faults(openRequests: number) {
     // A name, a time and a project of everyday length share the card's first line.
     const head = card.querySelector("bdi");
     const project = card.querySelectorAll("bdi")[1];
-    if (desktop() && head && project && !head.textContent?.includes(" ")) {
-      const a = head.getBoundingClientRect();
+    if (desktop() && head && project) {
+      // The parts of a long name stand in the row by themselves.
+      const a = (head.lastElementChild ?? head).getBoundingClientRect();
       const b = project.getBoundingClientRect();
       if (b.top >= a.bottom - 1) clippedControls.push(`${id}: the project wraps under the name`);
     }
-    // Nobody in the recording has a name or a project too long for a card: all are read whole.
-    for (const part of card.querySelectorAll("bdi")) {
+    // Every name and project of the recording is read whole, but for a name too long for the row
+    // (M11.50): its start gives way, then the project, and its last word, which tells it apart, stays.
+    const [start, last] = head?.children.length === 2 ? [...head.children] : [];
+    const short = start !== undefined && textWidth(start) > start.getBoundingClientRect().width + 1;
+    for (const part of [last ?? head?.firstElementChild, short ? undefined : project]) {
+      if (!part) continue;
       if (textWidth(part) > part.getBoundingClientRect().width + 0.1) {
         clippedControls.push(`${id}: "${part.textContent}" is cut off`);
       }
@@ -708,10 +713,16 @@ it("keeps the request numbers when the window crosses the desktop size and back"
   expect(numbers()).toEqual(kept);
 });
 
-it("shows the folder that tells two long namesakes apart", async () => {
-  const emit = eventLog("p");
-  const name = "Release preparation and regression sweep agent";
-  const events = ["harbour-lights", "harbour-masts"].flatMap((folder, i) => {
+/** The app with two agents of one name, told apart by the folder each works in. */
+async function namesakes(
+  name: string,
+  folders: readonly string[],
+  size?: { width: number; height: number },
+  /** The project they work in; with one of its own, each of them asks for something. */
+  projectId = "p",
+): Promise<void> {
+  const emit = eventLog(projectId);
+  const events = folders.flatMap((folder, i) => {
     const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
     return [
       emit(
@@ -720,22 +731,270 @@ it("shows the folder that tells two long namesakes apart", async () => {
         ids,
       ),
       emit("session.started", { workingDirectory: `/synthetic/worktrees/${folder}` }, ids),
+      ...(projectId === "p"
+        ? []
+        : [emit("request.opened", { requestId: `r${i + 1}`, kind: "permission" }, ids)]),
     ];
   });
   const engine = new FakeCityEngine();
-  engine.add("p", events);
-  await appOn(engine, "p");
-  await vi.waitFor(() => expect(cards()).toHaveLength(2), WAIT);
+  engine.add(projectId, events);
+  await appOn(engine, projectId, size);
+  const shown = () => all("[data-card] bdi:first-of-type").map((one) => one.textContent ?? "");
+  await vi.waitFor(() => {
+    for (const folder of folders) expect(shown().some((one) => one.endsWith(folder))).toBe(true);
+  }, WAIT);
   await frame();
+}
+
+it("keeps a long name on one row, shortened before the folder that tells it apart", async () => {
+  const name = "Release preparation and regression sweep agent";
+  await namesakes(name, ["harbour-lights", "harbour-masts"]);
+  expect(cards()).toHaveLength(2);
   for (const card of cards()) {
-    const part = card.querySelector("bdi") as HTMLElement;
-    expect(part.textContent).toMatch(/harbour-(lights|masts)$/u);
-    // All of it is on screen: nothing is clipped or swapped for an ellipsis.
-    expect(part.scrollWidth, part.textContent ?? "").toBeLessThanOrEqual(part.clientWidth + 1);
-    expect(part.getBoundingClientRect().right).toBeLessThanOrEqual(
+    const told = card.querySelector("bdi") as HTMLElement;
+    const row = told.parentElement as HTMLElement;
+    // One row: two would be twice as high.
+    expect(row.getBoundingClientRect().height).toBeLessThan(30);
+    // It has the width of a request, more than the 320 of a card whose name fits.
+    expect(card.getBoundingClientRect().width).toBeCloseTo(368, 0);
+    // The whole name the card has is in its text, for whoever cannot see it cut.
+    expect(told.textContent).toMatch(/^Release preparation a\.\.\. harbour-(lights|masts)$/u);
+    // The folder is on screen in full, and what comes before it gave way.
+    const [start, folder] = [...told.children] as HTMLElement[];
+    expect(folder?.textContent).toMatch(/harbour-(lights|masts)$/u);
+    expect(folder?.scrollWidth).toBeLessThanOrEqual((folder?.clientWidth ?? 0) + 1);
+    expect(start?.scrollWidth).toBeGreaterThan(start?.clientWidth ?? 0);
+    expect(folder?.getBoundingClientRect().right).toBeLessThanOrEqual(
       card.getBoundingClientRect().right,
     );
   }
+});
+
+/** The part of a card's name that tells it apart. */
+const signOf = (card: Element) => card.querySelector("[data-sign]") as HTMLElement;
+
+/**
+ * The letter at `at` in that part of each card, which has to be on screen; `cut` where it has to be
+ * too long for its room.
+ */
+function lettersOnCards(at: (text: string) => number, cut = true): string[] {
+  return cards().map((card) => {
+    const folder = signOf(card);
+    const room = folder.getBoundingClientRect();
+    if (cut) expect(textWidth(folder), "no room for all of it").toBeGreaterThan(room.width + 1);
+    const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const letter = document.createRange();
+    letter.setStart(text, at(text.data));
+    letter.setEnd(text, at(text.data) + 1);
+    const seen = letter.getBoundingClientRect();
+    expect(seen.left).toBeGreaterThanOrEqual(room.left - 0.5);
+    expect(seen.right).toBeLessThanOrEqual(room.right + 0.5);
+    return letter.toString();
+  });
+}
+
+// Two folders of one kind differ at their end.
+it.each([
+  ["Ida", "MMMM-WWWW-MMMM-WWWW-MMMM-WWWW-", ["a", "b"]],
+  ["Noa", "ששששש-ששששש-ששששש-ששששש-ששש-", ["א", "ב"]],
+])("shows the end of a folder too long for %s's card", async (name, folder, ends) => {
+  await namesakes(
+    name,
+    ends.map((end) => folder + end),
+  );
+  expect(cards()).toHaveLength(2);
+  expect(lettersOnCards((text) => text.length - 1).sort()).toEqual(ends);
+});
+
+// What follows the parent is the same for both, so it gives way first, and the parent keeps its end.
+it.each([
+  ["Kim", ["a", "b"], "MMMM-WWWW-MMMM-WWWW-MMMM-WWWW"],
+  ["Tal", ["א", "ב"], "ששששש-ששששש-ששששש-ששששש-שששש"],
+  ["Uma", ["integration-regression-a", "integration-regression-b"], "app"],
+  ["Gil", ["WWWWWWWWWWWWWWWWWWWa", "WWWWWWWWWWWWWWWWWWWb"], "app"],
+])("shows which parent %s's folder has", async (name, parents, folder) => {
+  await namesakes(
+    name,
+    parents.map((parent) => `${parent}/${folder}`),
+    undefined,
+    "harbour-lights-and-masts-sweep",
+  );
+  expect(cards()).toHaveLength(2);
+  const seen = lettersOnCards((text) => text.indexOf("/") - 1, false);
+  expect(seen.sort()).toEqual(parents.map((parent) => parent.at(-1)));
+});
+
+it("shows all of a long folder that has room, where only its start differs", async () => {
+  const folders = ["a/integration-regression-tests", "b/integration-regression-tests"];
+  // Another name than above: whoever was told apart once keeps their folder while the page lives.
+  await namesakes("Grace", folders);
+  expect(cards()).toHaveLength(2);
+  for (const card of cards()) {
+    expect(card.querySelector("bdi")?.textContent).toMatch(
+      /^Grace [ab]\/integration-regression-tests$/u,
+    );
+    const rest = card.querySelector("[data-rest]") as HTMLElement;
+    for (const part of [signOf(card), rest]) {
+      expect(textWidth(part)).toBeLessThanOrEqual(part.getBoundingClientRect().width + 0.5);
+      expect(part.getBoundingClientRect().right).toBeLessThan(card.getBoundingClientRect().right);
+    }
+    // One path, with no gap in it.
+    expect(rest.getBoundingClientRect().left).toBeCloseTo(
+      signOf(card).getBoundingClientRect().right,
+      0,
+    );
+  }
+});
+
+it("keeps a folder of several words together, however long the name before it", async () => {
+  const folders = ["red integration", "blue integration"];
+  await namesakes("Migration rehearsal and nightly sweep agent", folders);
+  const shown = cards().map((card) => {
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(textWidth(folder)).toBeLessThanOrEqual(folder.getBoundingClientRect().width + 0.5);
+    return folder.textContent?.trim();
+  });
+  expect(shown.sort()).toEqual(["blue integration", "red integration"]);
+});
+
+it("keeps the folder of a short name on a request whose project has a long one", async () => {
+  await namesakes("Eve", ["tide-a", "tide-b"], undefined, "harbour-lights-and-masts-sweep");
+  expect(cards()).toHaveLength(2);
+  const shown = cards().map((card) => {
+    expect(card.dataset.request).toBeDefined();
+    const project = card.querySelectorAll("bdi")[1] as HTMLElement;
+    expect(project.scrollWidth, "a row with no room to spare").toBeGreaterThan(project.clientWidth);
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(textWidth(folder)).toBeLessThanOrEqual(folder.getBoundingClientRect().width + 0.5);
+    return folder.textContent?.trim();
+  });
+  expect(shown.sort()).toEqual(["tide-a", "tide-b"]);
+});
+
+/** The app with two agents of one word each, asking, in a project whose name has to be cut. */
+async function oneWord(names: readonly string[]): Promise<HTMLElement[]> {
+  const project = "harbour-lights-and-masts-sweep";
+  const emit = eventLog(project);
+  const engine = new FakeCityEngine();
+  engine.add(
+    project,
+    names.flatMap((displayName, i) => {
+      const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
+      const who = { sourceAgentId: ids.agentId, displayName, role: "dev", kind: "session" };
+      return [
+        emit("agent.registered", who, ids),
+        emit("session.started", {}, ids),
+        emit("request.opened", { requestId: `r${i + 1}`, kind: "permission" }, ids),
+      ];
+    }),
+  );
+  await appOn(engine, project);
+  const told = () => cards().map((card) => card.querySelector("bdi") as HTMLElement);
+  await vi.waitFor(
+    () =>
+      expect(
+        told()
+          .map((one) => one.textContent)
+          .sort(),
+      ).toEqual(names),
+    WAIT,
+  );
+  await frame();
+  for (const card of cards()) {
+    const label = card.querySelectorAll("bdi")[1] as HTMLElement;
+    expect(label.scrollWidth, "a row with no room to spare").toBeGreaterThan(label.clientWidth);
+  }
+  return told();
+}
+
+it.each([
+  ["long", ["integration-runner-a", "integration-runner-b"]],
+  ["short", ["worker-001", "worker-002"]],
+])("shortens the project before a name of one %s word", async (_length, names) => {
+  for (const told of await oneWord(names)) {
+    const word = told.lastElementChild as HTMLElement;
+    expect(textWidth(word)).toBeLessThanOrEqual(word.getBoundingClientRect().width + 0.5);
+  }
+});
+
+// Such a name is read from the right, so its last word stands at the left, as in any text.
+it.each([
+  ["a word", "סוכן בדיקות (2)", "סוכן", "(2)"],
+  ["a folder", "סוכן בדיקות release-a", "סוכן", "release-a"],
+])(
+  "keeps the order of a name read from right to left that ends in %s",
+  async (_end, name, first, last) => {
+    await oneWord([name, "worker-003"].sort());
+    const told = cards()
+      .map((card) => card.querySelector("bdi") as HTMLElement)
+      .find((one) => one.textContent === name) as HTMLElement;
+    const at = (word: string) => {
+      const texts = document.createTreeWalker(told, NodeFilter.SHOW_TEXT);
+      for (
+        let text = texts.nextNode() as Text | null;
+        text;
+        text = texts.nextNode() as Text | null
+      ) {
+        const from = text.data.indexOf(word);
+        if (from === -1) continue;
+        const range = document.createRange();
+        range.setStart(text, from);
+        range.setEnd(text, from + word.length);
+        return range.getBoundingClientRect();
+      }
+      throw new Error(`no ${word}`);
+    };
+    expect(at(last).right).toBeLessThanOrEqual(at(first).left);
+    // All of it is there: the project gave way.
+    const word = told.lastElementChild as HTMLElement;
+    expect(textWidth(word)).toBeLessThanOrEqual(word.getBoundingClientRect().width + 0.5);
+  },
+);
+
+it("shows the end of a name of one word too long for its card", async () => {
+  await oneWord(["WWWWWWWWWWWWWWWWWWWWWWWa", "WWWWWWWWWWWWWWWWWWWWWWWb"]);
+  expect(lettersOnCards((text) => text.length - 1).sort()).toEqual(["a", "b"]);
+});
+
+it("keeps the wait time of a request inside its card, however long the folder", async () => {
+  const folders = ["release-preparation-regression-c", "release-preparation-regression-d"];
+  await namesakes("Lin", folders, undefined, "harbour-lights-and-masts-sweep");
+  expect(cards()).toHaveLength(2);
+  for (const card of cards()) {
+    const wait = card.querySelector("bdi")?.parentElement?.lastElementChild?.lastElementChild;
+    if (!wait) throw new Error("no wait time");
+    expect(wait.textContent).toMatch(/\d+\s?[a-z]/u);
+    const edge = card.getBoundingClientRect().right;
+    expect(wait.getBoundingClientRect().left + textWidth(wait)).toBeLessThan(edge - 8);
+    // The end of the folder is what tells them apart, and it is still there.
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(folder.getBoundingClientRect().width).toBeGreaterThan(100);
+  }
+});
+
+it("shows a name read from right to left with its folder, where the project gives way", async () => {
+  const folders = ["release-a", "release-b"];
+  await namesakes("סוכן בדיקות", folders, undefined, "harbour-lights-and-masts-sweep");
+  expect(cards()).toHaveLength(2);
+  for (const card of cards()) {
+    const project = card.querySelectorAll("bdi")[1] as HTMLElement;
+    expect(project.scrollWidth, "a row with no room to spare").toBeGreaterThan(project.clientWidth);
+    expect(textWidth(signOf(card))).toBeLessThanOrEqual(
+      signOf(card).getBoundingClientRect().width + 0.5,
+    );
+  }
+});
+
+it("reads a long name whole in the list of a phone", async () => {
+  const name = "Release preparation and regression sweep agent";
+  const phone = { width: 390, height: 844 };
+  await namesakes(name, ["harbour-lights", "harbour-masts"], phone);
+  const rows = () => [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="reading-list"] [data-card]'),
+  ];
+  expect(rows()).toHaveLength(2);
+  for (const part of rows().flatMap((row) => [...row.querySelectorAll<HTMLElement>("bdi *")]))
+    expect(part.scrollWidth, part.textContent ?? "").toBeLessThanOrEqual(part.clientWidth + 1);
 });
 
 it("keeps the Security sign clear of the people waiting in line", async () => {

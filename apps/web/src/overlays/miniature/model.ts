@@ -52,6 +52,8 @@ export interface Card {
   readonly agentId: string;
   readonly projectId?: string;
   readonly name: string;
+  /** The folder at the end of `name` that tells it apart: a card cuts it last (M11.50). */
+  readonly sign?: string;
   /** The time that tells namesakes apart, set off from the name. */
   readonly time?: string;
   /** A fed page's other such sign, which stands apart from a name that was sent (M12.06). */
@@ -322,6 +324,13 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     };
   }
 
+  /** The folder that `name` ends with, if that is how the city tells this person apart. */
+  function signOf(person: Person | undefined, name: string): Pick<Card, "sign"> {
+    const identity = person && identities?.get(person.agent.key);
+    const told = identity?.from === "folder" && name.startsWith(`${identity.name} `);
+    return told ? { sign: name.slice(identity.name.length + 1) } : {};
+  }
+
   function build(input: ModelInput): Card[] {
     const known = people(input);
     dueAt = Number.POSITIVE_INFINITY;
@@ -384,6 +393,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
         rig === undefined || input.privacy
           ? {
               name: split?.[1] ?? row.name,
+              ...signOf(person, split?.[1] ?? row.name),
               ...(split?.[2] === undefined ? {} : { time: split[2] }),
             }
           : sent(person as Person, row.name, input.timeZone);
