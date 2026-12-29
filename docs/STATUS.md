@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at f16e52da has everything up to #587, #606, #614, #615, #619, #620, #621, #623, #629, #649, #650, #654, #657, #664, #669, #670, #676, #677, #683, #685, #686, #690, #682, #705 and #704. **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
+**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 4c26b7ed has every ticket of M11 but the final proof (#588) and the retrospective (#692), and the local half of M12. **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
 
 ## M11 decisions and evidence
 
@@ -79,19 +79,20 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#749](https://github.com/jfvorwald/taskville/pull/749) merged [M12.08](tasks/M12.08.md) at 8f75cdc8: the publisher reaches a hosted relay over TLS, sends a rig's key to one address only, and sends a change at most every four seconds there. [#748](https://github.com/jfvorwald/taskville/pull/748) merged [M11.49](tasks/M11.49.md) at f98d33e8: the city no longer works on what did not change. It computes 13 to 14 percent less than before and its longest frame fell from 75 to 50 ms, but it still computes 2.1 times what the old app did while agents move and 1.6 times at rest, both at the same 60 and 20 frames a second. Whether that is enough is [decision #750](https://github.com/jfvorwald/taskville/issues/750); work goes on as if it is.
 
+[#753](https://github.com/jfvorwald/taskville/pull/753) merged M11.51 ([#752](https://github.com/jfvorwald/taskville/issues/752)) at 46dd7318: each browser test file has its own storage. A test that failed in 11 of 30 runs on GitHub then passed in 30 of 30. [#756](https://github.com/jfvorwald/taskville/pull/756) merged [M11.50](tasks/M11.50.md) at 97f0c8b0: a card stands nearer to its robot, and a long name keeps to one row without losing the part that tells two agents apart. In a busy city two lines still cross a robot. [#758](https://github.com/jfvorwald/taskville/pull/758) merged [M11.52](tasks/M11.52.md) at 4c26b7ed: a card's line stands out from every wall and ground, at 3 to 1 or more, where 35 cases were below that. Both passed all eight GitHub checks.
+
 Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Seven points of its first review |
-| `m13/app` ([#714](https://github.com/jfvorwald/taskville/issues/714)) | The desktop app: finds or starts the engine, pairs, shows the city. The engine proves who it is before the app sends it anything | Small points of the last security review, which found nothing serious |
-| `m13/windows-private-files`, `m13/windows-hooks` ([#712](https://github.com/jfvorwald/taskville/issues/712), [#713](https://github.com/jfvorwald/taskville/issues/713)) | The engine, the command line and the hooks on Windows. The whole test suite passed on GitHub's Windows machine | Two points of a review, and one more run with `main` in both |
+| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Eight points of its second review |
+| `m13/app` ([#714](https://github.com/jfvorwald/taskville/issues/714), #755) | The desktop app: finds or starts the engine, pairs, shows the city. The engine proves who it is before the app sends it anything | Four points of the last two reviews |
+| `m13/windows-private-files`, `m13/windows-hooks` ([#712](https://github.com/jfvorwald/taskville/issues/712), [#713](https://github.com/jfvorwald/taskville/issues/713)) | The engine, the command line and the hooks on Windows. The whole test suite passed on GitHub's Windows machine | #755 first: the hook, too, will send nothing before the engine has proved itself. And smaller points of the last reviews |
 | `m13/ci` ([#717](https://github.com/jfvorwald/taskville/issues/717), #740) | macOS and Windows in the checks, and the live view's rehearsal. The whole check passed on a GitHub Mac with 11,206 tests | The two Windows branches |
-| `m11/cards` ([#745](https://github.com/jfvorwald/taskville/issues/745)) | Cards nearer to their robot, and a long name on one row | Being built |
 
-Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then.
+Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows taken for secrets; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows.
 
-The final proof of M11 (#588) has passed its 44 checks and waits for [#745](https://github.com/jfvorwald/taskville/issues/745), after which its measurements and pictures are repeated. Then the old app, the mockup and the new app side by side for the owner, the M11 retrospective (#692), the app's screen for connecting a project (#715), and #716 to #718. Next stops for the owner: the second yes for the live view, and [G11](https://github.com/jfvorwald/taskville/issues/568) before anything is published.
+The final proof of M11 (#588) passes on `main` with the new cards and lines, 48 of 48. Its measurements and pictures are being repeated. Then the old app, the mockup and the new app side by side for the owner, the M11 retrospective (#692), the app's screen for connecting a project (#715), and #716 to #718. Next stops for the owner: the second yes for the live view, and [G11](https://github.com/jfvorwald/taskville/issues/568) before anything is published.
 
 ## Earlier work
 

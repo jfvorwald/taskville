@@ -1,5 +1,6 @@
 // What `pnpm desktop` hands to Electron: the app's own two options and nothing else, so that a
 // switch such as `--remote-debugging-port` does not get to Chromium this way.
+import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 
 /** `from` is where the person is: a relative `--home` is meant from there. */
@@ -40,4 +41,19 @@ export function launchEnv(
 ): Record<string, string | undefined> {
   if (!env.TASKVILLE_HOME) return { ...env };
   return { ...env, TASKVILLE_HOME: resolveHome({ env, cwd: from }) };
+}
+
+/**
+ * Where an engine started from `home` would listen; `port` is the option as given. Undefined where
+ * that start would refuse the port or the home's configuration.
+ */
+export function lookOrigin(home: string, port: string | undefined): string | undefined {
+  // Digits only, as `parsePort` of the command line has it.
+  if (port !== undefined && !/^\d+$/.test(port)) return undefined;
+  try {
+    const wanted = port === undefined ? undefined : Number(port);
+    return `http://127.0.0.1:${loadConfig({ home, port: wanted }).config.port}`;
+  } catch {
+    return undefined;
+  }
 }
