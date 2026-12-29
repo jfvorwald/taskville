@@ -2,7 +2,7 @@
 // The rule for what a list says is the engine's (test/config/mac-lists.test.ts).
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -50,6 +50,28 @@ describe.skipIf(process.platform === "win32")("the rigs' folder and its access l
     expect(ownFolder(dir, false, closed)).toBe(true);
     expect(ownFolder(dir, true, closed)).toBe(true);
     expect(asked).toBe(1);
+  });
+
+  // What is made in its place can take entries over from the folder above.
+  it("has its list read again where it was removed and is made anew", () => {
+    const dir = join(folder(), "rigs");
+    const lists: boolean[] = [];
+    const reads = (open: boolean) => (path: string) => {
+      lists.push(open);
+      return listed(path, open);
+    };
+    expect(ownFolder(dir, true, reads(false))).toBe(true);
+    rmSync(dir, { recursive: true });
+    expect(() => ownFolder(dir, true, reads(true))).toThrow(`run chmod -N ${dir} first`);
+    expect(lists).toEqual([false, true]);
+  });
+
+  it("has its list read again where a clean one was moved away and another put there", () => {
+    const dir = join(folder(), "rigs");
+    expect(ownFolder(dir, true, (path) => listed(path, false))).toBe(true);
+    renameSync(dir, `${dir}-old`);
+    mkdirSync(dir, { mode: 0o700 });
+    expect(() => ownFolder(dir, false, (path) => listed(path, true))).toThrow(UntrustedError);
   });
 
   it.runIf(process.platform === "darwin")("is refused on a Mac by a real entry", () => {

@@ -2905,15 +2905,12 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     agentId: "a1",
     sessionId: "sess-1",
     toolName: "Bash",
-    summary: COMMAND as string | undefined,
+    summary: COMMAND,
     phase: "succeeded",
     startedAt: SINCE,
     finishedAt: at(2000),
     ...over,
   });
-
-  const asking = (over: Record<string, unknown> = {}) =>
-    call({ phase: "running", finishedAt: undefined, ...over });
 
   /** The recording after the engine took the answer, with what has happened since. */
   function recorded(
@@ -2937,22 +2934,8 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     });
   }
 
-  /** Answers with these calls of the recording at work, by default the one that asks. */
-  async function answered(
-    button = allow,
-    running: ReturnType<typeof call>[] = [asking()],
-    input: Record<string, unknown> = { command: COMMAND },
-  ) {
+  async function answered(button = allow) {
     const mounted = await mount();
-    const { store } = mounted;
-    const inputPreview = JSON.stringify(input);
-    store.setState({
-      state: {
-        ...store.getState().state,
-        requests: { "req-1": request({ inputPreview }) },
-        toolCalls: Object.fromEntries(running.map((c) => [c.id, c])),
-      } as never,
-    });
     await loaded();
     await button().click();
     await vi.waitFor(() => expect(stateOf()).toBe("sent"));
@@ -2961,6 +2944,7 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
 
   const status = () => cardEl()?.querySelector('[role="status"]')?.textContent;
   const UNCONFIRMED = "Sent, unconfirmed. Waiting for the agent to report back.";
+  const STEP = "Sent. The agent has finished a step since.";
 
   it("stops the waiting time when the answer is sent", async () => {
     const { store } = await answered();
@@ -2980,54 +2964,35 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     expect(cwd).toBe("Working directory: /work/app");
   });
 
+  // No record says which call a request asked about, so none is spoken of as that one.
   it.each([
-    ["the call that asked finished", [call()], {}, "Sent. The command has finished since."],
-    ["it failed", [call({ phase: "failed" })], {}, "Sent. The command has failed since."],
-    ["the turn ended", [], { lastTurnEventAt: at(3000) }, "Sent. The turn has ended since."],
-    ["the session ended", [], { endedAt: at(3000) }, "Sent. The session has ended since."],
+    ["a call finished", [call()], {}, STEP],
+    ["a call failed", [call({ phase: "failed" })], {}, STEP],
+    // The recording keeps one finished call for each agent, the last.
+    ["a later call finished", [call({ id: "c2", startedAt: at(1000) })], {}, STEP],
+    ["another command finished", [call({ id: "c2", summary: "pnpm lint" })], {}, STEP],
+    ["the turn ended", [call()], { lastTurnEventAt: at(3000) }, "Sent. The turn has ended since."],
+    ["the session ended", [call()], { endedAt: at(3000) }, "Sent. The session has ended since."],
     ["nothing was recorded", [], { lastTurnEventAt: at(-3000) }, UNCONFIRMED],
-    ["the call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
-    ["a later call finished", [call({ id: "c2", startedAt: at(1000) })], {}, UNCONFIRMED],
+    ["a call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
     ["a call ended before the answer", [call({ finishedAt: at(-1000) })], {}, UNCONFIRMED],
-    ["another helper's finished", [asking(), call({ id: "c2", agentId: "a2" })], {}, UNCONFIRMED],
+    ["another helper's finished", [call({ id: "c2", agentId: "a2" })], {}, UNCONFIRMED],
+    ["another session's finished", [call({ id: "c2", sessionId: "s2" })], {}, UNCONFIRMED],
   ] as const)("says what is recorded where %s", async (_when, calls, session, words) => {
     const { store } = await answered();
     recorded(store, [...calls], session);
+    await new Promise((r) => setTimeout(r, 150));
     await expect.poll(status).toBe(words);
-    expect(cardText()).not.toMatch(/\b(allowed|approved|granted|succeeded)\b/i);
+    expect(cardText()).not.toMatch(/\b(allowed|approved|granted|succeeded|failed)\b/i);
   });
 
-  it("knows the call by what the agent said it was for, where the recording has that", async () => {
-    const summary = "Run the canopy tests";
-    const input = { command: COMMAND, description: summary };
-    const { store } = await answered(allow, [asking({ summary })], input);
-    recorded(store, [call({ summary, phase: "failed" })]);
-    await expect.poll(status).toBe("Sent. The command has failed since.");
-  });
-
-  it("says no outcome where what names the call is masked: another can read the same", async () => {
-    const summary = "deploy --token [REDACTED:token]";
-    const { store } = await answered(allow, [asking({ summary })], { command: summary });
-    recorded(store, [call({ summary })]);
+  it("does not take it back when the agent's next call takes the place of the last", async () => {
+    const { store } = await answered();
+    recorded(store, [call()]);
+    await expect.poll(status).toBe(STEP);
+    recorded(store, [call({ id: "c2", toolName: "Read", finishedAt: at(4000) })]);
     await new Promise((r) => setTimeout(r, 150));
-    expect(status()).toBe(UNCONFIRMED);
-  });
-
-  // The recording keeps one finished call for each agent, the last.
-  it.each([
-    ["two ran when it was answered", [asking(), asking({ id: "c2" })]],
-    ["only a later one ran", [asking({ id: "c2", startedAt: at(1000) })]],
-    ["only another helper's ran", [asking({ id: "c2", agentId: "a2" })]],
-    ["the call it asked about was not recorded", []],
-    ["the call that is left ran for another session", [asking({ id: "c2", sessionId: "s2" })]],
-    // The start of the asked call can be late or lost, and this one is not it.
-    ["only another command ran", [asking({ id: "c2", summary: "pnpm lint" })]],
-    ["the one that ran says not what it is", [asking({ id: "c2", summary: undefined })]],
-  ])("says no outcome where %s and one is left", async (_when, running) => {
-    const { store } = await answered(allow, running);
-    recorded(store, [call({ id: "c2", phase: "failed" })]);
-    await new Promise((r) => setTimeout(r, 150));
-    expect(status()).toBe(UNCONFIRMED);
+    expect(status()).toBe(STEP);
   });
 });
 

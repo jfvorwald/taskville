@@ -16,7 +16,7 @@ import {
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { UNTIMED } from "../../data/citySource.ts";
-import { describeAgent, GUESSED_NEED, MASKED } from "../../data/describe.ts";
+import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
 import {
   type Agent,
   compareTimestamps,
@@ -170,67 +170,28 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   closed: "This request is no longer open.",
 };
 
-/** What a recording can name the call of this input by: what the agent said it is for, or does. */
-function namesOf(inputPreview: string | undefined): unknown[] {
-  try {
-    const { description, command, file_path, notebook_path } = JSON.parse(inputPreview ?? "");
-    return [description, command, file_path, notebook_path];
-  } catch {
-    // None, or cut off.
-    return [];
-  }
-}
-
-/**
- * The call that a request asks about: the one of its tool and its input that ran when it was asked
- * and still waits. A request does not name its call, and the start of a call can come late, so one
- * that is only of the same tool is not taken for it. Looked up with the first answer, as a
- * recording keeps one finished call for each agent, the last. Null where several could be it, or
- * none is recorded.
- */
-function callAsked(state: ProjectState | null | undefined, requestId: string): string | null {
-  const request = recordOf(state?.requests, requestId);
-  if (request === undefined) return null;
-  const names = namesOf(request.inputPreview);
-  const waiting = Object.values(state?.toolCalls ?? {}).filter(
-    (call) =>
-      call.phase === "running" &&
-      call.agentId === request.agentId &&
-      call.sessionId === request.sessionId &&
-      call.toolName === request.toolName &&
-      call.summary !== undefined &&
-      // Two that differ only in what is masked read the same.
-      !call.summary.includes(MASKED) &&
-      names.includes(call.summary) &&
-      call.startedAt !== undefined &&
-      compareTimestamps(call.startedAt, request.openedAt) <= 0,
-  );
-  return waiting.length === 1 ? (waiting[0]?.id ?? null) : null;
-}
-
 /**
  * What the recording holds of an answer sent from here. It never says that the answer did it: the
- * terminal can answer the same request, so only what happened since is told (M11.59).
+ * terminal can answer the same request, so only what happened since is told. Nor does it say what
+ * became of the call that asked: the hooks give a request and its call nothing in common, and two
+ * calls can read alike (M11.59).
  */
-function sinceSent(
-  state: ProjectState | null | undefined,
-  requestId: string,
-  askedCall: string | null | undefined,
-): string {
+function sinceSent(state: ProjectState | null | undefined, requestId: string): string {
   const request = recordOf(state?.requests, requestId);
   const at = request?.resolvedAt;
   if (request === undefined || at === undefined) return STATUS_TEXT.sent;
   const after = (time: string | undefined) => time !== undefined && compareTimestamps(time, at) > 0;
-  const asked = recordOf(state?.toolCalls, askedCall ?? "");
-  const phase = after(asked?.finishedAt) ? asked?.phase : undefined;
-  if (phase === "succeeded" || phase === "failed") {
-    const what = request.toolName === "Bash" ? "command" : "call";
-    return `Sent. The ${what} has ${phase === "failed" ? "failed" : "finished"} since.`;
-  }
   const session = recordOf(state?.sessions, request.sessionId ?? "");
   if (after(session?.endedAt)) return "Sent. The session has ended since.";
   if (after(session?.lastTurnEventAt)) return "Sent. The turn has ended since.";
-  return STATUS_TEXT.sent;
+  const stepped = Object.values(state?.toolCalls ?? {}).some(
+    (call) =>
+      call.agentId === request.agentId &&
+      call.sessionId === request.sessionId &&
+      (call.phase === "succeeded" || call.phase === "failed") &&
+      after(call.finishedAt),
+  );
+  return stepped ? "Sent. The agent has finished a step since." : STATUS_TEXT.sent;
 }
 
 const NOT_HELD_TEXT = "The hold ended. Answer in the terminal, or open the session.";
@@ -868,9 +829,6 @@ function CardBody({
       deciding,
       decisions,
       error: null,
-      ...(deciding && ledger.askedCall === undefined
-        ? { askedCall: callAsked(projectState, requestId) }
-        : {}),
       // The recording can end the request before the engine's answer is here.
       ...(sentNote === null ? {} : { noteDoubt: sentNote }),
     });
@@ -1042,7 +1000,7 @@ function CardBody({
     state === "open"
       ? notice
       : state === "sent"
-        ? sinceSent(projectState, requestId, ledger?.askedCall)
+        ? sinceSent(projectState, requestId)
         : (ended ?? STATUS_TEXT[state]);
   // Which namesake, as their card says it.
   const title = (
