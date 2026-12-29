@@ -146,12 +146,29 @@
   line-height: 1.5;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9286em;
-  white-space: pre-wrap;
+  /* A space at the end of a line takes its room, and one too many goes to the next. */
+  white-space: break-spaces;
   overflow-wrap: anywhere;
   /* Right-to-left letters stay in the order the input holds them, and no glyphs are joined. */
   direction: ltr;
   unicode-bidi: bidi-override;
   font-variant-ligatures: none;
+}
+
+/* Drawn, not written: neither mark is copied with the input. */
+.eol::before {
+  content: "\21B5";
+  margin-inline-start: 0.5ch;
+  color: var(--tv-text-muted);
+  user-select: none;
+}
+
+/* One dot under each space. */
+.gap {
+  background-image: radial-gradient(circle, var(--tv-text-muted, currentcolor) 1px, transparent 1.6px);
+  background-size: 1ch 1.5em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .title:focus-visible,

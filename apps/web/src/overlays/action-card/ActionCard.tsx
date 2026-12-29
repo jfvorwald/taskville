@@ -253,6 +253,31 @@ const nonBlank = (value: string | undefined) =>
   typeof value === "string" && value.trim() !== "" ? value : undefined;
 
 /** The input with each masked span replaced by a reveal button until it is revealed. */
+/** A line break, and a run of spaces long enough to push what follows onto another line. */
+const BREAKS = /(\n|[ \t]{4,})/;
+
+/**
+ * The text with its real line breaks marked and its long runs of spaces shown as spaces, so that
+ * neither can pass for the other (M11.59). The characters are all there, in their order: what is
+ * copied is what was asked.
+ */
+function spaced(text: string): ReactNode[] {
+  // Split on a captured group: the odd parts are the breaks and the runs.
+  return text.split(BREAKS).map((part, index) => {
+    const key = `${index}:${part.length}`;
+    if (index % 2 === 0) return <Fragment key={key}>{part}</Fragment>;
+    return part === "\n" ? (
+      <span key={key} className={styles.eol} data-eol="">
+        {part}
+      </span>
+    ) : (
+      <span key={key} className={styles.gap} data-spaces={part.length}>
+        {part}
+      </span>
+    );
+  });
+}
+
 function inputNodes(
   text: string,
   spans: readonly MaskSpan[],
@@ -262,11 +287,11 @@ function inputNodes(
   const nodes: ReactNode[] = [];
   let cursor = 0;
   spans.forEach((span, index) => {
-    nodes.push(<Fragment key={`t${cursor}`}>{text.slice(cursor, span.start)}</Fragment>);
+    nodes.push(<Fragment key={`t${cursor}`}>{spaced(text.slice(cursor, span.start))}</Fragment>);
     nodes.push(
       revealed.has(index) ? (
         <span key={span.start} className={styles.revealed} data-revealed={index} tabIndex={-1}>
-          {text.slice(span.start, span.end)}
+          {spaced(text.slice(span.start, span.end))}
         </span>
       ) : (
         <button
@@ -282,7 +307,7 @@ function inputNodes(
     );
     cursor = span.end;
   });
-  nodes.push(<Fragment key={`t${cursor}`}>{text.slice(cursor)}</Fragment>);
+  nodes.push(<Fragment key={`t${cursor}`}>{spaced(text.slice(cursor))}</Fragment>);
   return nodes;
 }
 
@@ -1168,7 +1193,7 @@ function CardBody({
           <>
             <p className={styles.hint}>Recorded preview</p>
             <InputBox boxRef={boxRef}>
-              {visibleControls(target.inputPreview ?? "No input recorded.")}
+              {spaced(visibleControls(target.inputPreview ?? "No input recorded."))}
             </InputBox>
           </>
         ) : (
