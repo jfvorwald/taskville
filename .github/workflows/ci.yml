@@ -26,6 +26,15 @@ jobs:
         with:
           node-version: 26.8.2
           cache: pnpm
+      # The hooks refuse to run under a Node that other accounts could replace, and the runner's
+      # folder of tools is open to everybody. So the tests get a copy in a folder that is not.
+      - name: Use a Node that only this account can change
+        run: |
+          umask 022
+          mkdir "$HOME/node-private"
+          cp "$(command -v node)" "$HOME/node-private/node"
+          chmod 755 "$HOME/node-private/node"
+          echo "$HOME/node-private" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
