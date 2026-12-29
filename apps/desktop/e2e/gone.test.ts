@@ -141,6 +141,21 @@ describe("the process behind a window dies", () => {
     await app.close();
   });
 
+  // Each page without the link says that it holds no session; each one with it dies.
+  it("each time the link is given: that ends too, and counts with the rest", async () => {
+    const port = await freePort();
+    const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
+    await killAt(app, "did-navigate", "#pair=", 1000);
+    const failed = await app.ownPage("failed");
+    expect(await failed.locator("#body").textContent()).toMatch(/stopped working/);
+    // The first, and one of the three loads that followed by themselves: the others had no link.
+    expect(await kills(app)).toBe(2);
+    await noMore(app);
+    await failed.getByRole("button", { name: "Try to start it again" }).click();
+    await app.city(`http://127.0.0.1:${port}`);
+    await app.close();
+  });
+
   // Agents wait at an engine that is only slow to answer.
   it("while the engine gives no answer: the engine is not stopped for that", async () => {
     const { app, home, origin } = await cityApp();

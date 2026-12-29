@@ -303,7 +303,9 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
   while (state === "lost" && cityAgain()) {
     state = await loadOnce(at, store);
     // The code may have been used before the page was lost: then the page is paired by now.
-    if (state === "unpaired" && link !== undefined) state = await loadOnce(at, store, link);
+    if (state === "unpaired" && link !== undefined) {
+      state = cityAgain() ? await loadOnce(at, store, link) : "lost";
+    }
   }
   return state;
 }
