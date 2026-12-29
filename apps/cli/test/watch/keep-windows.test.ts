@@ -30,7 +30,11 @@ import { spellings } from "./helpers.ts";
 import { type Rig, rig, WAIT } from "./keep-rig.ts";
 
 /** What was asked for by its path, whether or not it is there. */
-const { looked } = vi.hoisted(() => ({ looked: [] as string[] }));
+const { looked, disk } = vi.hoisted(() => ({
+  looked: [] as string[],
+  /** The end of the names that another process keeps open: they are renamed, and not removed. */
+  disk: { holds: undefined as string | undefined },
+}));
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -44,6 +48,12 @@ vi.mock("node:fs", async (original) => {
       looked.push(path);
       return fs.statSync(path, options);
     }) as typeof fs.statSync,
+    rmSync: (...args: Parameters<typeof fs.rmSync>) => {
+      if (disk.holds !== undefined && String(args[0]).endsWith(disk.holds)) {
+        throw Object.assign(new Error("EBUSY: resource busy or locked, unlink"), { code: "EBUSY" });
+      }
+      fs.rmSync(...args);
+    },
   };
 });
 
@@ -1050,6 +1060,95 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     },
   );
 
+  it.each([
+    ["renamed into its place", (other: string, home: string) => renameSync(other, home)],
+    [
+      "that a link in its place leads to",
+      (other: string, home: string) => symlinkSync(other, home, "junction"),
+    ],
+  ])("touches nothing of another home %s while `off` waits", async (_, put) => {
+    const { on, home } = await matched();
+    const release = await acquireLock(home, { file: "watch-keep.lock" });
+    const command = on.win(["off"], {}, home);
+    await vi.waitFor(() => expect(existsSync(on.record(home))).toBe(false), WAIT);
+    await sleep(300);
+    expect(command.code()).toBeUndefined();
+
+    // The other one is kept too, and is sharing.
+    const other = join(on.at.user.path, "other-home");
+    mkdirSync(other, { mode: 0o700 });
+    on.left(other);
+    writeFileSync(join(other, "watch.lock"), `${process.pid}`, { mode: 0o600 });
+    const files = () =>
+      readdirSync(home)
+        .sort()
+        .map((name) => [name, readFileSync(join(home, name), "hex")]);
+    const before = readdirSync(other)
+      .sort()
+      .map((name) => [name, readFileSync(join(other, name), "hex")]);
+    expect(before.map(([name]) => name)).toEqual([
+      "watch-keep.json",
+      "watch-task.xml",
+      "watch.lock",
+    ]);
+    const tasks = on.scheduler.tasks.size;
+    renameSync(home, join(on.at.user.path, "moved-home"));
+    put(other, home);
+    release();
+
+    expect(await command.done).toBe(5);
+    expect(command.said.out).not.toContain("Sharing is off");
+    expect(command.said.err).toContain("Taskville cannot confirm that sharing stopped");
+    expect(command.said.err).toContain("another folder");
+    expect(files()).toEqual(before);
+    expect(on.scheduler.tasks.size).toBe(tasks);
+  });
+
+  it.each([
+    ["cannot be read", false],
+    ["is another home's", true],
+  ])("has the task named where the lock cannot go and the record %s", async (_, others) => {
+    const { on, home, name } = await matched();
+    if (others) {
+      const kept = JSON.parse(readFileSync(on.record(home), "utf8"));
+      const from = join(on.at.user.path, "elsewhere");
+      writeFileSync(on.record(home), JSON.stringify({ ...kept, home: from }));
+    } else {
+      writeFileSync(on.record(home), "{ not a record", { mode: 0o600 });
+      rmSync(join(home, "watch-task.xml"));
+    }
+    mkdirSync(join(home, "watch.lock", "full"), { recursive: true });
+
+    const said = await off(on, home);
+
+    expect(said.code).toBe(5);
+    expect(said.err).toContain("watch.lock cannot be removed");
+    expect(said.err).toContain("To remove it yourself:");
+    expect(said.err.split("To remove it yourself:")[1]).toContain(`/Delete /TN ${name} /F`);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(asides(home)).toEqual([]);
+  });
+
+  it.each([
+    ["passes", false],
+    ["does not pass", true],
+  ])("is not said to be gone where it stays, and the home %s", async (_, open) => {
+    const { on, home, name } = await matched();
+    if (open) on.openFile(on.record(home));
+    disk.holds = ".off";
+    const said = await off(on, home).finally(() => {
+      disk.holds = undefined;
+    });
+
+    expect(said.code).toBe(1);
+    expect(said.out).toContain("Sharing is ");
+    const [left] = asides(home);
+    expect(left).toBeDefined();
+    expect(said.out).toContain(`${join(home, left as string)} cannot be removed (EBUSY)`);
+    expect(said.err).not.toContain("is removed now");
+    expect(on.scheduler.tasks.has(name)).toBe(open);
+  });
+
   it("has the task named where it cannot be read and the file is gone", async () => {
     const { on, home, name } = await matched();
     writeFileSync(on.record(home), "{ not a record", { mode: 0o600 });
@@ -1088,7 +1187,7 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(existsSync(file)).toBe(changed);
     const byHand = [`/Delete /TN ${name} /F`, file];
     for (const each of byHand) {
-      if (changed) expect(said.err.split("Also by hand:")[1]).toContain(each);
+      if (changed) expect(said.err.split("To remove it yourself:")[1]).toContain(each);
       else expect(said.err).not.toContain(each);
     }
   });

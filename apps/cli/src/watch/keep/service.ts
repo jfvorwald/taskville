@@ -27,7 +27,7 @@ import {
   presentHomeProblem,
   type RunPowerShell,
 } from "@taskville/engine/src/config/private-files.ts";
-import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
+import { replaceFile, whileHeld } from "@taskville/engine/src/config/replace-file.ts";
 import {
   ownGroup,
   type ParentView,
@@ -137,24 +137,30 @@ export const writeKept = (home: string, kept: Kept): void =>
 
 /**
  * Removes what an `off` set aside and left as it was stopped, unread, and `own`. That of one
- * which is still at work is left to it. A link goes, not its target.
+ * which is still at work is left to it. A link goes, not its target. The answer is why `own` is
+ * still there, or undefined.
  */
-export function clearAside(home: string, own?: string): void {
+export function clearAside(home: string, own?: string): string | undefined {
   let names: string[];
   try {
     names = readdirSync(home);
   } catch {
-    return;
+    return undefined;
   }
+  let stays: string | undefined;
   for (const name of names) {
     const [whole, pid] = ASIDE_FILE.exec(name) ?? [];
     if (whole !== name || (name !== own && ownProcessAlive(Number(pid)))) continue;
+    const remove = () => rmSync(join(home, name), { force: true });
     try {
-      rmSync(join(home, name), { force: true });
-    } catch {
+      if (name === own) whileHeld(remove);
+      else remove();
+    } catch (error) {
       // A folder of that name, or a file that cannot go: it is never read.
+      if (name === own) stays = (error as NodeJS.ErrnoException).code ?? "unknown";
     }
   }
+  return stays;
 }
 
 /**

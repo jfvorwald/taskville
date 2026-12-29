@@ -314,12 +314,26 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   }
 }
 
-/** `busy` is what to say where another holds it for longer than `waitMs`. */
-async function takeKeepLock(home: string, waitMs: number, busy: string): Promise<() => void> {
+/**
+ * `busy` is what to say where another holds it for longer than `waitMs`. `attempt` comes before
+ * each try, and what it throws goes to the caller.
+ */
+async function takeKeepLock(
+  home: string,
+  waitMs: number,
+  busy: string,
+  attempt?: () => void,
+): Promise<() => void> {
+  let ended = false;
+  const before = () => {
+    ended = true;
+    attempt?.();
+    ended = false;
+  };
   try {
-    return await acquireLock(home, { file: KEEP_LOCK_FILE, waitMs });
+    return await acquireLock(home, { file: KEEP_LOCK_FILE, waitMs, attempt: before });
   } catch (error) {
-    if (!(error instanceof CliError)) throw error;
+    if (ended || !(error instanceof CliError)) throw error;
     return fail(busy);
   }
 }
@@ -1092,6 +1106,16 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   // file's owner and mode are checked as it is read.
   const windows = onWindows(io);
   const staged = asideFile();
+  // Nothing is read or removed in another folder that is put in its place while this waits.
+  const at = movement(io, home, context.given);
+  const elsewhere = () =>
+    at.moved()
+      ? `${visible(context.given)} led to another folder while this ran, so nothing more was done there.`
+      : undefined;
+  const refuseElsewhere = () => {
+    const why = elsewhere();
+    if (why !== undefined) fail(`${UNCONFIRMED}\n${why}`, EXIT.auth);
+  };
   if (windows) clearAside(home);
   let kept = windows ? undefined : readKept(home);
   let setAside = false;
@@ -1112,27 +1136,40 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     if (stuck.length === 0) return;
     const what = stuck.map(({ path, code }) => `${path} cannot be removed (${code})`).join(", ");
     // What was read says who is sharing only in a home that passes, looked at anew.
-    const unchecked = failedHome(io, home, true);
+    const unchecked = failedHome(io, home, true) ?? elsewhere();
     // The service is taken away all the same, which ends what it runs. Not by the record of a
     // home that does not pass.
-    const keep = unchecked === undefined ? keptHere(io, home, read()) : undefined;
+    const keep =
+      unchecked === undefined
+        ? (keptHere(io, home, read()) ?? (setAside ? unreadTask(io, home) : undefined))
+        : undefined;
+    // The record goes, and nothing else tells of a task that is left.
+    const left =
+      keep?.plan.task === undefined ? undefined : leftTask(keep, readsTask(io, keep.plan));
     const rest =
-      keep?.ours !== true
+      keep?.ours !== true || left !== undefined
         ? []
-        : isChanged(keep.plan, readsTask(io, keep.plan))
-          ? removal(keep.plan, true).map(visible)
-          : await takeAway(home, keep.plan, io.services, io.checkWindows);
+        : await takeAway(home, keep.plan, io.services, io.checkWindows);
     if (unchecked !== undefined) fail(`${what}. ${unchecked}`, EXIT.auth);
     const on = running !== undefined && stuck.some(({ path }) => path === lock);
     fail(
       `${on ? "Sharing is still on: " : ""}${what}. Make the folder writable and run this again${
         on ? `, or end process ${running?.pid}` : ""
-      }.${rest.length === 0 ? "" : ` Also by hand:\n  ${rest.join("\n  ")}`}`,
+      }.${rest.length === 0 ? "" : ` Also by hand:\n  ${rest.join("\n  ")}`}${left ? ` ${left}` : ""}`,
       windows ? EXIT.auth : EXIT.failure,
     );
   };
   /** What this run set aside, for a home that has passed. */
   const aside = () => (setAside ? readKept(home, staged) : undefined);
+  /** Removes what this run set aside, and says so where it cannot go. */
+  const asideStays = (): boolean => {
+    const code = windows && !at.moved() ? clearAside(home, staged) : undefined;
+    if (code === undefined) return false;
+    io.stdout(
+      `${visible(join(home, staged))} cannot be removed (${code}). It is never read, yet the home may fail its check while it is there: remove it yourself.\n`,
+    );
+    return true;
+  };
   /** Nothing is shared, and what a home that does not pass says is not acted on. */
   const leftToThePerson = (why: string): number => {
     // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
@@ -1145,17 +1182,18 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
         `The task ${own.name} may still be in the Task Scheduler. It shares nothing without its record. This home cannot be trusted, so look at the task yourself before you remove it:\n  ${removal(own, true).map(visible).join("\n  ")}\n`,
       );
     }
+    const stays = asideStays();
     // By the name that the person knows it by. Moving the home away would be for nothing.
-    const said = why.replace(ASIDE_FILE, KEEP_FILE);
+    const said = stays ? why : why.replace(ASIDE_FILE, KEEP_FILE);
     const gone = `${KEEP_FILE} is removed now, so the home need not be moved away for it. \`taskville doctor\` says whether more is wrong.\n`;
     io.stderr(`${said}\n${said === why ? "" : gone}`);
-    return EXIT.ok;
+    return stays ? EXIT.failure : EXIT.ok;
   };
   // Where another account could have put another folder at the path, that lock proves nothing.
   // Looked at anew: an answer from before has not seen the record that was set aside.
   const refuseUntrusted = () => {
     const way = { platform: io.platform, run: io.checkWindows, fresh: true };
-    const untrusted = untrustedWay(home, way);
+    const untrusted = untrustedWay(home, way) ?? elsewhere();
     if (untrusted !== undefined) fail(`${UNCONFIRMED}\n${untrusted}`, EXIT.auth);
   };
   let refusal: string | undefined;
@@ -1165,10 +1203,11 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     refuseUntrusted();
     // Without its lock nothing is shared, whatever else the home holds.
     refusal = failedHome(io, home);
+    refuseElsewhere();
     if (windows && refusal === undefined) kept = aside();
   } finally {
     // Whatever the check said.
-    if (windows) clearAside(home, staged);
+    if (windows && !at.moved()) clearAside(home, staged);
   }
   if (refusal !== undefined) return leftToThePerson(refusal);
 
@@ -1184,12 +1223,14 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
           home,
           KEEP_WAIT_MS,
           "Sharing has stopped and does not come back, but what keeps it may still be installed: run `taskville watch off` again. Another `taskville watch on --keep` or `watch off` is still at work on this home.",
+          refuseElsewhere,
         )
       : undefined;
   try {
     // One written while this waited counts too.
     let written = kept;
     if (release !== undefined) {
+      refuseElsewhere();
       // The first says nothing of what is kept once another took its place, be it unreadable.
       const latest = () =>
         thereIs(join(home, KEEP_FILE)) ? readKept(home) : setAside ? aside() : kept;
@@ -1207,6 +1248,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
       if (setAside) {
         // Judged as the first was: what was found for the home before says nothing of this one.
         const why = failedHome(io, home);
+        refuseElsewhere();
         if (why !== undefined) return leftToThePerson(why);
         written = aside();
         unread = written === undefined;
@@ -1219,6 +1261,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     if (fresh) {
       const deadline = Date.now() + OFF_WAIT_MS;
       while (there() && Date.now() < deadline) await sleep(100);
+      refuseElsewhere();
     }
     const left = fresh && there();
     const now = readRecord(home);
@@ -1229,10 +1272,13 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
         `The \`taskville watch on\` process (number ${record?.pid}) has not ended yet. It sends nothing more, and ends by itself when it runs again.\n`,
       );
     }
-    return keeping ? await takeKept(io, home, written, unread) : EXIT.ok;
+    const code = keeping ? await takeKept(io, home, written, unread) : EXIT.ok;
+    return asideStays() ? EXIT.failure : code;
   } finally {
-    if (windows) clearAside(home, staged);
-    release?.();
+    if (!at.moved()) {
+      if (windows) clearAside(home, staged);
+      release?.();
+    }
   }
 }
 
@@ -1246,10 +1292,8 @@ async function takeKept(
   // The file is looked at only now, after all the waiting.
   const keep = keptHere(io, home, kept);
   if (keep === undefined) {
-    const plan = unread ? planFor(io, home) : undefined;
-    if (plan !== undefined && typeof plan !== "string") {
-      return takeTask(io, home, { kept: undefined, plan, home, ours: false });
-    }
+    const unnamed = unread ? unreadTask(io, home) : undefined;
+    if (unnamed !== undefined) return takeTask(io, home, unnamed);
     if (kept === undefined) return EXIT.ok;
     // The yes is taken back; no file is touched that could not be told to be ours.
     const why = planFor(io, home, kept) as string;
@@ -1306,37 +1350,44 @@ const isChanged = (plan: Plan, task: ReturnType<typeof readTask>): boolean =>
   plan.task !== undefined && task !== undefined && task !== "none" && !isWritten(task, plan.task);
 
 /**
+ * What is said of a task that is left where it is, empty where nothing of it is there; undefined
+ * for this home's own as it was written, which is to be taken away.
+ */
+function leftTask(
+  { kept, plan, home: named }: KeptHere,
+  task: ReturnType<typeof readTask>,
+): string | undefined {
+  const why =
+    kept === undefined
+      ? "Nothing is kept for this home, yet something of its name is there; see that it is yours."
+      : kept.home !== named
+        ? `The task ${plan.name} is left alone: it was written for ${visible(kept.home)}, which this home was moved or copied from.`
+        : isChanged(plan, task)
+          ? `The task ${plan.name} is left alone: it is not what \`--keep\` wrote for this home.`
+          : undefined;
+  if (why === undefined) return undefined;
+  // Where that cannot be told, it may be there.
+  const commands = removal(plan, task !== "none").map(visible);
+  return commands.length === 0 ? "" : `${why} To remove it yourself:\n  ${commands.join("\n  ")}`;
+}
+
+/** Of a record that cannot be read, there may still be a task of this home's own name. */
+function unreadTask(io: WatchIo, home: string): KeptHere | undefined {
+  const plan = planFor(io, home);
+  return typeof plan === "string" ? undefined : { kept: undefined, plan, home, ours: false };
+}
+
+/**
  * `takeKept` on Windows, where the task is what brings it back: only the task that the record says
  * was written is removed, and every other of this name is left and named.
  */
-async function takeTask(
-  io: WatchIo,
-  home: string,
-  { kept, plan, home: named }: NonNullable<ReturnType<typeof keptHere>>,
-): Promise<number> {
+async function takeTask(io: WatchIo, home: string, keep: KeptHere): Promise<number> {
+  const { plan } = keep;
   const task = readTask(plan.name, io.checkWindows);
-  // Where that cannot be told, it may be there.
-  const commands = removal(plan, task !== "none")
-    .map(visible)
-    .join("\n  ");
-  const leftAlone = (why: string) => {
-    if (commands !== "") io.stdout(`${why} To remove it yourself:\n  ${commands}\n`);
+  const left = leftTask(keep, task);
+  if (left !== undefined) {
+    if (left !== "") io.stdout(`${left}\n`);
     return EXIT.ok;
-  };
-  if (kept === undefined) {
-    return leftAlone(
-      "Nothing is kept for this home, yet something of its name is there; see that it is yours.",
-    );
-  }
-  if (kept.home !== named) {
-    return leftAlone(
-      `The task ${plan.name} is left alone: it was written for ${visible(kept.home)}, which this home was moved or copied from.`,
-    );
-  }
-  if (isChanged(plan, task)) {
-    return leftAlone(
-      `The task ${plan.name} is left alone: it is not what \`--keep\` wrote for this home.`,
-    );
   }
   const had = [
     ...(task === "none" ? [] : [`the task ${plan.name}`]),
@@ -1370,6 +1421,8 @@ function keptHere(io: WatchIo, home: string, kept: Kept | undefined) {
   const unchanged = plan.task !== undefined || fileState(plan) !== "other";
   return { kept, plan, home: named, ours: kept?.home === named && unchanged };
 }
+
+type KeptHere = NonNullable<ReturnType<typeof keptHere>>;
 
 /** On Windows a recorded path that leads off this computer's drives is not looked along. */
 function sameFolder(io: Io, recorded: string, home: string): boolean {

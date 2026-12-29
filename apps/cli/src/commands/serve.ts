@@ -267,10 +267,17 @@ async function reclaimStale(
 export async function acquireLock(
   home: string,
   // `file`: another lock of the same kind, `watch.lock` (M12.05).
-  deps: { pidAlive?: (pid: number) => boolean; waitMs?: number; file?: string } = {},
+  // `attempt` comes before each try, and what it throws ends the wait.
+  deps: {
+    pidAlive?: (pid: number) => boolean;
+    waitMs?: number;
+    file?: string;
+    attempt?: () => void;
+  } = {},
 ): Promise<() => void> {
   const alive = deps.pidAlive ?? pidAlive;
   const path = join(home, deps.file ?? LOCK_FILE);
+  deps.attempt?.();
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
@@ -326,6 +333,7 @@ export async function acquireLock(
       throw new CliError(EXIT.failure, `Another taskville start holds ${path}; try again shortly.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
+    deps.attempt?.();
   }
 }
 
