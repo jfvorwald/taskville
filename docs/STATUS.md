@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main has M11 but for one late find (#778), the local half of M12, and the desktop app on Linux and macOS with its screen that connects a project (M13.04, M13.05). The engine, the command line and the hooks run on Windows (M13.02, M13.03). **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
+**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main has all of M11, the local half of M12, and the desktop app on Linux and macOS with its screen that connects a project (M13.04, M13.05). The engine, the command line and the hooks run on Windows (M13.02, M13.03). **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
 
 ## M11 decisions and evidence
 
@@ -93,6 +93,8 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#777](https://github.com/jfvorwald/taskville/pull/777) merged [M13.10](tasks/M13.10.md) at 6610edbe: every command sends the token only to the engine that this home records, once that engine has proven itself, on the same connection and past no proxy (decision #612). An engine from an older Taskville has to be started anew once; the command says so.
 
+[#781](https://github.com/jfvorwald/taskville/pull/781) merged [M11.54](tasks/M11.54.md) at 7b77f4d3: the page says so when a connected engine no longer answers. A real engine that hung was noticed after 42 s and was back 0.3 s after it went on; before, the page showed the old city as if it were live. A computer that slept was not tried.
+
 @@MERGED@@Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
@@ -101,7 +103,6 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 | `m13/tray` ([#716](https://github.com/jfvorwald/taskville/issues/716)) | The small window, the tray, notifications and opening at login | The four points of its review |
 | `m13/builds` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | Unsigned test builds that start without Node or a checkout. On GitHub's Ubuntu and Mac the built app started, paired, showed the city and sent a Deny. Nothing is published | The points of its two reviews; Windows |
 | `m13/app-windows` ([#717](https://github.com/jfvorwald/taskville/issues/717)) | The app on Windows, tested on GitHub's Windows machine | Being built |
-| `m11/hung-engine` ([#778](https://github.com/jfvorwald/taskville/issues/778), #781) | The page says when a connected engine no longer answers: a real one that hung was noticed after 42 s | GitHub's checks |
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows; [#773](https://github.com/jfvorwald/taskville/issues/773), access lists on a Mac, to be done before any release; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 

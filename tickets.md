@@ -59,7 +59,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.51 | [Each browser test file has its own storage](https://github.com/jfvorwald/taskville/issues/752) | done | lead | none | 86d670dd | 30 of 30 runs of the group that had failed 11 of 30, and all GitHub checks. Merged #753 at 46dd7318 |
 | M11.52 | [A line reads against any wall and ground](https://github.com/jfvorwald/taskville/issues/757) | done | lead | M11.50 | 97f0c8b0 | All eight GitHub checks; the worst case is 3.07 to 1. Merged #758 at 4c26b7ed |
 | M11.53 | [The camera's test waits for the camera](https://github.com/jfvorwald/taskville/issues/771) | done | lead | none | 81bb866e | Its old form fails here with the numbers of GitHub's failure once frames are slow. Merged #772 at 2929af1b |
-| M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | open | builder | none | 0122e6ec | A real engine that hangs is noticed after 42 s. #781 |
+| M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | done | builder | none | 0122e6ec | All ten GitHub checks. A real engine that hangs is noticed after 42 s; before, not in 62 s. Merged #781 at 7b77f4d3 |
 
 ## Watch-only live view, local half (M12)
 
