@@ -258,7 +258,11 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   ambiguity, excluding the endpoint. Neither can establish a match
   after closure, save for a request with `restartedAt`: closed by inference, it
   records when in `unheldEndedAt` (the closing event's own time), and a delayed
-  notice of the same known prompt that occurred before then folds into it.
+  notice of the same known prompt that occurred before then folds into it. For a
+  request with `restartedAt` the known prompt is the one its own hook named,
+  never one taken from a folded notice. The notices folded into it end with it,
+  however it ends, and one that joins after it ended is recorded as ended, so
+  splitting it out again never reopens a wait.
 - A request closes as `answered_elsewhere` when the next event from the same
   session arrives (`tool_call.finished`, `session.turn_ended`,
   `session.turn_failed`, `session.prompt_submitted`, `session.ended`) and the

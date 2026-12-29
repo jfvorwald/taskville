@@ -282,6 +282,7 @@ const cardEl = () => document.querySelector<HTMLElement>('[data-testid="action-c
 const inputEl = () => document.querySelector<HTMLElement>('[data-testid="action-card-input"]');
 const cardText = () => cardEl()?.textContent ?? "";
 const stateOf = () => cardEl()?.getAttribute("data-state");
+const statusOf = () => cardEl()?.querySelector('[role="status"]')?.textContent;
 
 /** The card is up and its exact input has loaded (Allow is enabled or only masks hold it). */
 async function loaded() {
@@ -951,22 +952,36 @@ describe("ActionCard: states", () => {
     await vi.waitFor(() => expect(cardText()).toContain(UNKNOWN));
   });
 
-  it("expired by an event: says expired and disables every button", async () => {
+  it("expired by an event: says it is no longer open and disables every button", async () => {
     const { store } = await mount();
     await loaded();
     closeRequest(store, "req-1", "expired");
     await vi.waitFor(() => expect(stateOf()).toBe("expired"));
-    expect(cardText()).toMatch(/expired/i);
+    expect(statusOf()).toBe("This request is no longer open.");
     await expectEnded();
   });
 
-  it("a recorded `expired` outranks everything: says expired, disables every button", async () => {
+  // The record does not say why it expired: a late report, the computer restarted, or an engine
+  // start of an earlier version. None of them leaves a terminal known to be waiting (M11.58).
+  it.each([
+    ["as it opened", {}],
+    ["after a restart of the computer", { answerable: false, restartedAt: "2026-10-31T10:00:00Z" }],
+    ["after its hold had ended", { answerable: false, holdEndedAt: "2026-10-31T10:00:00Z" }],
+  ])("opened on an expired request, %s: claims no more than that", async (_, over) => {
+    const store = makeStore({ requests: { "req-1": request({ ...over, state: "expired" }) } });
+    await mount({ store });
+    await vi.waitFor(() => expect(stateOf()).toBe("expired"));
+    expect(statusOf()).toBe("This request is no longer open.");
+    expect(cardText()).not.toMatch(/terminal|bridge/i);
+  });
+
+  it("a recorded `expired` outranks everything: no longer open, disables every button", async () => {
     const engine = createEngine();
     engine.input = () => errorResponse(410, "request_expired");
     const store = makeStore({ requests: { "req-1": request({ state: "expired" }) } });
     await mount({ engine, store });
     await vi.waitFor(() => expect(stateOf()).toBe("expired"));
-    expect(cardText()).toMatch(/expired/i);
+    expect(statusOf()).toBe("This request is no longer open.");
     await expectEnded();
   });
 

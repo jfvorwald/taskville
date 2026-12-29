@@ -157,7 +157,9 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   sent: "Sent, unconfirmed. Waiting for the agent to report back.",
   // Also what a turn that ended without a recorded answer leaves (#590).
   answered_elsewhere: "Answered in the terminal, or its turn ended.",
-  expired: "This request expired. The bridge no longer holds it; answer it in the terminal.",
+  // The record does not say why: a late report, the computer restarted, or a start of an earlier
+  // engine. So no session is said to be waiting (M11.58).
+  expired: "This request is no longer open.",
   closed: "This request is no longer open.",
 };
 

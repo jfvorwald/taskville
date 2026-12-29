@@ -222,7 +222,7 @@ function mergeOpenedRequest(
         namedObservation === undefined
           ? bridgeOpenedAt
           : earlierTimestamp(bridgeOpenedAt, namedObservation.openedAt),
-      requests: [...(leadNotices?.requests ?? []), alias],
+      requests: [...(leadNotices?.requests ?? []), overWith(alias, canonical)],
     };
   } else if (leadNotices !== undefined && useEarliestWait) {
     leadNotices = {
@@ -270,6 +270,22 @@ function mergeOpenedRequest(
     return { ...state, requests, bridgeAliases };
   }
   return { ...state, requests };
+}
+
+/**
+ * A notice that joins a kept wait which is over is over with it (M11.58), so that taking the two
+ * apart later cannot bring back a wait of the lead's.
+ */
+function overWith(notice: PendingRequest, wait: PendingRequest): PendingRequest {
+  const { state, restartedAt, resolvedAt, unheldEndedAt } = wait;
+  if (restartedAt === undefined || state === "open") return notice;
+  return {
+    ...notice,
+    state,
+    restartedAt,
+    ...(resolvedAt === undefined ? {} : { resolvedAt }),
+    ...(unheldEndedAt === undefined ? {} : { unheldEndedAt }),
+  };
 }
 
 function permissionCorrelation(
@@ -401,8 +417,12 @@ function compatibleBridge(
     return false;
 
   const folded = bridge.mergedBridgeRequestIds !== undefined;
+  // Kept over a restart (M11.58), it goes only by the prompt its hook named: one taken from a
+  // notice folded into it says nothing of a later notice.
   const promptId =
-    sameAgent && !folded && bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
+    sameAgent && !folded && bridge.state === "open" && bridge.restartedAt === undefined
+      ? promptIdForMerge(bridge)
+      : hold.promptId;
   if (promptsConflict(promptId, notice.noticePromptId)) return false;
   // A kept request is a guess (M11.58). A notice joins it only where both name the same prompt:
   // otherwise it is a wait of its own, and a certain one.
@@ -802,7 +822,11 @@ function close(
   const resolvedAt = event.type === "request.resolved" ? closedAt : undefined;
   const withClosedNotices = closeLeadNotices(
     request,
-    (notice) => notice.id === requestId || notice.mergedRequestIds.includes(requestId),
+    // However a kept wait ends, the notices folded into it end with it (M11.58).
+    (notice) =>
+      request.restartedAt !== undefined ||
+      notice.id === requestId ||
+      notice.mergedRequestIds.includes(requestId),
     to,
     resolvedAt,
   );

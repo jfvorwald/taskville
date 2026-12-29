@@ -324,3 +324,111 @@ describe("a notice delayed past the end of a kept request", () => {
     expect(state.requests[NOTICE]).toMatchObject({ state: "open" });
   });
 });
+
+/** The notice under its own ID, raised at `at` seconds past ten. */
+const noticeAt = (emit: Emit, id: string, promptId: string, at: string) => {
+  const requestId = `claude-code:request:${id}`;
+  const event = emit(
+    "request.opened",
+    { requestId, kind: "permission" },
+    { ...LEAD, occurredAt: `2026-10-30T10:00:${at}Z` },
+  );
+  return prompted({ ...event, sourceEventId: `${id}:request.opened` }, promptId);
+};
+
+const openIds = (state: RequestsState) =>
+  Object.values(state.requests)
+    .filter((request) => request.state === "open")
+    .map((request) => request.id)
+    .sort();
+
+describe("the prompt of a kept request is the one its hook named", () => {
+  // The hook named no prompt. The one the record goes by came from a notice folded into it.
+  it.each([
+    ["the hold came first", ["hold", "notice"]],
+    ["the notice came first", ["notice", "hold"]],
+  ])("takes no later notice by a folded one's prompt, where %s", (_, order) => {
+    const emit = eventStream();
+    const events = order.map((which) =>
+      which === "hold" ? opened(emit, "r1") : notice(emit, "p1"),
+    );
+    const before = run(events);
+    expect(openIds(before)).toEqual(["r1"]);
+    const kept = run([restart(emit, "r1")], before);
+    const later = run([noticeAt(emit, "n2", "p1", "30")], kept);
+    expect(openIds(later)).toEqual(["claude-code:request:n2", "r1"]);
+    expect(later.requests.r1?.mergedRequestIds).toEqual([NOTICE]);
+    expect(later.requests["claude-code:request:n2"]?.restartedAt).toBeUndefined();
+  });
+
+  it("still takes one where no restart came between", () => {
+    const emit = eventStream();
+    const state = run([opened(emit, "r1"), notice(emit, "p1"), noticeAt(emit, "n2", "p1", "30")]);
+    expect(openIds(state)).toEqual(["r1"]);
+    expect(state.requests.r1?.mergedRequestIds).toHaveLength(2);
+  });
+});
+
+describe("a notice of a wait that is over, taken apart again", () => {
+  /** A teammate's wait that began before the notice, so that the notice may be its own. */
+  const teammate = (emit: Emit) =>
+    prompted(opened(emit, "r2", { ...HELPER, occurredAt: "2026-10-30T10:00:01.200Z" }), "p1");
+
+  /** Asked, restarted and gone on from; the notice raised before the end arrives after it. */
+  const overAlready = (emit: Emit) => [
+    prompted(opened(emit, "r1"), "p1"),
+    restart(emit, "r1"),
+    wentOn(emit, "tool_call.started", { occurredAt: "2026-10-30T10:00:09Z" }),
+  ];
+
+  it("keeps the lead's wait over where the teammate's arrives after the notice", () => {
+    const emit = eventStream();
+    const joined = run([...overAlready(emit), noticeAt(emit, "n1", "p1", "04")]);
+    expect(joined.requests.r1?.mergedRequestIds).toEqual([NOTICE]);
+    const apart = run([teammate(emit)], joined);
+    expect(openIds(apart)).toEqual(["r2"]);
+    expect(apart.requests[NOTICE]).toMatchObject({ state: "answered_elsewhere" });
+    expect(apart.requests[NOTICE]?.restartedAt).toBeDefined();
+    expect(apart.requests[NOTICE]?.resolvedAt).toBeUndefined();
+  });
+
+  // Ambiguous between the two as it arrives, the notice is never folded: the rule as it was.
+  it("leaves the notice by itself where the teammate's arrives first", () => {
+    const emit = eventStream();
+    const events = overAlready(emit);
+    const state = run([...events, teammate(emit), noticeAt(emit, "n1", "p1", "04")]);
+    expect(state.requests.r1).toMatchObject({ state: "answered_elsewhere", mergedRequestIds: [] });
+    expect(openIds(state)).toEqual([NOTICE, "r2"]);
+  });
+
+  // Folded while the request was kept and open, it ends however the request then ends.
+  it.each([
+    [
+      "the computer was restarted",
+      (emit: Emit) => emit("request.expired", { requestId: "r1" }, { sourceId: ENGINE }),
+      "expired",
+    ],
+    [
+      "its answer was recorded",
+      (emit: Emit) =>
+        emit(
+          "request.resolved",
+          { requestId: "r1", resolution: "answered_elsewhere" },
+          { ...LEAD, sourceId: BRIDGE },
+        ),
+      "answered_elsewhere",
+    ],
+    ["the agent went on", (emit: Emit) => wentOn(emit, "tool_call.started"), "answered_elsewhere"],
+  ])("keeps it over where %s", (_, end, to) => {
+    const emit = eventStream();
+    const kept = run([
+      prompted(opened(emit, "r1"), "p1"),
+      noticeAt(emit, "n1", "p1", "04"),
+      restart(emit, "r1"),
+    ]);
+    const over = run([end(emit)], kept);
+    const apart = run([teammate(emit)], over);
+    expect(openIds(apart)).toEqual(["r2"]);
+    expect(apart.requests[NOTICE]).toMatchObject({ state: to });
+  });
+});
