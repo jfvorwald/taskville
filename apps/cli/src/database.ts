@@ -90,7 +90,9 @@ export function openingDatabase<T>(
   try {
     return open();
   } catch (error) {
-    const { message, code, name } = error as Error & { code?: string };
+    const { code, name, message: said } = error as Error & { code?: string };
+    // It can name a table, which a damaged file may call anything.
+    const message = visible(said);
     // The whole start of the engine's sentence: another refusal names a path, which may hold any words.
     const version =
       name === "StorageError"
@@ -102,7 +104,7 @@ export function openingDatabase<T>(
     if (isDamage(error)) throw refuse(sentences(damaged(home, file, kind), message));
     if (code === "ERR_SQLITE_ERROR") throw refuse(`${visible(file)}: ${message}`);
     // What the engine refuses by its own rules names the file already.
-    if (name === "StorageError") throw refuse(visible(message));
+    if (name === "StorageError") throw refuse(message);
     throw error;
   }
 }

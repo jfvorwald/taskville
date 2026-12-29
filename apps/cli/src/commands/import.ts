@@ -398,7 +398,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       const at = flagRoot ?? io.cwd;
       // One that was named, or may be a repository: any folder a command is typed in could be the
       // home.
-      const folder = flagRoot ?? (kind === "git" ? marked(io.cwd) : undefined);
+      const folder = flagRoot ?? (kind === "git" ? marked(real(io.cwd)) : undefined);
       // The named project has no root at all, and another has this folder.
       if (flagProject !== undefined && locate(projects, at).best !== undefined) {
         throw new CliError(EXIT.failure, await otherRoot(asked, projects, flagProject, at, folder));

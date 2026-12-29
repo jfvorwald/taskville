@@ -277,6 +277,20 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("names a schema that cannot be read on one line, whatever a table is called", async () => {
+  const raw = new DatabaseSync(db, { defensive: false } as never);
+  raw.exec("PRAGMA writable_schema = ON");
+  raw
+    .prepare("UPDATE sqlite_schema SET name = ?, sql = 'no sql' WHERE name = 'otlp_seen'")
+    .run("odd\n  taskville unpair");
+  raw.close();
+  const { code, stderr } = await start();
+  expect(code).toBe(1);
+  expect(stderr).toContain(`${db} is damaged`);
+  expect(stderr).toContain("odd\ufffd  taskville unpair");
+  expect(stderr.trimEnd().split("\n")).toHaveLength(1);
+});
+
 interface Check {
   id: string;
   status: string;
@@ -378,7 +392,14 @@ describe("a running engine that cannot read its database", () => {
       fix: "stop that engine (Ctrl-C where it runs), then taskville start, which says what to do",
     });
     expect(checks.project.fix).toBe(checks.engine.fix);
+    // Named by hand, it has to be named again, or another home's engine is what starts.
+    const named = JSON.parse((await run(["doctor", "--json", "--home", home])).stdout) as Check[];
+    expect(named.find((c) => c.id === "engine")?.fix).toContain(
+      "then taskville start with the same --home, which says",
+    );
     await engine.stop();
+    const none = JSON.parse((await run(["doctor", "--json", "--home", home])).stdout) as Check[];
+    expect(none.find((c) => c.id === "project")?.fix).not.toBe("taskville start");
     const result = await start();
     expect(result.stderr).toContain(`${db} is damaged`);
   });

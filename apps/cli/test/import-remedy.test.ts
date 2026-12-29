@@ -302,6 +302,16 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(imported).toContain("Import done");
   });
 
+  it("takes a link into a repository for that too where the command is typed in it", async () => {
+    const top = repository("typed-in");
+    mkdirSync(join(top, "inside"));
+    const link = join(dir.path, "typed-in-link");
+    symlinkSync(join(top, "inside"), link);
+    const refused = await run(["import", "git"], link);
+    expect(commands(refused.stderr)[0]).toContain(`--root ${top}`);
+    expect(await follow(refused.stderr)).toHaveLength(2);
+  });
+
   it("offers no import for a folder with no `.git` at it or above", async () => {
     const plain = join(dir.path, "no-repository");
     mkdirSync(plain);

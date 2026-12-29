@@ -71,7 +71,8 @@ class HealthProbe extends EngineClient {
   }
 }
 
-function realProbes(context: Context): DoctorProbes {
+/** `start` is how this home's engine is started. */
+function realProbes(context: Context, start: string): DoctorProbes {
   return {
     nodeVersion: process.versions.node,
     webClientBuilt: () => resolveWebDir(context.io.env).dir !== undefined,
@@ -91,7 +92,7 @@ function realProbes(context: Context): DoctorProbes {
           const file = discoverUrl(io, home) === url ? ` (${oneLine(homePaths(home).db)})` : "";
           return {
             why: `the engine at ${url} cannot read its database${file}`,
-            fix: "stop that engine (Ctrl-C where it runs), then taskville start, which says what to do",
+            fix: `stop that engine (Ctrl-C where it runs), then ${start}, which says what to do`,
           };
         }
         // An engine that could not answer well is no answer; else, why nothing was sent.
@@ -357,7 +358,9 @@ async function checkProject(io: Io, probes: DoctorProbes, fix: string): Promise<
 /** `taskville doctor`: one line per check, with the command that fixes a failing one (M7.10). */
 export async function doctor(io: Io, args: string[]): Promise<number> {
   const { values, context } = parseCommand(io, args, {}, USAGE);
-  const probes: DoctorProbes = { ...realProbes(context), ...io.doctor };
+  // Without the option another home's engine would start.
+  const start = `taskville start${values.home === undefined ? "" : " with the same --home"}`;
+  const probes: DoctorProbes = { ...realProbes(context, start), ...io.doctor };
   const checks: Check[] = [checkNode(probes.nodeVersion)];
 
   checks.push(
@@ -401,7 +404,7 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
         : trouble === undefined
           ? undefined
           : visible(trouble.fix);
-    checks.push(fail("engine", visible(why), fix ?? "taskville start"));
+    checks.push(fail("engine", visible(why), fix ?? start));
   }
 
   checks.push(checkHooks(io, context.home, engineUrl ?? context.url));
@@ -418,7 +421,7 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
           ),
   );
   const engineFix = checks.find((c) => c.id === "engine")?.fix;
-  checks.push(await checkProject(io, probes, engineFix ?? "taskville start"));
+  checks.push(await checkProject(io, probes, engineFix ?? start));
 
   if (context.json) {
     io.stdout(`${JSON.stringify(checks, null, 2)}\n`);
