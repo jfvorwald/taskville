@@ -12,7 +12,7 @@ The address has to begin with `https://`. A relay on your own computer works onl
 
 ## Before it writes
 
-It shows the whole of each file it will write and each command it will run. Then it asks. Without your yes it writes nothing.
+It shows the whole of each file it will write and each command it will run. Then it asks. Without your yes it writes none of them. To show what would be sent it makes one file in your Taskville home, if it is not there yet: a random secret that hides project IDs. That file stays and is never sent.
 
 On Linux it writes a systemd user service. On macOS it writes a launch agent. Both belong to your account. No root is needed. Neither file holds your key.
 

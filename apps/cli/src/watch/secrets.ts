@@ -2,13 +2,11 @@
 // engine writes its tokens. The publisher reads them itself, so no caller has to pass one in an
 // argument, an environment or a message. No error here says what a file holds.
 
-import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
   fstatSync,
   linkSync,
-  lstatSync,
   openSync,
   readFileSync,
   rmSync,
@@ -177,27 +175,6 @@ export function readRigKey(home: string, to: RelayAddress, platform?: string): s
     );
   }
   return stored.line;
-}
-
-/**
- * The home's ID secret, or where it has none one held in memory until `save`: a preview that may
- * be declined leaves nothing behind.
- */
-export function heldIdSecret(home: string): { secret: Buffer; save: () => void } {
-  const path = join(home, ID_SECRET_FILE);
-  if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
-    return { secret: idSecret(home), save: () => {} };
-  }
-  const made = randomBytes(32);
-  const save = () => {
-    try {
-      writeFileSync(path, `${made.toString("base64url")}\n`, { mode: 0o600, flag: "wx" });
-    } catch (error) {
-      // Another one made it meanwhile.
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-  };
-  return { secret: made, save };
 }
 
 /** At least 32 random bytes, made the first time it is asked for. */

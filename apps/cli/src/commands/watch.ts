@@ -50,7 +50,6 @@ import {
 } from "../watch/publisher.ts";
 import type { RelayTrust } from "../watch/relay.ts";
 import {
-  heldIdSecret,
   keyOfAnotherRelay,
   passInTheClear,
   RIG_KEY_FILE,
@@ -298,12 +297,11 @@ async function consent(
   keep: Keeping | undefined,
 ): Promise<void> {
   const names = readNames(home);
-  const held = heldIdSecret(home);
-  const shown = await preview({ home, relay, names, signal: io.signal, secret: held.secret });
+  const shown = await preview({ home, relay, names, signal: io.signal });
   show(io, relay, shown, names, await projects(io, home));
   if (keep !== undefined) showKeep(io, home, relay, keep);
   io.signal?.throwIfAborted();
-  if (yes) return held.save();
+  if (yes) return;
   // Not asked where what it is about went elsewhere, unread.
   if (io.confirm === undefined || io.stdoutIsTTY !== true) {
     fail("not a terminal, so nothing was sent; review what is above and rerun with --yes");
@@ -317,7 +315,6 @@ async function consent(
   );
   io.signal?.throwIfAborted();
   if (!agreed) fail("not confirmed; nothing was sent");
-  held.save();
 }
 
 /** What the others will see, project by project, and the bytes themselves. */

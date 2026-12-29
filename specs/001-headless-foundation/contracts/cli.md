@@ -205,9 +205,13 @@ that helps. The rule covers these files and folders, not every file that the ent
 `--keep` is not ready on Windows: it says so in one sentence and writes nothing.
 
 `watch on --keep` shows what `watch on` shows, then each file it will write, whole, with its mode,
-and each command it will then run, and asks. Without a yes it writes nothing and runs nothing that
-changes anything (it asks the service manager whether it answers, and `loginctl` about lingering);
-`--yes` shows all of it and goes on. The files are `<home>/watch-keep.json` (mode 0600: the home,
+and each command it will then run, and asks. Without a yes it writes neither of those files and runs
+nothing that changes anything (it asks the service manager whether it answers, and `loginctl` about
+lingering); `--yes` shows all of it and goes on. One other file is made before the question, as for
+`watch on`: `<home>/watch-id-secret` (32 random bytes, mode 0600, never sent), in a home that has
+none, as the bytes shown need it. It stays after a no.
+
+The files are `<home>/watch-keep.json` (mode 0600: the home,
 the relay, the system's file, and the Node and the Taskville that run now) and one of these, always
 for the user's own account and with no raised rights:
 
@@ -231,8 +235,7 @@ any other file of that name is named and left, and nothing is changed. That is l
 question and again before writing. Where a command fails or the service does not share within 15 s,
 what this attempt did is taken back: all of it where nothing was kept before, and otherwise the
 earlier record and file are put back and what was started is stopped. It is not written beside a
-file that an earlier `--keep` wrote elsewhere: `watch off` comes first. The ID secret
-(`watch-id-secret`) of a home that has none is made only after the yes.
+file that an earlier `--keep` wrote elsewhere: `watch off` comes first.
 
 One `--keep` at a time writes: `<home>/watch-keep.lock` is held from the yes until the service
 shares, and by `watch off` while it takes away. A second `--keep` changes nothing and says so.

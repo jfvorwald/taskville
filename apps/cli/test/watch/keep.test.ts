@@ -622,18 +622,14 @@ describe("watch on --keep", { timeout: 60_000 }, () => {
     expect(at.unitNames()).toEqual([]);
   });
 
-  it("leaves no secret behind where the answer is no", async () => {
+  it("makes one file of its own without a yes: the ID secret, which the preview needs", async () => {
     const at = await rig();
-    const secret = join(at.engine.home, "watch-id-secret");
-    const no = at.keep({ confirm: async () => false });
-    expect(await no.done).toBe(1);
-    expect(there(secret)).toBe(false);
-    // And what was shown is what is sent, where the answer is yes.
-    const yes = at.keep({ confirm: async () => true });
-    expect(await yes.done).toBe(0);
-    await vi.waitFor(() => expect(at.relay.states().length).toBeGreaterThan(0), WAIT);
-    expect(yes.said.out.split("\n")).toContain(at.relay.states()[0]);
-    expect(statSync(secret).mode & 0o777).toBe(0o600);
+    const before = readdirSync(at.engine.home);
+    expect(await at.keep({ confirm: async () => false }).done).toBe(1);
+    const made = readdirSync(at.engine.home).filter((name) => !before.includes(name));
+    expect(made.filter((name) => name.startsWith("watch"))).toEqual(["watch-id-secret"]);
+    expect(statSync(join(at.engine.home, "watch-id-secret")).mode & 0o777).toBe(0o600);
+    at.nothingWritten();
   });
 
   it("says in one sentence that it is not ready on Windows", async () => {
