@@ -195,28 +195,28 @@ describe("when the relay does not take it", () => {
   });
 });
 
-// M12.08 (#733): a relay elsewhere gets a change at most every 2 seconds, on marks 2 seconds
+// M12.08 (#733): a relay elsewhere gets a change at most every 4 seconds, on marks 4 seconds
 // apart, so that the time of a send says no more about when something happened.
 describe("to a relay elsewhere", () => {
-  const far = (answers: (Answer | undefined)[] = []) => sending(answers, 2_000);
+  const far = (answers: (Answer | undefined)[] = []) => sending(answers, 4_000);
 
-  it("sends a change at most every 2 seconds, on the marks, and the newest state wins", async () => {
+  it("sends a change at most every 4 seconds, on the marks, and the newest state wins", async () => {
     const run = far();
-    for (let i = 0; i < 1_000; i++) {
+    for (let i = 0; i < 2_000; i++) {
       run.state.body = `state ${i}`;
       await pass(10);
     }
-    expect(run.times()).toEqual([2_000, 4_000, 6_000, 8_000, 10_000]);
-    expect(run.sends.at(-1)?.body).toBe("state 999");
+    expect(run.times()).toEqual([4_000, 8_000, 12_000, 16_000, 20_000]);
+    expect(run.sends.at(-1)?.body).toBe("state 1999");
   });
 
   it("sends a change at the next mark, whenever it happened", async () => {
     const run = far();
-    await pass(4_000);
+    await pass(8_000);
     for (const [at, expected] of [
-      [4_001, 6_000],
-      [6_900, 8_000],
-      [9_999, 10_000],
+      [8_001, 12_000],
+      [13_900, 16_000],
+      [19_999, 20_000],
     ]) {
       await pass((at as number) - Date.now());
       run.state.body = `changed at ${at}`;
@@ -229,30 +229,30 @@ describe("to a relay elsewhere", () => {
 
   it("repeats unchanged bytes after 15 seconds, as to any relay", async () => {
     const run = far();
-    await pass(47_000);
-    expect(run.times()).toEqual([2_000, 17_000, 32_000, 47_000]);
+    await pass(49_000);
+    expect(run.times()).toEqual([4_000, 19_000, 34_000, 49_000]);
   });
 
-  it("keeps 2 seconds between a repeat and a change that follows it", async () => {
+  it("keeps 4 seconds between a repeat and a change that follows it", async () => {
     const run = far();
-    await pass(17_000);
+    await pass(19_000);
     run.state.body = "two";
-    await pass(2_999);
-    expect(run.times()).toEqual([2_000, 17_000]);
+    await pass(4_999);
+    expect(run.times()).toEqual([4_000, 19_000]);
     await pass(1);
-    expect(run.times()).toEqual([2_000, 17_000, 20_000]);
+    expect(run.times()).toEqual([4_000, 19_000, 24_000]);
   });
 
   it("tries again no more often than that", async () => {
     const run = far([failed, failed, failed]);
-    await pass(16_000);
-    expect(run.times()).toEqual([2_000, 4_000, 8_000, 14_000]);
+    await pass(22_000);
+    expect(run.times()).toEqual([4_000, 8_000, 12_000, 20_000]);
   });
 
   it("waits as told at 429, then for the next mark", async () => {
     const run = far([{ status: 429, retryAfter: "5" }]);
-    await pass(10_000);
-    expect(run.times()).toEqual([2_000, 8_000]);
+    await pass(14_000);
+    expect(run.times()).toEqual([4_000, 12_000]);
   });
 });
 

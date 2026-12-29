@@ -236,14 +236,17 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
     return { engine, relay, key: rigsKey, publish };
   }
 
-  it("sends a change at most every 2 seconds, and only what may be sent", async () => {
+  it("sends a change at most every 4 seconds, and only what may be sent", async () => {
     const run = await rig();
     const publisher = run.publish();
-    await vi.waitFor(() => expect(run.relay.states().length).toBeGreaterThanOrEqual(4), WAIT);
+    await vi.waitFor(() => expect(run.relay.states().length).toBeGreaterThanOrEqual(3), {
+      ...WAIT,
+      timeout: 30_000,
+    });
     const puts = run.relay.received.filter((r) => r.method === "PUT");
     const apart = puts.slice(1).map((r, i) => r.at - (puts[i] as { at: number }).at);
     // By the server's clock, which a slow handshake moves a little.
-    for (const ms of apart) expect(ms).toBeGreaterThan(1_600);
+    for (const ms of apart) expect(ms).toBeGreaterThan(3_600);
     expect(new Set(run.relay.states()).size).toBe(puts.length);
     for (const body of run.relay.states()) {
       expect(watchStateSchema.parse(JSON.parse(body))).toEqual(JSON.parse(body));

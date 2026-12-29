@@ -2,12 +2,12 @@
 // state winning, and every 15 seconds (M12.03). Everything happens on a fixed quarter-second
 // grid, so the time of a send does not say when exactly something happened on the rig, and a
 // change that sends nothing moves no other send. To a relay elsewhere a change goes at most every
-// 2 seconds, on marks that far apart (M12.08): a rig that is busy all day then stays within what
-// a hosted relay can take.
+// 4 seconds, on marks that far apart (M12.08): a hosted relay's daily allowance is shared by every
+// site of the account, and at this pace four rigs that never pause stay within it.
 
 export const TICK_MS = 250;
 /** Between two changes sent to a relay that is not on this computer. */
-export const ELSEWHERE_MS = 2_000;
+export const ELSEWHERE_MS = 4_000;
 const TICKS_PER_SECOND = 1000 / TICK_MS;
 /** Unchanged bytes go again after this: the relay takes 45 s of silence for offline. */
 const REPEAT_TICKS = 15 * TICKS_PER_SECOND;
