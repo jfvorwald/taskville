@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { cli, freePort, tempDir } from "./helpers.ts";
+import { cli, freePort, realTempDir } from "./helpers.ts";
 
 const seen = vi.hoisted(() => ({ home: "", checked: false, early: new Set<string>() }));
 
@@ -44,7 +44,7 @@ vi.mock("@taskville/engine/src/config/private-files.ts", async (original) => {
 
 /** A home with everything a command could read in it. */
 function full(): { home: string; remove: () => void } {
-  const dir = tempDir("taskville-first-");
+  const dir = realTempDir("taskville-first-");
   const home = join(dir.path, "home");
   mkdirSync(home, { mode: 0o700 });
   const engine = { url: "http://127.0.0.1:9", pid: process.pid };
