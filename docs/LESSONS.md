@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-318. A test of speed asks how the time grows, not how long it takes
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #769 · **Recorded by** lead
+- **What happened** A speed test had been moved from wall time to processor time (#629) and still failed on a slow GitHub machine: 519 ms where 500 were allowed.
+- **Lesson** What such a test is for is a time that grows with the square of the length. Compare two lengths, each the least of a few runs.
+- **Action** Done in the prompt filter's test (M13.14).
+
 ### L-317. A test driver can start a program in a way no person does
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
 - **What happened** Playwright starts Electron on Linux with `--no-sandbox`. So nearly every test of the app passed on Ubuntu 24.04, where the app does not start for a person: that system lets no ordinary program make Chromium's sandbox. Only the three tests that start Electron themselves failed.
