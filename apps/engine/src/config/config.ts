@@ -236,8 +236,9 @@ function homedirOption(options: { homedir?: string }): { homedir?: string } {
 
 function readConfigText(path: string, platform: string = process.platform): string | undefined {
   // On Windows nothing of a home is opened before it passed. A file that is not there asks
-  // nothing of the home: the defaults are used.
-  if (platform === "win32" && lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
+  // nothing of the home and is not opened: the defaults are used.
+  if (platform === "win32") {
+    if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return undefined;
     const problem = privateHomeProblem(dirname(path), { platform });
     if (problem !== undefined) throw new ConfigError([problem], path);
   }
