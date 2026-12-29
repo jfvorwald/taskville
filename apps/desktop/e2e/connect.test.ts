@@ -2,29 +2,33 @@
 // repositories. What is written is compared byte for byte.
 import { execFileSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import type { ClientRequest } from "node:http";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Page } from "playwright";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   cleanUp,
   cli,
-  ENGINE_RUNS,
   folder,
   freePort,
   impostor,
+  markingProgram,
   serve,
   startApp,
   until,
+  WINDOWS,
 } from "./harness.ts";
 
 afterAll(cleanUp);
@@ -40,10 +44,9 @@ function project(name = "my-app"): { repo: string; settings: string } {
   execFileSync("git", ["init", "-q"], { cwd: repo });
   const settings = join(repo, ".claude", "settings.local.json");
   writeFileSync(settings, SETTINGS);
-  return {
-    repo: realpathSync(repo),
-    settings: join(realpathSync(repo), ".claude", "settings.local.json"),
-  };
+  // The long form of its name, which git and the engine answer with on Windows.
+  const real = realpathSync.native(repo);
+  return { repo: real, settings: join(real, ".claude", "settings.local.json") };
 }
 
 /** Everything below `dir`: each name, and the bytes and mode of each file. */
@@ -109,8 +112,11 @@ async function pick(app: App, page: Page, path: string): Promise<void> {
 
 const says = (page: Page, text: RegExp) =>
   expect.poll(() => page.getByRole("status").textContent(), { timeout: 20_000 }).toMatch(text);
-const wrong = (page: Page, text: RegExp) =>
-  expect.poll(() => page.getByRole("alert").textContent(), { timeout: 20_000 }).toMatch(text);
+const wrong = (page: Page, text: RegExp | string) => {
+  const said = expect.poll(() => page.getByRole("alert").textContent(), { timeout: 20_000 });
+  // A string is the whole of what is said.
+  return typeof text === "string" ? said.toBe(text) : said.toMatch(text);
+};
 const yes = (page: Page) => page.getByRole("button", { name: "Yes, connect" });
 /**
  * For the click or key that closes its own window: the window may be gone before Playwright is done
@@ -124,7 +130,7 @@ const no = (page: Page) => closing(page.getByRole("button", { name: "No" }).clic
 const change = (page: Page) => page.locator("#change");
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id);
 
-describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
+describe("connecting a project", () => {
   it("shows the whole change, writes it after a yes by keyboard, and says what now happens", async () => {
     const home = folder("home");
     const person = folder("person");
@@ -201,7 +207,10 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
     expect(await yes(page).isVisible()).toBe(false);
     expect(readFileSync(settings, "utf8")).toContain("SessionStart");
     // The hooks name a Node to run their programs with, never the app's own program.
-    expect(readFileSync(settings, "utf8")).toContain(realpathSync(process.execPath));
+    // As JSON writes it: a Windows path has backslashes.
+    expect(readFileSync(settings, "utf8")).toContain(
+      JSON.stringify(realpathSync(process.execPath)).slice(1, -1),
+    );
     expect(readFileSync(settings, "utf8")).not.toMatch(/electron/i);
     expect(projects(home)).toContain("my-app");
     expect(contents(person)).toEqual(before.person);
@@ -271,11 +280,27 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
     await other.close();
   });
 
-  const tools = (script?: string) => {
+  /** A `PATH` of a folder that holds Node and nothing else. */
+  const nodeAlone = () => {
     const dir = folder("tools");
-    symlinkSync(process.execPath, join(dir, "node"));
-    if (script !== undefined) writeFileSync(join(dir, "git"), script, { mode: 0o755 });
+    if (WINDOWS) copyFileSync(process.execPath, join(dir, "node.exe"));
+    else symlinkSync(process.execPath, join(dir, "node"));
     return { PATH: dir };
+  };
+
+  /**
+   * Every command the app runs from here on loads `code` before anything, in its own Node. Said in
+   * the app's own environment, which its commands get: Playwright takes it out of a launch's.
+   */
+  const inCommands = async (app: App, code: string) => {
+    const module = join(folder("preload"), "first.mjs");
+    writeFileSync(module, `if (process.argv.includes("--piped")) {\n${code}\n}\n`);
+    await app.app.evaluate(
+      (_electron, options) => {
+        process.env.NODE_OPTIONS = options;
+      },
+      `--import=${pathToFileURL(module).href}`,
+    );
   };
 
   it.each([
@@ -300,21 +325,24 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
       () => {
         const { repo } = project();
         const other = project("other");
-        execFileSync("rm", ["-r", join(repo, ".claude")]);
-        symlinkSync(join(other.repo, ".claude"), join(repo, ".claude"));
+        rmSync(join(repo, ".claude"), { recursive: true });
+        // By a junction on Windows, which anybody may make; elsewhere the type says nothing.
+        symlinkSync(join(other.repo, ".claude"), join(repo, ".claude"), "junction");
         return repo;
       },
-      /\.claude is a symlink, so nothing was written/,
+      // The whole of it, whatever stands in the path: a temporary folder may have a space in it.
+      (repo: string) =>
+        `${join(repo, ".claude")} is a symlink, so nothing was written. Put a real file or folder there, then try again.`,
       false,
     ],
     ["no git", () => project().repo, /^git was not found\. Install Git/, true],
   ])("says in one sentence what is wrong: %s", async (_what, make, sentence, noGit) => {
     const repo = make();
-    const { app, state } = await cityOfAServedEngine(noGit ? { env: tools() } : {});
+    const { app, state } = await cityOfAServedEngine(noGit ? { env: nodeAlone() } : {});
     const before = state(repo);
     const page = await openConnect(app);
     await pick(app, page, repo);
-    await wrong(page, sentence);
+    await wrong(page, typeof sentence === "function" ? sentence(repo) : sentence);
     expect(await page.getByRole("alert").textContent()).not.toContain("hunter2");
     expect(await yes(page).isVisible()).toBe(false);
     expect(await change(page).isVisible()).toBe(false);
@@ -322,35 +350,25 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
     await app.close();
   });
 
+  const planted = (dir: string, mark: string) => {
+    mkdirSync(dir, { recursive: true });
+    for (const name of ["node", "git"]) markingProgram(join(dir, name), mark);
+  };
+
   // A folder somebody cloned is picked, and `PATH` has a `.` in it.
   it("runs no program that lies in the picked folder", async () => {
     const ran = join(folder("marks"), "ran");
     const { repo } = project();
-    for (const name of ["node", "git"]) {
-      writeFileSync(join(repo, name), `#!/bin/sh\n: > '${ran}'\nexit 1\n`, { mode: 0o755 });
-    }
-    const { app } = await cityOfAServedEngine({ env: { PATH: `.:${process.env.PATH}` } });
+    planted(repo, ran);
+    const { app } = await cityOfAServedEngine({
+      env: { PATH: `.${delimiter}${process.env.PATH}` },
+    });
     const page = await openConnect(app);
     await pick(app, page, repo);
     await says(page, /^Nothing is written yet/);
     expect(existsSync(ran)).toBe(false);
     await app.close();
   });
-
-  /** A `node` of this test's own, which does `before` and then is the real one. */
-  const node = (before: string, flags = "") => {
-    const file = join(folder("own-node"), "node");
-    writeFileSync(file, `#!/bin/sh\n${before}\nexec '${process.execPath}' ${flags} "$@"\n`, {
-      mode: 0o755,
-    });
-    return file;
-  };
-  const planted = (dir: string, mark: string) => {
-    mkdirSync(dir, { recursive: true });
-    for (const name of ["node", "git"]) {
-      writeFileSync(join(dir, name), `#!/bin/sh\n: > '${mark}'\nexit 1\n`, { mode: 0o755 });
-    }
-  };
 
   it.each([
     ["node is looked for", {}],
@@ -373,7 +391,7 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
     const ran = join(folder("marks"), "ran");
     const { repo } = project();
     planted(join(repo, "bin"), ran);
-    const PATH = `${join(repo, "bin")}:${process.env.PATH}`;
+    const PATH = `${join(repo, "bin")}${delimiter}${process.env.PATH}`;
     const { app } = await cityOfAServedEngine({ env: { PATH } });
     const page = await openConnect(app);
     await pick(app, page, repo);
@@ -384,19 +402,16 @@ describe.skipIf(!ENGINE_RUNS)("connecting a project", () => {
 
   // The engine's answer to the new project comes late for the folder "slow".
   it("lets a yes finish however late the engine answers, and quits only then", async () => {
-    const late = join(folder("late"), "late.mjs");
-    writeFileSync(
-      late,
+    const { app, home } = await cityOfAServedEngine();
+    await inCommands(
+      app,
       // Its whole process sleeps when the engine's answer arrives, before it is read.
-      `import { subscribe } from "node:diagnostics_channel";
+      `const { subscribe } = await import("node:diagnostics_channel");
 subscribe("http.client.response.finish", ({ request }) => {
   if (request.method !== "POST" || !process.cwd().endsWith("slow")) return;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
-});
-`,
+});`,
     );
-    const env = { TASKVILLE_NODE: node("", `--import '${late}'`) };
-    const { app, home } = await cityOfAServedEngine({ env });
     const slow = project("slow");
     const quick = project("quick");
     const page = await openConnect(app);
@@ -435,8 +450,12 @@ subscribe("http.client.response.finish", ({ request }) => {
 
   it("starts nothing for a window that closed while the engine was asked", async () => {
     const runs = join(folder("marks"), "runs");
-    const env = { TASKVILLE_NODE: node(`echo run >> '${runs}'`) };
-    const { app, home, state } = await cityOfAServedEngine({ env });
+    const { app, home, state } = await cityOfAServedEngine();
+    await inCommands(
+      app,
+      `const { appendFileSync } = await import("node:fs");
+appendFileSync(${JSON.stringify(runs)}, "run\\n");`,
+    );
     const { repo } = project();
     const page = await openConnect(app);
     await says(page, /^Choose a project's folder/);
@@ -483,7 +502,8 @@ subscribe("http.client.response.finish", ({ request }) => {
   });
 
   it("ends a run that takes too long, and says so", async () => {
-    const { app } = await cityOfAServedEngine({ env: tools("#!/bin/sh\nexec /bin/sleep 8\n") });
+    const { app } = await cityOfAServedEngine();
+    await inCommands(app, "await new Promise((done) => setTimeout(done, 8000));");
     const { repo } = project();
     const before = contents(repo);
     // The half minute of the limit is half a second here.
