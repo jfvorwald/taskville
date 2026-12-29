@@ -267,10 +267,11 @@ elsewhere it is drawn into the icon (9+ above nine) and said in the tooltip. The
 
 The menu: Show Taskville, Small window or Full window, Connect a project..., Open at login, Quit.
 
-A notification is sent when the number grows and no window of the app is in front: "Somebody needs
-you in Taskville" or "3 need you in Taskville", with no name, command or text of an agent. A click
-shows the window. It has no button and no reply. A lost connection is no drop, and a plain title is
-one only after a second, so a page that has just loaded does not make old requests news.
+A notification is sent when the number grows and nobody sees it: the city is put away, or no window
+of the app is in front. It says "Somebody needs you in Taskville" or "3 need you in Taskville", with
+no name, command or text of an agent. A click shows the window. It has no button and no reply. A
+lost connection is no drop, and a plain title is one only after a second, so a page that has just
+loaded does not make old requests news.
 
 Nothing can be answered from the tray or a notification.
 

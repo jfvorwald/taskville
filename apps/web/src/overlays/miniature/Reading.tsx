@@ -159,6 +159,14 @@ export function Reading(props: ReadingProps) {
   const compact = size === "compact" && !alone;
   const requests = cards.filter((card) => card.request !== undefined);
   const rest = compact ? requests.slice(2) : [];
+  // With no request the city takes the slots' room (tokens.css), and gives it back with the first.
+  const quiet = compact && requests.length === 0;
+  useLayoutEffect(() => {
+    if (!quiet) return;
+    const page = document.documentElement;
+    page.toggleAttribute("data-nobody-asks", true);
+    return () => page.removeAttribute("data-nobody-asks");
+  }, [quiet]);
   const drawerOpen = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
   const [asked, setAsked] = useState(false);
   const open = asked && rest.length > 0 && selectedId === null && !drawerOpen && !settingsOpen;
