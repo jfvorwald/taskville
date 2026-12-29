@@ -14,7 +14,8 @@ export interface Asker {
 
 /**
  * The cards the chosen person lights: their own, but of several requests only the one the panel is
- * of. It is the one asked for, or their first where only the person was chosen (M11.59).
+ * of. It is the one asked for, or, where only the person was chosen, their longest wait: `cards`
+ * hold the requests in that order, and their numbers do not follow it (M11.59).
  */
 export function chosenCards(
   cards: readonly {
@@ -31,7 +32,7 @@ export function chosenCards(
   if (requests.length === 0) return new Set(theirs.map((card) => card.key));
   const one =
     asked === undefined
-      ? requests.sort((a, b) => (a.request?.number ?? 0) - (b.request?.number ?? 0))[0]
+      ? requests[0]
       : requests.find(
           ({ projectId = "", request }) =>
             request?.id === asked ||

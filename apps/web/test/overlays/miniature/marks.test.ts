@@ -137,14 +137,16 @@ describe("which cards the chosen person lights (M11.59)", () => {
     projectId: "p",
     request: { number, id: `id-${number}`, refs: `${requestRef("p", `id-${number}`)}` },
   });
-  const all = [asks(2), asks(1), asks(3), { key: "agent:b", agentId: "b" }];
+  // The longest wait first, as the cards come. A new request takes the lowest free number, so the
+  // third here is newer than the second.
+  const all = [asks(2), asks(3), asks(1), { key: "agent:b", agentId: "b" }];
 
   it("is the request that was opened, and no other of theirs", () => {
     expect([...chosenCards(all, "a", "id-3")]).toEqual(["r3"]);
   });
 
-  it("is their first request where only the person was chosen", () => {
-    expect([...chosenCards(all, "a", undefined)]).toEqual(["r1"]);
+  it("is their longest wait where only the person was chosen, as in the panel", () => {
+    expect([...chosenCards(all, "a", undefined)]).toEqual(["r2"]);
   });
 
   it("is nothing once the opened request has no card", () => {

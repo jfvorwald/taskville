@@ -2831,6 +2831,34 @@ describe("ActionCard: the note outlives what becomes of its request", () => {
     expect(cardText()).toContain("Your note may not have been sent.");
   });
 
+  it("does not call a note unsent while its Deny is still on the way", async () => {
+    const engine = createEngine();
+    let answer = () => {};
+    const taken = engine.command;
+    engine.command = (body) =>
+      new Promise((resolve) => {
+        answer = () => resolve(taken(body));
+      });
+    const { store } = await typed({ engine });
+    await deny().click();
+    // The recording can be faster than the engine's answer to this window.
+    closeRequest(store, "req-1", "answered_here");
+    await expectEnded();
+    expect(cardText()).not.toContain("Your note was not sent");
+    expect(cardText()).toContain("Your note may not have been sent.");
+    answer();
+    await vi.waitFor(() => expect(cardText()).toContain("Your note was sent with Deny."));
+  });
+
+  it("calls a note unsent once the engine refused its Deny", async () => {
+    const engine = createEngine();
+    engine.command = () => errorResponse(409, "request_not_open");
+    await typed({ engine });
+    await deny().click();
+    await expectEnded();
+    await vi.waitFor(() => expect(cardText()).toContain("Your note was not sent."));
+  });
+
   it("keeps the note over a fresh sync of the same request", async () => {
     const { store } = await typed();
     store.setState({ resetGeneration: store.getState().resetGeneration + 1 });
@@ -2883,6 +2911,9 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     ...over,
   });
 
+  const asking = (over: Record<string, unknown> = {}) =>
+    call({ phase: "running", finishedAt: undefined, ...over });
+
   /** The recording after the engine took the answer, with what has happened since. */
   function recorded(
     store: DataStore,
@@ -2905,8 +2936,16 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     });
   }
 
-  async function answered(button = allow) {
+  /** Answers with these calls of the recording at work, by default the one that asks. */
+  async function answered(button = allow, running: ReturnType<typeof call>[] = [asking()]) {
     const mounted = await mount();
+    const { store } = mounted;
+    store.setState({
+      state: {
+        ...store.getState().state,
+        toolCalls: Object.fromEntries(running.map((c) => [c.id, c])),
+      } as never,
+    });
     await loaded();
     await button().click();
     await vi.waitFor(() => expect(stateOf()).toBe("sent"));
@@ -2941,20 +2980,28 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     ["the session ended", [], { endedAt: at(3000) }, "Sent. The session has ended since."],
     ["nothing was recorded", [], { lastTurnEventAt: at(-3000) }, UNCONFIRMED],
     ["the call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
-    ["a later call finished", [call({ startedAt: at(1000) })], {}, UNCONFIRMED],
+    ["a later call finished", [call({ id: "c2", startedAt: at(1000) })], {}, UNCONFIRMED],
     ["a call ended before the answer", [call({ finishedAt: at(-1000) })], {}, UNCONFIRMED],
-    ["another helper's finished", [call({ agentId: "a2" })], {}, UNCONFIRMED],
-    [
-      "one of two that ran finished",
-      [call(), call({ id: "c2", phase: "running" })],
-      {},
-      UNCONFIRMED,
-    ],
+    ["another helper's finished", [asking(), call({ id: "c2", agentId: "a2" })], {}, UNCONFIRMED],
   ] as const)("says what is recorded where %s", async (_when, calls, session, words) => {
     const { store } = await answered();
     recorded(store, [...calls], session);
     await expect.poll(status).toBe(words);
     expect(cardText()).not.toMatch(/\b(allowed|approved|granted|succeeded)\b/i);
+  });
+
+  // The recording keeps one finished call for each agent, the last.
+  it.each([
+    ["two ran when it was answered", [asking(), asking({ id: "c2" })]],
+    ["only a later one ran", [asking({ id: "c2", startedAt: at(1000) })]],
+    ["only another helper's ran", [asking({ id: "c2", agentId: "a2" })]],
+    ["the call it asked about was not recorded", []],
+    ["the call that is left ran for another session", [asking({ id: "c2", sessionId: "s2" })]],
+  ])("says no outcome where %s and one is left", async (_when, running) => {
+    const { store } = await answered(allow, running);
+    recorded(store, [call({ id: "c2", phase: "failed" })]);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(status()).toBe(UNCONFIRMED);
   });
 });
 

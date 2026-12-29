@@ -172,7 +172,19 @@ function askers(count: number) {
   events.push(asks(last, `${last}-second`, count + 1));
   const engine = new FakeCityEngine();
   engine.add("p", events);
-  return { engine, last };
+  /** The first request of the last agent closes, and they ask once more. */
+  const first = `${last}-first`;
+  const next = () => {
+    engine.publish(
+      emit(
+        "request.resolved",
+        { requestId: first, resolution: "answered_elsewhere" },
+        { agentId: last, sessionId: `session-${last}`, sourceId: BRIDGE_SOURCE_ID },
+      ),
+    );
+    engine.publish(asks(last, `${last}-third`, count + 2));
+  };
+  return { engine, last, next };
 }
 
 const cardText = () => document.querySelector('[data-testid="action-card"]')?.textContent ?? "";
@@ -270,6 +282,24 @@ it("counts every open request, on the robot too, and marks only the opened card"
   press("2");
   await shows(`${last}-first`);
   await vi.waitFor(() => expect(lit()).toEqual([`${last}-first`]), QUICK);
+});
+
+// The panel opens the longest wait, and a new request can have taken a lower number than that one's.
+it("marks the card of the request that the panel shows, where only the agent was chosen", async () => {
+  const { last, next } = await app();
+  next();
+  await vi.waitFor(() => expect(requestRow(`${last}-third`)).not.toBeNull(), WAIT);
+  const number = (id: string) => Number(requestRow(id)?.getAttribute("aria-keyshortcuts"));
+  expect(number(`${last}-third`)).toBeLessThan(number(`${last}-second`));
+  selectionStore.select(last);
+  await shows(`${last}-second`);
+  await vi.waitFor(
+    () =>
+      expect(
+        all('[data-testid="agent-label"][data-lit]').map((card) => card.dataset.request),
+      ).toEqual([`${last}-second`]),
+    QUICK,
+  );
 });
 
 // #704: with many more than the view can hold, placing the cards stopped the page for seconds.

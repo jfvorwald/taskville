@@ -171,25 +171,40 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
 };
 
 /**
- * What the recording holds of an answer sent from here. It never says that the answer did it: the
- * terminal can answer the same request, so only what happened since is told (M11.59).
+ * The call that a request asks about: the one of its tool that ran when it was asked and still
+ * waits. Looked up with the first answer, as a recording keeps one finished call for each agent,
+ * the last. Null where several could be it, or none is recorded.
  */
-function sinceSent(state: ProjectState | null | undefined, requestId: string): string {
+function callAsked(state: ProjectState | null | undefined, requestId: string): string | null {
   const request = recordOf(state?.requests, requestId);
-  const at = request?.resolvedAt;
-  if (request === undefined || at === undefined) return STATUS_TEXT.sent;
-  const after = (time: string | undefined) => time !== undefined && compareTimestamps(time, at) > 0;
-  // The call it asked about, only where one call of its tool ran from the asking to the answer.
-  const asked = Object.values(state?.toolCalls ?? {}).filter(
+  if (request === undefined) return null;
+  const waiting = Object.values(state?.toolCalls ?? {}).filter(
     (call) =>
+      call.phase === "running" &&
       call.agentId === request.agentId &&
       call.sessionId === request.sessionId &&
       call.toolName === request.toolName &&
       call.startedAt !== undefined &&
-      compareTimestamps(call.startedAt, request.openedAt) <= 0 &&
-      (call.finishedAt === undefined ? call.phase === "running" : after(call.finishedAt)),
+      compareTimestamps(call.startedAt, request.openedAt) <= 0,
   );
-  const phase = asked.length === 1 ? asked[0]?.phase : undefined;
+  return waiting.length === 1 ? (waiting[0]?.id ?? null) : null;
+}
+
+/**
+ * What the recording holds of an answer sent from here. It never says that the answer did it: the
+ * terminal can answer the same request, so only what happened since is told (M11.59).
+ */
+function sinceSent(
+  state: ProjectState | null | undefined,
+  requestId: string,
+  askedCall: string | null | undefined,
+): string {
+  const request = recordOf(state?.requests, requestId);
+  const at = request?.resolvedAt;
+  if (request === undefined || at === undefined) return STATUS_TEXT.sent;
+  const after = (time: string | undefined) => time !== undefined && compareTimestamps(time, at) > 0;
+  const asked = recordOf(state?.toolCalls, askedCall ?? "");
+  const phase = after(asked?.finishedAt) ? asked?.phase : undefined;
   if (phase === "succeeded" || phase === "failed") {
     const what = request.toolName === "Bash" ? "command" : "call";
     return `Sent. The ${what} has ${phase === "failed" ? "failed" : "finished"} since.`;
@@ -829,7 +844,18 @@ function CardBody({
     const deciding = body.type === "permission.decide";
     const key = ledger.retry?.signature === signature ? ledger.retry.key : newKey();
     const decisions = ledger.decisions + (deciding ? 1 : 0);
-    ledger.change({ busy: true, deciding, decisions, error: null });
+    const doubt = ledger.noteDoubt;
+    ledger.change({
+      busy: true,
+      deciding,
+      decisions,
+      error: null,
+      ...(deciding && ledger.askedCall === undefined
+        ? { askedCall: callAsked(projectState, requestId) }
+        : {}),
+      // The recording can end the request before the engine's answer is here.
+      ...(sentNote === null ? {} : { noteDoubt: sentNote }),
+    });
     const controller = new AbortController();
     let timedOut = false;
     // It outlives the card: the request stays locked until the command ends.
@@ -850,7 +876,7 @@ function CardBody({
       busy: false,
       deciding: false,
       retry: unresolved ? { signature, key } : null,
-      ...(unresolved && sentNote !== null ? { noteDoubt: sentNote } : {}),
+      ...(sentNote === null ? {} : { noteDoubt: unresolved ? sentNote : doubt }),
     });
     if (!result.ok) return fail(code ?? "unknown");
     const answered = result.command.requestId;
@@ -998,7 +1024,7 @@ function CardBody({
     state === "open"
       ? notice
       : state === "sent"
-        ? sinceSent(projectState, requestId)
+        ? sinceSent(projectState, requestId, ledger?.askedCall)
         : (ended ?? STATUS_TEXT[state]);
   // Which namesake, as their card says it.
   const title = (

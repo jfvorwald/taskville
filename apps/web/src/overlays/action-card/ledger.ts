@@ -16,6 +16,8 @@ export interface Ledger {
   sentAt: number | null;
   /** The working directory of the input that was answered. */
   sentCwd: string | undefined;
+  /** The call the request asked about, noted with the first answer; null where it is not known. */
+  askedCall: string | null | undefined;
   /** The engine said the request is no longer open. */
   closed: boolean;
   /** The engine said it no longer holds the request, or cannot answer it. */
@@ -30,7 +32,7 @@ export interface Ledger {
   noteFor: string;
   /** The note that went with a Deny the engine took. */
   noteSent: string | null;
-  /** The note that went with a Deny of which no answer came back. */
+  /** The note that went with a Deny of which no answer came back, or none yet. */
   noteDoubt: string | null;
   retry: { signature: string; key: string } | null;
   readonly subscribe: (listener: () => void) => () => void;
@@ -42,6 +44,7 @@ const fresh = () => ({
   sent: false,
   sentAt: null,
   sentCwd: undefined,
+  askedCall: undefined,
   closed: false,
   released: false,
   holdEnded: false,
