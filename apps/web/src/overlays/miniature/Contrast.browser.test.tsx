@@ -408,17 +408,18 @@ it("draws a request's line 3 to 1 against the ground in every theme, by day and 
     for (const mode of MODES) {
       getSettingsStore().set("theme", theme);
       getSettingsStore().set("dayNight", mode);
-      // Drawn in its new colors at the latest when one picture reads as the one before it, which
-      // takes a slow computer longer.
+      // Drawn in its new colors once a picture reads as the one before it, which takes a slow
+      // computer longer.
       let reads: number[] = [];
-      for (let tries = 0, before = ""; tries < 20; tries += 1) {
+      let settled = false;
+      for (let tries = 0; tries < 20 && !settled; tries += 1) {
         await new Promise((done) => setTimeout(done, 1_000));
+        const before = reads;
         // The second asker's card lies right beside them, which needs no line.
         reads = await requestLines(["asker-1"]);
-        const now = reads.map((read) => read.toFixed(1)).join();
-        if (now === before) break;
-        before = now;
+        settled = reads.every((read, i) => Math.abs(read - (before[i] ?? 0)) < 0.1);
       }
+      if (!settled) found.push(`${theme} ${mode}: still changing`);
       for (const read of reads) {
         if (read < 3) found.push(`${theme} ${mode}: ${read.toFixed(2)} of 3`);
       }
