@@ -278,6 +278,28 @@ test("the Crew tab lists the family and highlights it in the city", async () => 
     await page.waitForTimeout(1200);
     return page.screenshot({ clip: region, animations: "allow" });
   };
+  // A card in a poor place may move after two seconds, and rests for three once it has (#682).
+  const cardsRest = async () => {
+    const places = () =>
+      page
+        .locator("[data-card]")
+        .evaluateAll((cards) =>
+          JSON.stringify(cards.map((card) => card.getBoundingClientRect().toJSON())),
+        );
+    let last = await places();
+    let since = Date.now();
+    await expect
+      .poll(
+        async () => {
+          const now = await places();
+          if (now !== last) since = Date.now();
+          last = now;
+          return Date.now() - since;
+        },
+        { timeout: 30_000, intervals: [100] },
+      )
+      .toBeGreaterThan(5_000);
+  };
   // The highlight is on while the Crew tab is open (dim outside the family, ring, tethers) and a
   // hover only adds a bounce, which reduced motion removes. So the on/off pair is the Crew tab
   // open versus the Live tab, and the panel is outside the clip. The pointer rests on the panel's
@@ -298,6 +320,7 @@ test("the Crew tab lists the family and highlights it in the city", async () => 
   await openLive();
   // The finished helper stands for a moment, then leaves. Compare shots only once it has gone.
   await expect(row(SUB_B)).toHaveCount(0, { timeout: 40_000 });
+  await cardsRest();
   const control1 = await shot();
   const control2 = await shot();
   const quiet = await diffShare(control1, control2);

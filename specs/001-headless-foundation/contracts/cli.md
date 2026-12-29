@@ -7,6 +7,10 @@ exactly `127.0.0.1` or `localhost` with an explicit port and no userinfo, and it
 alive (`process.kill(pid, 0)`; EPERM counts as alive; the pid must be a positive integer up to 2147483647, since 0 and negatives signal whole process groups), then `http://127.0.0.1:4807`. A missing,
 malformed, stale or non-loopback `engine.json` is ignored silently. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
 and the message names the base URL and `taskville start`. `--url` and `$TASKVILLE_URL` must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (no userinfo, path or query); anything else exits 1 before any request, so the CLI token is never sent off the machine (M7.10). Under `pnpm taskville`, the working directory is `$INIT_CWD` (the folder pnpm was run from) when the process runs in the checkout root; elsewhere `INIT_CWD` is ignored.
+`--piped`, first of all arguments, is for a program that shows a command to a person and passes on
+the answer (the desktop app, M13.05): stdout is JSON lines, `{"text": ...}` for what is printed and
+`{"ask": ...}` for the question, so nothing shown can pass for the question. Only the line `yes` on
+stdin is a yes; the end of stdin is a no. stderr stays plain text.
 Human output to stdout, diagnostics to stderr. Every request sends
 `Authorization: Bearer <token>` from `<home>/token` ([http-api.md](http-api.md)).
 
@@ -28,12 +32,45 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville unpair` | Revokes every paired browser session (`POST /v1/pairing/revoke`) and prints the count | 0 ok, 3 unreachable, 5 auth failure |
 | `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
 | `taskville uninstall claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | Removes only the hook entries install wrote, recognized by their exact command. Restores the original byte for byte from `<settings>.taskville-backup` when nothing else changed since install, and otherwise rewrites the file without Taskville's entries. Leaves the shim copy in place | 0 ok or not installed, 1 refused or declined |
-| `taskville init [--name <name>] [--yes] [--no-hooks]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later | 0 ok, 1 not a Git repository, 3 unreachable or 5 auth failure (points at `taskville start`) |
+| `taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later. `--ask-first` (M13.05): the new project is part of what is shown and asked for, and a no, or nobody to ask, writes nothing at all and exits 1 (with `--yes` it shows everything first and then writes) | 0 ok, 1 not a Git repository or, with `--ask-first`, declined, 3 unreachable or 5 auth failure (points at `taskville start`) |
 | `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL | 0 no check failed, 1 any failed |
 | `taskville demo [start] [--project <id>] [--seed <n>] [--pace <pace>] [--speed <x>] [--duration <sim-time>]` | Runs the seeded producer against the engine; `--speed` multiplies the virtual clock. `--project` defaults to `unsorted`; `--seed` defaults to a random safe integer, printed as `Demo seed <n>` (batches carry sourceId `demo:<seed>`, so the printed seed reproduces the run). `demo` alone or with only options runs `demo start`; an unknown subcommand exits 1 | 0 when duration ends or SIGINT, 2 unknown project, 3 unreachable |
 | `taskville demo run --seed <n> --duration <sim-time> --offline [--pace <pace>]` | Runs the scenario through the reducer in-process without an engine and prints the final `stateHash` (determinism check) | 0 |
 
 Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host).
+
+## Windows
+
+The engine does not run on Windows itself yet (inside WSL2 the rules for Linux apply). Windows
+has no file modes, so Taskville cannot check that only your account may open its token and
+settings files. `start` and `serve` make and build nothing and exit 1 with:
+
+> Taskville does not run on Windows itself yet: Windows has no file modes, so it cannot check that only your account may open its token and settings files. Run it inside WSL2.
+
+With the same sentence, no rig key is stored or read, `watch on` ends at once, and a `config.json`
+is refused.
+
+Folders follow the rules of Windows wherever two are compared (which project a session belongs
+to, `init`, `doctor`, `import`):
+
+- The case of the letters and the kind of slash do not matter, and only whole folder names count.
+  `\\?\C:\...` is the same folder as `C:\...`. A path that starts with one `/` keeps the rules of
+  Linux.
+- A folder that is not certain matches nothing: drive-relative (`C:foo`), no drive, a device or
+  volume path, a name that ends in a dot or a space, a colon after the drive, a character Windows
+  allows in no name (`< > " | ? *`), and `.`, `..` or `/` behind `\\?\`.
+- A network folder that a hook, a transcript or a request names is looked up on disk only when its
+  text places it under a configured root: looking it up signs in to the server it names. A short
+  name such as `LONGNA~1` is looked up before the text decides.
+- `project add --root` resolves what was typed from the folder the command was typed in; a path
+  typed whole is also judged as typed. A root that could never match exits 1 with "--root number
+  `<n>` cannot be matched against the folder of a session; name a folder on a drive or a network
+  share, without a name ending in a dot or a space". The argument is not repeated.
+- A root that starts with a drive is kept and judged with `\`, however it was typed. Where the
+  secret filter would mask part of it, the project is refused with "The project root looks like it
+  contains a secret: a folder name in it" and then "looks like a key or a password. Rename that
+  folder." or "is long (20 characters or more) and looks random, as a key does. Rename that
+  folder." The name is not repeated.
 
 ## `watch`
 

@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pnpmStart, searchPathOnly } from "@taskville/engine/src/config/programs.ts";
 import { demo } from "./commands/demo.ts";
 import { doctor } from "./commands/doctor.ts";
 import { events } from "./commands/events.ts";
@@ -22,7 +23,11 @@ import { type WatchIo, watch } from "./commands/watch.ts";
 import { drained, type Io } from "./context.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
+import { piped } from "./piped.ts";
 import { askHidden, askYes, firstLine } from "./watch/ask.ts";
+
+// Before anything is started by name: `git` in `init`, the browser, `pnpm`.
+searchPathOnly();
 
 /** The repository root when running from a source checkout (this file is apps/cli/src/main.ts). */
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -49,6 +54,7 @@ const USAGE = `Usage: taskville <command> [options]
 
 Commands:
   init [--name <name>] [--yes] [--no-hooks]   Add this Git repository as a project and offer the hooks
+      [--ask-first]                           Show everything it would add, and add nothing before the yes
   doctor                                      Check Node, web client, engine, hooks, shim, curl, project
   start [--port N] [--no-open] [--verbose]    Run the engine and open the browser to pair
   serve --headless [--port N] [--verbose]     Run the engine on 127.0.0.1
@@ -109,7 +115,14 @@ export function resolveCwd(
   return processCwd;
 }
 
-export async function run(argv: string[], io: WatchIo): Promise<number> {
+export function run(argv: string[], io: WatchIo): Promise<number> {
+  // First of all or not at all: for the desktop app, not for a person.
+  return argv[0] === "--piped"
+    ? runCommand(argv.slice(1), piped(io, process.stdin))
+    : runCommand(argv, io);
+}
+
+async function runCommand(argv: string[], io: WatchIo): Promise<number> {
   // Global options may lead: move them in front of the first option (after any subcommand and
   // positional target), so options written later, including repeated globals, still win.
   const leading: string[] = [];
@@ -261,8 +274,10 @@ const BUILD_STDERR_BYTES = 8192;
 /** Builds the web client from the repository root (source checkout only). */
 function buildWeb(): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn("pnpm", ["--filter", "@taskville/web", "build"], {
+    const pnpm = pnpmStart(["--filter", "@taskville/web", "build"]);
+    const child = spawn(pnpm.command, pnpm.args, {
       cwd: REPO_ROOT,
+      shell: pnpm.shell,
       stdio: ["ignore", "ignore", "pipe"],
     });
     let stderr = "";

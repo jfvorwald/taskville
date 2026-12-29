@@ -1,5 +1,5 @@
 import { Profiler } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
@@ -95,6 +95,56 @@ it("renders nothing for a step, and the line follows", async () => {
   expect(lineEnd() - from).toBeGreaterThanOrEqual(29);
   expect(card()?.style.transform).toBe(at);
   expect(renders).toBe(0);
+});
+
+// #704: the wait between looks was counted from the start of one. Where a look took longer than the
+// wait, each that moved a card was followed by the next at once, until React gave up on the page.
+it("waits between looks also where one look takes longer than the wait", async () => {
+  const { layoutCards } = await vi.importActual<typeof layout>("./layout.ts");
+  let looks = 0;
+  vi.mocked(layout.layoutCards).mockImplementation((request) => {
+    const until = performance.now() + 150;
+    while (performance.now() < until);
+    looks += 1;
+    const found = layoutCards(request);
+    // No two looks agree, so that each of them renders again: the card creeps on from where the
+    // last one had it.
+    return { ...found, placed: found.placed.map((c) => ({ ...c, left: c.left + 1 })) };
+  });
+  onTestFinished(() => {
+    vi.mocked(layout.layoutCards).mockReset();
+  });
+  await page.viewport(1440, 900);
+  const anchors = createAnchorSource();
+  anchors.setProjection(
+    [40 / 1440, 0, 0, 0, 0, 40 / 900, 0, 0, 0, -40 / 900, 0.001, 0, 0, 0, 0, 1],
+    { width: 1440, height: 900 },
+  );
+  anchors.setAnchor(agentAnchorId("walker"), [0, 4.4, 0]);
+  movementLabels.set([
+    {
+      id: "walker",
+      name: "walker",
+      status: "Working",
+      onTheWay: false,
+      state: "working",
+      urgent: false,
+    },
+  ]);
+  const props = {
+    anchors,
+    mode: "live",
+    selection: { selectedId: null, select: () => {} },
+  } as unknown as OverlayProps;
+  view = await render(
+    <div data-testid="overlay-root" style={{ position: "relative", width: 1440, height: 900 }}>
+      <AgentLabels {...props} />
+    </div>,
+  );
+  await rest(2000);
+  expect(card()?.style.visibility).toBe("visible");
+  expect(looks).toBeGreaterThan(2);
+  expect(looks).toBeLessThan(20);
 });
 
 it("places the cards afresh when the camera jumps aside", async () => {
