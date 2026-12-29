@@ -44,6 +44,8 @@ async function health(who: Person): Promise<Response> {
   return fetch(`${engine.url}/health`, { headers: { authorization: `Bearer ${token}` } });
 }
 
+const lastWords = (app: Started) => app.said().trim().split("\n").at(-1);
+
 /** Asks the app to quit, and sees that nothing of it stays. */
 async function quitAndLook(app: Started, who: Person, work: string): Promise<void> {
   quitAsked(app);
@@ -66,7 +68,11 @@ export async function startAndQuit(build: Layout, work: string): Promise<void> {
   try {
     await until(
       "an engine that was paired with",
-      () => record(who.home) && pairings(who.home),
+      () => {
+        // Said as the reason, with its last words: such as on a computer without a screen.
+        if (app.code() !== undefined) throw new Error(`it ended: ${lastWords(app)}`);
+        return record(who.home) && pairings(who.home);
+      },
       60_000,
     );
     say(`    from start to the paired window: ${((Date.now() - at) / 1000).toFixed(1)} s`);

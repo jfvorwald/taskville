@@ -56,7 +56,7 @@ This writes a folder and one archive into `.releases/desktop/`. The archive is 1
 | System | Start it | What it says first |
 | --- | --- | --- |
 | Windows | `Taskville.exe` in the folder, after you unpack the `.zip` | See [On Windows](#on-windows) |
-| Linux | `Taskville` in the folder | On Ubuntu 23.10 and later it names two `sudo` commands to run once. They let the app make its own sandbox, and it never runs without one |
+| Linux | `Taskville` in the folder | On Ubuntu 23.10 and later it names two `sudo` commands to run once. They let the app make its own sandbox, and it never runs without one. There the folder's path must hold no space: Chromium cannot start its sandbox from such a folder, and the app says so |
 | macOS | Move `Taskville.app` to Applications, then open it | A build that came through a browser is refused until you allow it: System Settings, Privacy & Security, "Open Anyway". A build that you made on the same Mac is not. macOS runs a downloaded app that was not moved from a temporary copy, and the app then asks you to move it. Move it before you connect a project |
 
 What has been run: every step from the start to an answer, on Ubuntu, on Windows Server 2025 and on a Mac with Apple silicon, on GitHub's machines, with invented sessions. Intel Macs, Linux on ARM, Windows 10 or 11 on a person's own computer and a double click on a real desktop have not been tried.
