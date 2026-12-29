@@ -328,6 +328,8 @@ export function buildWeb(
   outDir: string,
   work: string,
   configName = "vite.config.ts",
+  /** Where to list the modules that went into the client. */
+  modulesFile?: string,
 ): void {
   // No caller VITE_* variable and no .env file may reach a shipped client, and test hooks are off.
   const env: NodeJS.ProcessEnv = {};
@@ -342,10 +344,14 @@ export function buildWeb(
   mkdirSync(envDir);
   const web = join(root, "apps/web");
   const config = join(work, "vite.release.config.mjs");
+  const listing =
+    modulesFile === undefined
+      ? ""
+      : `, plugins: [...(base.plugins ?? []), { name: "taskville-modules", buildEnd() { writeFileSync(${JSON.stringify(modulesFile)}, JSON.stringify([...this.getModuleIds()])); } }]`;
   writeFileSync(
     config,
-    `import base from ${JSON.stringify(pathToFileURL(join(web, configName)).href)};\n` +
-      `export default { ...base, root: ${JSON.stringify(web)}, envDir: ${JSON.stringify(envDir)} };\n`,
+    `import { writeFileSync } from "node:fs";\nimport base from ${JSON.stringify(pathToFileURL(join(web, configName)).href)};\n` +
+      `export default { ...base, root: ${JSON.stringify(web)}, envDir: ${JSON.stringify(envDir)}${listing} };\n`,
   );
   execFileSync(
     process.execPath,
@@ -365,10 +371,18 @@ export function buildWeb(
 }
 
 interface RolldownApi {
-  rolldown(options: unknown): Promise<{ write(options: unknown): Promise<unknown> }>;
+  rolldown(options: unknown): Promise<{
+    write(options: unknown): Promise<{ output: { moduleIds?: string[] }[] }>;
+  }>;
 }
 
-async function bundleCli(root: string, rolldownPath: string, file: string): Promise<void> {
+/** Returns the modules that went into the bundle. `more` is a plugin that runs after ours. */
+async function bundleCli(
+  root: string,
+  rolldownPath: string,
+  file: string,
+  more?: unknown,
+): Promise<string[]> {
   const { rolldown } = (await import(pathToFileURL(rolldownPath).href)) as RolldownApi;
   const realRoot = realpathSync(root);
   const applied = new Set<string>();
@@ -401,10 +415,10 @@ async function bundleCli(root: string, rolldownPath: string, file: string): Prom
     cwd: root,
     platform: "node",
     external: [/^node:/],
-    plugins: [rewrite],
+    plugins: more === undefined ? [rewrite] : [rewrite, more],
     logLevel: "warn",
   });
-  await bundle.write({ file, format: "esm", sourcemap: false });
+  const { output } = await bundle.write({ file, format: "esm", sourcemap: false });
   for (const rule of PATH_REWRITES) {
     if (!applied.has(rule.file))
       throw new Error(`Package path rewrite did not match: ${rule.file}`);
@@ -414,6 +428,7 @@ async function bundleCli(root: string, rolldownPath: string, file: string): Prom
     const shebang = (readFileSync(entry, "utf8").split("\n")[0] as string).trim();
     writeFileSync(file, `${shebang}\n${text}`);
   }
+  return output.flatMap((chunk) => chunk.moduleIds ?? []);
 }
 
 function tarHeader(name: string, size: number, mode: number): Buffer {
@@ -466,6 +481,81 @@ function pack(directory: string): Buffer {
   return gzipSync(Buffer.concat(parts), { level: 9 });
 }
 
+export interface StageOptions {
+  root: string;
+  /** An empty folder for the package. */
+  stage: string;
+  /** A folder for what is built on the way. */
+  work: string;
+  tools: { vite: string; rolldown: string };
+  version: string;
+  webDir?: string | undefined;
+  /** A rolldown plugin for the command line's bundle, after the release's own. */
+  plugin?: unknown;
+}
+
+/**
+ * Fills `stage` with the package: the web client, the command line with the engine as one file, the
+ * hook scripts and package.json. release.json is the caller's. Returns the modules that went into
+ * the bundles, for the notices of a build that needs them.
+ */
+export async function stagePackage(options: StageOptions): Promise<string[]> {
+  const { root, stage, work, tools, version, webDir, plugin } = options;
+  const rootPackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    engines?: Record<string, string>;
+  };
+  const modules: string[] = [];
+  if (webDir !== undefined) {
+    copyTree(resolve(webDir), join(stage, "web"));
+  } else {
+    const built = join(work, "web");
+    const listed = join(work, "web-modules.json");
+    buildWeb(root, tools.vite, built, work, "vite.config.ts", listed);
+    modules.push(...(JSON.parse(readFileSync(listed, "utf8")) as string[]));
+    copyTree(built, join(stage, "web"));
+  }
+  if (!existsSync(join(stage, "web", "index.html"))) {
+    throw new Error("The web client has no index.html.");
+  }
+  refuseSecrets(join(stage, "web"));
+
+  const bin = join(stage, "bin", "taskville.js");
+  mkdirSync(dirname(bin));
+  modules.push(...(await bundleCli(root, tools.rolldown, bin, plugin)));
+  chmodSync(bin, 0o755);
+
+  // Only tracked scripts are shipped, never whatever else sits in the folder.
+  const tracked = git(root, "ls-files", "--", "apps/cli/hooks").split("\n").filter(Boolean);
+  for (const path of tracked) {
+    const name = path.slice("apps/cli/hooks/".length);
+    const source = join(root, path);
+    const info = lstatSync(source);
+    if (!info.isFile()) throw new Error(`Release files cannot be symlinks: ${path}`);
+    mkdirSync(dirname(join(stage, "hooks", name)), { recursive: true });
+    copyFileSync(source, join(stage, "hooks", name));
+    chmodSync(join(stage, "hooks", name), info.mode & 0o111 ? 0o755 : 0o644);
+  }
+  if (tracked.length === 0) throw new Error("apps/cli/hooks has no tracked scripts.");
+  // The installer copies this file, so a release without it could not install its hooks.
+  if (!tracked.includes("apps/cli/hooks/context-filter.mjs")) {
+    throw new Error("Release files must be tracked: apps/cli/hooks/context-filter.mjs");
+  }
+
+  writeFileSync(
+    join(stage, "package.json"),
+    json({
+      name: "taskville",
+      version,
+      description: "Taskville: a local-first view of your coding agents.",
+      type: "module",
+      bin: { taskville: "bin/taskville.js" },
+      ...(rootPackage.engines === undefined ? {} : { engines: rootPackage.engines }),
+    }),
+  );
+  refuseSecrets(stage);
+  return modules;
+}
+
 export async function buildRelease(options: BuildOptions): Promise<Release> {
   const { root, outDir, allowDirty = false, environment = "production" } = options;
   if (!ENVIRONMENTS.includes(environment)) {
@@ -485,9 +575,6 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
   const cli = JSON.parse(readFileSync(join(root, "apps/cli/package.json"), "utf8")) as {
     version: string;
   };
-  const rootPackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-    engines?: Record<string, string>;
-  };
   const version = cli.version;
   const lockfile = checkLockfile(root);
   const tools = resolveTools(root);
@@ -497,52 +584,7 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
     const stage = join(work, "package");
     mkdirSync(stage);
 
-    if (options.webDir !== undefined) {
-      copyTree(resolve(options.webDir), join(stage, "web"));
-    } else {
-      const built = join(work, "web");
-      buildWeb(root, tools.vite, built, work);
-      copyTree(built, join(stage, "web"));
-    }
-    if (!existsSync(join(stage, "web", "index.html"))) {
-      throw new Error("The web client has no index.html.");
-    }
-    refuseSecrets(join(stage, "web"));
-
-    const bin = join(stage, "bin", "taskville.js");
-    mkdirSync(dirname(bin));
-    await bundleCli(root, tools.rolldown, bin);
-    chmodSync(bin, 0o755);
-
-    // Only tracked scripts are shipped, never whatever else sits in the folder.
-    const tracked = git(root, "ls-files", "--", "apps/cli/hooks").split("\n").filter(Boolean);
-    for (const path of tracked) {
-      const name = path.slice("apps/cli/hooks/".length);
-      const source = join(root, path);
-      const info = lstatSync(source);
-      if (!info.isFile()) throw new Error(`Release files cannot be symlinks: ${path}`);
-      mkdirSync(dirname(join(stage, "hooks", name)), { recursive: true });
-      copyFileSync(source, join(stage, "hooks", name));
-      chmodSync(join(stage, "hooks", name), info.mode & 0o111 ? 0o755 : 0o644);
-    }
-    if (tracked.length === 0) throw new Error("apps/cli/hooks has no tracked scripts.");
-    // The installer copies this file, so a release without it could not install its hooks.
-    if (!tracked.includes("apps/cli/hooks/context-filter.mjs")) {
-      throw new Error("Release files must be tracked: apps/cli/hooks/context-filter.mjs");
-    }
-
-    writeFileSync(
-      join(stage, "package.json"),
-      json({
-        name: "taskville",
-        version,
-        description: "Taskville: a local-first view of your coding agents.",
-        type: "module",
-        bin: { taskville: "bin/taskville.js" },
-        ...(rootPackage.engines === undefined ? {} : { engines: rootPackage.engines }),
-      }),
-    );
-    refuseSecrets(stage);
+    await stagePackage({ root, stage, work, tools, version, webDir: options.webDir });
 
     const files = fingerprint(stage);
     const digest = sha256(
