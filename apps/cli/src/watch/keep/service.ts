@@ -15,12 +15,20 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
-import { type ParentView, runtimeProblem } from "../../commands/install-files.ts";
+import {
+  ownGroup,
+  type ParentView,
+  parentDirProblem,
+  privateDirProblem,
+  runtimeProblem,
+} from "../../commands/install-files.ts";
 import { relayAddress } from "../address.ts";
 import { keyOfAnotherRelay } from "../secrets.ts";
 import { readPlain } from "../state.ts";
@@ -139,12 +147,46 @@ const nameFor = (home: string): string => {
 };
 
 /** Why what the service starts could be replaced by another account, or undefined. */
-export const startsProblem = (
+export function startsProblem(
   node: string,
   script: string,
   view: ParentView | undefined,
-): string | undefined =>
-  runtimeProblem(node, { view }) ?? runtimeProblem(script, { view, run: false });
+): string | undefined {
+  const group = ownGroup(view);
+  return (
+    runtimeProblem(node, { view, group }) ?? runtimeProblem(script, { view, group, run: false })
+  );
+}
+
+/** Why the service may not be given this home: its own rule, and the folders above it. */
+export function homeProblem(home: string, view?: ParentView): string | undefined {
+  try {
+    const uid = process.getuid?.();
+    return (
+      privateDirProblem(home, lstatSync(home), uid) ??
+      parentDirProblem(home, view, uid, true, ownGroup(view))
+    );
+  } catch (error) {
+    // No home yet: there is no engine either, which is said next.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Why another account could put something else where the system reads what was written. */
+export function foldersProblem(plan: Plan, view?: ParentView): string | undefined {
+  for (const path of [plan.file, plan.link]) {
+    if (path === undefined) continue;
+    try {
+      const uid = process.getuid?.();
+      const problem = parentDirProblem(path, view, uid, false, ownGroup(view));
+      if (problem !== undefined) return problem;
+    } catch {
+      return `${path} cannot be checked`;
+    }
+  }
+  return undefined;
+}
 
 const EXTENSION = { systemd: ".service", launchd: ".plist", schtasks: ".xml" } as const;
 
@@ -260,14 +302,17 @@ export const shownCommand = (plan: Plan, argv: string[]): string =>
     )
     .join(" ");
 
+/** The file's bytes as written. Task Scheduler reads UTF-16. */
+const content = (plan: Plan): Buffer =>
+  plan.kind === "schtasks"
+    ? Buffer.from(`\u{FEFF}${plan.text}`, "utf16le")
+    : Buffer.from(plan.text);
+
 /** The record first, then the file the system reads. */
 export function writeFiles(home: string, plan: Plan, kept: Kept): void {
   writeKept(home, kept);
   mkdirSync(dirname(plan.file), { recursive: true, mode: 0o700 });
-  // Task Scheduler reads UTF-16.
-  const content =
-    plan.kind === "schtasks" ? Buffer.from(`\u{FEFF}${plan.text}`, "utf16le") : plan.text;
-  put(plan.file, content, plan.mode);
+  put(plan.file, content(plan), plan.mode);
 }
 
 export const thereIs = (path: string): boolean => {
@@ -279,28 +324,68 @@ export const thereIs = (path: string): boolean => {
   }
 };
 
-/** The text of the system's file, or undefined where there is none to read. */
-export function planText(plan: Plan): string | undefined {
+/** What is where the plan writes. `ours` is a plain file holding exactly the plan's bytes. */
+export function fileState(plan: Plan): "gone" | "ours" | "other" {
+  if (!thereIs(plan.file)) return "gone";
   try {
-    const encoding = plan.kind === "schtasks" ? "utf16le" : "utf8";
-    return readFileSync(plan.file, encoding).replace(/^\u{FEFF}/u, "");
+    const same = lstatSync(plan.file).isFile() && readFileSync(plan.file).equals(content(plan));
+    return same ? "ours" : "other";
   } catch {
-    return undefined;
+    return "other";
   }
 }
 
+/** The commands that remove by hand what is left alone. */
+export const removal = (plan: Plan): string[] => [
+  ...plan.stop.map((argv) => shownCommand(plan, argv)),
+  `rm ${shellWord(plan.file)}`,
+];
+
+const bytes = (path: string): Buffer | undefined => {
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+/** What was there before an attempt to write: it is put back where the attempt fails. */
+export const snapshot = (home: string, plan: Plan) => ({
+  record: bytes(join(home, KEEP_FILE)),
+  file: bytes(plan.file),
+  link: plan.link !== undefined && thereIs(plan.link),
+});
+
 /**
- * Whether the text is what `--keep` writes for this home, whatever Node and Taskville it names:
- * only such a file is this home's to take away.
+ * Takes back what one attempt did, and returns what is left to do by hand. Where nothing was
+ * there, or `watch off` came meanwhile, all of it goes. An earlier keeping stays as it was.
  */
-export function writtenFor(input: PlanInput, at: string | undefined, text: string): boolean {
-  const any = planKeep({ ...input, node: "@node@", script: "@script@" }, at);
-  if (typeof any === "string") return false;
-  const pattern = any.text
-    .replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")
-    .replace("@node@", () => "[^\\n]*?")
-    .replace("@script@", () => "[^\\n]*?");
-  return new RegExp(`^${pattern}$`).test(text);
+export async function takeBack(
+  home: string,
+  plan: Plan,
+  services: Services,
+  was: ReturnType<typeof snapshot>,
+): Promise<string[]> {
+  const record = join(home, KEEP_FILE);
+  const turnedOff = readKept(home) === undefined;
+  const putBack = (path: string, old: Buffer, mode: number) => {
+    if (bytes(path)?.equals(old) !== true) put(path, old, mode);
+  };
+  if (turnedOff || was.file === undefined) {
+    const byHand = await takeAway(home, plan, services);
+    if (!turnedOff && was.record !== undefined) putBack(record, was.record, 0o600);
+    return byHand;
+  }
+  if (was.record !== undefined) putBack(record, was.record, 0o600);
+  putBack(plan.file, was.file, plan.mode);
+  if (!was.link && plan.link !== undefined) rmSync(plan.link, { force: true });
+  // Stopped, not disabled, and the manager reads the old file again.
+  const stop = plan.kind === "systemd" ? [["systemctl", "--user", "stop", plan.name]] : plan.stop;
+  const byHand: string[] = [];
+  for (const argv of [...stop, ...plan.forget]) {
+    if (!(await services.run(argv)).ok) byHand.push(shownCommand(plan, argv));
+  }
+  return byHand;
 }
 
 /**
@@ -341,49 +426,78 @@ export async function takeAway(
 }
 
 /**
- * Why it would not come back after a restart, from files alone. `expected` is the plan for what
- * the record names.
+ * Why `watch run` would not share from what is kept, from files alone. Asked by it and by
+ * `status`, so that the two cannot disagree. `auth`: it is about the rig's key.
  */
 export function keptProblems(
   home: string,
   kept: Kept,
-  expected: Plan,
-  platform: string,
-  view?: ParentView,
-): string[] {
-  const problems: string[] = [];
-  if (kept.ended === "bad_key") problems.push("The relay refused this computer's key.");
+  {
+    platform,
+    node,
+    script,
+    view,
+  }: { platform: string; node: string; script: string; view?: ParentView | undefined },
+): { why: string[]; auth: boolean } {
+  const unsupported = privateFilesProblem(platform);
+  if (unsupported !== undefined) return { why: [unsupported], auth: false };
+  const why: string[] = [];
+  let auth = false;
+  const open = homeProblem(home, view);
+  if (open !== undefined) why.push(`${open}.`);
   if (kept.home !== home) {
-    problems.push(
-      `This home was moved or copied from ${kept.home}, which the service still names.`,
-    );
+    why.push(`This home was moved or copied from ${kept.home}, which the service still names.`);
   }
-  const text = planText(expected);
-  if (text === undefined) problems.push(`${expected.file} is gone.`);
-  else if (text !== expected.text) {
-    problems.push(`${expected.file} is not what \`--keep\` writes: it was changed since.`);
+  if (kept.ended === "bad_key") {
+    why.push("The relay refused this computer's key.");
+    auth = true;
   }
-  if (expected.link !== undefined && !thereIs(expected.link)) {
-    problems.push(`It is not enabled: ${expected.link} is gone.`);
-  }
-  if (!existsSync(kept.node)) {
-    problems.push(`The Node it starts, ${kept.node}, is not there any more.`);
-  }
-  if (!existsSync(kept.script)) {
-    problems.push(`The Taskville it starts, ${kept.script}, is not there any more.`);
-  }
-  if (existsSync(kept.node) && existsSync(kept.script)) {
-    const open = startsProblem(kept.node, kept.script, view);
-    if (open !== undefined) problems.push(`${open}.`);
-  }
+  const gone = [
+    ["Node", node],
+    ["Taskville", script],
+  ].filter(([, path]) => !existsSync(path as string));
+  for (const [what, path] of gone)
+    why.push(`The ${what} it starts, ${path}, is not there any more.`);
+  const starts = gone.length === 0 ? startsProblem(node, script, view) : undefined;
+  if (starts !== undefined) why.push(`${starts}.`);
   const relay = relayAddress(kept.relay);
   if (relay !== undefined) {
+    let key: string | undefined;
     try {
-      const why = keyOfAnotherRelay(home, relay, platform);
-      if (why !== undefined) problems.push(`The stored rig key ${why}.`);
+      const other = keyOfAnotherRelay(home, relay, platform);
+      if (other !== undefined) key = `The stored rig key ${other}.`;
     } catch (error) {
-      problems.push(`${(error as Error).message}.`);
+      key = `${(error as Error).message}.`;
+    }
+    if (key !== undefined) {
+      why.push(key);
+      auth = true;
     }
   }
-  return problems;
+  return { why, auth };
+}
+
+const leadsTo = (link: string, file: string): boolean => {
+  try {
+    return realpathSync(link) === realpathSync(file);
+  } catch {
+    return false;
+  }
+};
+
+/** Why the system would not start it: its file, what enables it, and the folders they are in. */
+export function startProblems(expected: Plan, view?: ParentView): string[] {
+  const { file, link } = expected;
+  const why: string[] = [];
+  const state = fileState(expected);
+  if (state === "gone") why.push(`${file} is gone.`);
+  else if (state === "other") {
+    why.push(`${file} is not what \`--keep\` writes: it was changed since.`);
+  }
+  if (link !== undefined && !leadsTo(link, file)) {
+    why.push(`It is not enabled: ${link} does not lead to ${file}.`);
+  }
+  const open = foldersProblem(expected, view);
+  if (open !== undefined) why.push(`${open}.`);
+  return why;
 }

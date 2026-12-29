@@ -121,8 +121,7 @@ function target(home: string, relay: string): RelayAddress {
 }
 
 /** What of the states may leave the computer. What is previewed and what is sent come from here. */
-function projector(home: string) {
-  const secret = idSecret(home);
+function projector(home: string, secret: Buffer = idSecret(home)) {
   const hash = (message: string) => createHmac("sha256", secret).update(message).digest();
   return (projects: readonly ProjectState[], names: Names) =>
     projectWatch({ projects, names, hash });
@@ -145,10 +144,12 @@ export async function preview(options: {
   names: Names;
   signal?: AbortSignal | undefined;
   waitMs?: number;
+  /** Used in place of the home's ID secret, which is then neither read nor made. */
+  secret?: Buffer | undefined;
 }): Promise<Preview> {
   const { home, relay, names, signal, waitMs = PREVIEW_WAIT_MS } = options;
   target(home, relay);
-  const project = projector(home);
+  const project = projector(home, options.secret);
   const reading = new AbortController();
   let cause: EngineProblem = "engine_unreachable";
   const reader = followEngine({

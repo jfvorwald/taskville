@@ -203,6 +203,7 @@ export function readBackup(settingsPath: string): string | undefined {
 /** The part of `fs.Stats` the private-directory rule reads (injectable in tests). */
 export interface StatLike {
   uid: number;
+  gid?: number;
   mode: number;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;
@@ -236,6 +237,8 @@ export function privateDirProblem(
 export interface ParentView {
   lstat(path: string): StatLike | undefined;
   readlink(path: string): string;
+  /** A system file's text. A view without it reads none. */
+  read?(path: string): string | undefined;
 }
 
 const realView: ParentView = {
@@ -249,7 +252,45 @@ const realView: ParentView = {
     }
   },
   readlink: (path) => readlinkSync(path),
+  read: (path) => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return undefined;
+    }
+  },
 };
+
+/**
+ * This account's group where nobody else is in it, as Ubuntu gives every account: what that group
+ * may write, no other account may. Undefined, so shared, where the two files do not say so.
+ */
+export function ownGroup(
+  view: ParentView = realView,
+  uid: number | undefined = process.getuid?.(),
+  gid: number | undefined = process.getgid?.(),
+): number | undefined {
+  const rows = (path: string) =>
+    view
+      .read?.(path)
+      ?.split("\n")
+      .map((line) => line.split(":"));
+  const accounts = rows("/etc/passwd");
+  const groups = rows("/etc/group")?.filter((group) => group[2] === String(gid));
+  if (accounts === undefined || groups === undefined || groups.length === 0) return undefined;
+  const mine = accounts.filter((a) => a[2] === String(uid)).map((a) => a[0]);
+  // An account from elsewhere (a directory service) says nothing about who else is in its group.
+  if (mine.length === 0) return undefined;
+  if (accounts.some((a) => a[3] === String(gid) && a[2] !== String(uid))) return undefined;
+  const others = groups.some((group) =>
+    (group[3] ?? "").split(",").some((member) => member !== "" && !mine.includes(member)),
+  );
+  return others ? undefined : gid;
+}
+
+/** Whether another account may write it: `group`, where given, counts as this account alone. */
+const openToOthers = (stat: StatLike, group: number | undefined): boolean =>
+  (stat.mode & (group !== undefined && stat.gid === group ? 0o002 : GROUP_OTHER_WRITE)) !== 0;
 
 const MAX_SYMLINK_HOPS = 40;
 
@@ -269,6 +310,7 @@ export function parentDirProblem(
   view: ParentView = realView,
   uid: number | undefined = process.getuid?.(),
   allowSticky = true,
+  group?: number,
 ): string | undefined {
   const split = (p: string) => p.split("/").filter((part) => part !== "");
   const trusted = (stat: StatLike) => uid === undefined || stat.uid === uid || stat.uid === 0;
@@ -278,7 +320,7 @@ export function parentDirProblem(
   // An ancestor directory is unsafe when someone else owns it or can write it without the sticky bit.
   const dirProblem = (dir: string, stat: StatLike) => {
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
-    if ((stat.mode & GROUP_OTHER_WRITE) !== 0 && !(allowSticky && (stat.mode & STICKY) !== 0)) {
+    if (openToOthers(stat, group) && !(allowSticky && (stat.mode & STICKY) !== 0)) {
       // A sticky folder is every account's on purpose: no chmod of it is the answer.
       if ((stat.mode & STICKY) !== 0) {
         return `${dir} is shared by every account, so ${path} is not safe under it; keep it in a folder of your own`;
@@ -329,11 +371,15 @@ export function parentDirProblem(
  */
 export function runtimeProblem(
   path: string,
-  { run = true, view = realView }: { run?: boolean; view?: ParentView | undefined } = {},
+  {
+    run = true,
+    view = realView,
+    group,
+  }: { run?: boolean; view?: ParentView | undefined; group?: number | undefined } = {},
 ): string | undefined {
   try {
     if (!isAbsolute(path)) return `${path} is not an absolute path`;
-    const above = parentDirProblem(path, view, process.getuid?.(), false);
+    const above = parentDirProblem(path, view, process.getuid?.(), false, group);
     if (above !== undefined) return above;
     const resolved = realpathSync(path);
     const file = lstatSync(resolved);
@@ -341,7 +387,7 @@ export function runtimeProblem(
     if (file.uid !== 0 && file.uid !== process.getuid?.()) {
       return `${resolved} is owned by another user, who could replace it`;
     }
-    if ((file.mode & GROUP_OTHER_WRITE) !== 0) {
+    if (openToOthers(file, group)) {
       return `${resolved} is writable by other accounts; run chmod go-w ${resolved} first`;
     }
     accessSync(resolved, run ? constants.X_OK : constants.R_OK);
