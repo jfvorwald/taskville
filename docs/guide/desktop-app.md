@@ -62,7 +62,7 @@ Linux:
 T="$HOME/Taskville-linux-x64"; taskville() { "$T/resources/node/bin/node" "$T/resources/app/engine/bin/taskville.js" "$@"; }
 ```
 
-macOS:
+macOS (this line has not been run on a Mac yet):
 
 ```sh
 T=/Applications/Taskville.app/Contents/Resources; taskville() { "$T/node/bin/node" "$T/app/engine/bin/taskville.js" "$@"; }
