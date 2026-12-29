@@ -259,10 +259,20 @@ test.describe("the Everyday minute, played as it happens", () => {
     // The two at Workshop: where each stands, and what it does with which file. The helper reads
     // at Archives in the table of fixtures/moments/README.md, but a helper stands with the one it
     // works for: at 00:30 it is beside the one who asks, so no building is asked of it.
+    const figures = bodies({ walkers: score.robots, view: score.view, desktop: true });
     for (const session of [SESSION.layer, SESSION.palette]) {
-      const body = of(session)?.body;
-      const stands = body ? buildingAt(body) : "no line to its figure";
-      soft(stands, `the building ${session} stands at`).toBe("Workshop");
+      const card = of(session);
+      const robot = score.robots.find((r) => r.id === card?.agent);
+      soft(robot && buildingAt(robot), `the building ${session} stands at`).toBe("Workshop");
+      // A card shows whose it is by standing beside its robot, or by a line that starts on it.
+      const figure = figures.get(card?.agent ?? "");
+      const from = card?.line;
+      const at = from ? { left: from.x, top: from.y, right: from.x, bottom: from.y } : card?.box;
+      const off = at && figure ? Math.round(gap(at, figure)) : Number.NaN;
+      console.log(`00:30 ${session.slice(-3)}: ${from ? "line" : "beside"}, ${off} px off`);
+      soft(off, `the card of ${session} is off its robot by`).toBeLessThanOrEqual(
+        from ? 0 : BESIDE,
+      );
     }
     soft(of(SESSION.layer)?.text).toBe(
       `Brindlefin ${clock(STARTED.layer)} Kite Fen Editing canopy-layer.ts`,
@@ -924,6 +934,8 @@ test("a word is seen only after a paint of its own, however often the page is as
 
 /** A session's robot as drawn around its feet in the desktop view (`drawnRobot.ts`). */
 const ROBOT = { left: -27, top: -84, right: 27, bottom: 10 };
+/** How near its robot a card with no line stands (`BESIDE` in the page's `layout.ts`). */
+const BESIDE = 16;
 
 type Area = { left: number; top: number; right: number; bottom: number };
 

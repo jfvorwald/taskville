@@ -114,10 +114,18 @@ export function updates(): Awaited_[] {
 
 export interface Read {
   /**
-   * The visible text of every card, in the order of the page, and where its line ends on its
-   * figure; null for a card with no line.
+   * The visible text of every card, in the order of the page, where it stands, and where its line
+   * starts on its figure; null for a card with no line, which one beside its figure has none of.
    */
-  cards: { agent: string; text: string; body: { x: number; y: number } | null }[];
+  cards: {
+    agent: string;
+    text: string;
+    box: { left: number; top: number; right: number; bottom: number };
+    line: { x: number; y: number } | null;
+  }[];
+  /** Where each robot stands in the world, and the city's place in the window. */
+  robots: { id: string; x: number; z: number }[];
+  view: { left: number; top: number; width: number; height: number };
   recent: string;
   /** The page's accessibility tree. */
   tree: string;
@@ -128,8 +136,10 @@ const probeOf = ({ page }: CityPage): Promise<Probe> =>
 
 export async function read({ page }: CityPage): Promise<Read> {
   const tree = await page.locator("body").ariaSnapshot();
-  const { cards, recent } = await page.evaluate(() => {
-    const body = (agent: string) => {
+  const { cards, robots, view, recent } = await page.evaluate(() => {
+    const hook = window as unknown as { __taskvilleMovement(): Read["robots"] };
+    const city = (document.querySelector("canvas") as HTMLCanvasElement).getBoundingClientRect();
+    const lineStart = (agent: string) => {
       const line = `[data-testid="miniature-line"][data-for="${CSS.escape(agent)}"]`;
       const { x, y } = document.querySelector<SVGElement>(line)?.dataset ?? {};
       return x === undefined ? null : { x: Number(x), y: Number(y) };
@@ -141,13 +151,16 @@ export async function read({ page }: CityPage): Promise<Read> {
           agent: e.dataset.agentId ?? "",
           // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
           text: e.innerText.replace(/\s+/g, " ").trim(),
-          body: body(e.dataset.agentId ?? ""),
+          box: e.getBoundingClientRect().toJSON(),
+          line: lineStart(e.dataset.agentId ?? ""),
         })),
+      robots: hook.__taskvilleMovement().map(({ id, x, z }) => ({ id, x, z })),
+      view: { left: city.left, top: city.top, width: city.width, height: city.height },
       // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
       recent: document.querySelector<HTMLElement>('[data-testid="recent-line"]')?.innerText ?? "",
     };
   });
-  return { cards, recent, tree };
+  return { cards, robots, view, recent, tree };
 }
 
 export interface Minute {
