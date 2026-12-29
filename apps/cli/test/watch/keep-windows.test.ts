@@ -24,6 +24,24 @@ import { sharing } from "../../src/watch/state.ts";
 import { spellings } from "./helpers.ts";
 import { type Rig, rig, WAIT } from "./keep-rig.ts";
 
+/** What was asked for by its path, whether or not it is there. */
+const { looked } = vi.hoisted(() => ({ looked: [] as string[] }));
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    existsSync: (path: string) => {
+      looked.push(path);
+      return fs.existsSync(path);
+    },
+    statSync: ((path: string, options?: never) => {
+      looked.push(path);
+      return fs.statSync(path, options);
+    }) as typeof fs.statSync,
+  };
+});
+
 const ME = "S-1-5-21-1111111111-2222222222-3333333333-1001";
 const EVERYONE = "S-1-1-0";
 const SYSTEM_ROOT = "C:\\Windows";
@@ -533,6 +551,29 @@ describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
     expect(on.scheduler.tasks.size).toBe(1);
     expect(existsSync(on.record())).toBe(false);
   });
+
+  it.each<[string, Partial<Registered>, RegExp]>([
+    ["is disabled", { enabled: false }, /is disabled in the Task Scheduler/],
+    ["has no logon trigger", { atLogon: false }, /does not start when you log on/],
+    [
+      "waits for another account's logon",
+      { logonUser: "S-1-5-21-9-9-9-1002" },
+      /does not start when you log on/,
+    ],
+  ])("starts nothing and takes it all back where the task %s", async (_, change, why) => {
+    const on = await windows();
+    on.scheduler.alters = (task) => ({ ...task, ...change });
+
+    const command = on.keep();
+
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toMatch(why);
+    expect(command.said.err).toMatch(/nothing is kept/);
+    expect(on.verbs()).toEqual(["/Create", "/Delete"]);
+    expect(on.scheduler.tasks.size).toBe(0);
+    expect(existsSync(on.record())).toBe(false);
+    expect(existsSync(on.file())).toBe(false);
+  });
 });
 
 describe("watch off on Windows", { timeout: 60_000 }, () => {
@@ -807,6 +848,34 @@ describe("watch status on Windows", { timeout: 60_000 }, () => {
     expect(said).toContain("It will not come back by itself:");
     expect(said).toMatch(why);
     expect(on.scheduler.calls).toEqual([]);
+  });
+
+  it.each<[string, "node" | "script", (on: Awaited<ReturnType<typeof windows>>) => string]>([
+    ["Node is on a share", "node", () => "//other.invalid/share/node.exe"],
+    ["Taskville is on a share", "script", () => "//other.invalid/share/taskville.js"],
+    [
+      "a folder on the way to Node leads to a share",
+      "node",
+      (on) => {
+        const link = join(on.at.user.path, "programs");
+        symlinkSync("//other.invalid/share", link, "dir");
+        return join(link, "node.exe");
+      },
+    ],
+  ])("looks up nothing there where %s, and says that it will not come back", async (_, key, of) => {
+    const on = await windows();
+    on.left();
+    const away = of(on);
+    const record = JSON.parse(readFileSync(on.record(), "utf8"));
+    writeFileSync(on.record(), JSON.stringify({ ...record, [key]: away }));
+    looked.length = 0;
+
+    const said = await on.status();
+
+    expect(looked).toContain(key === "node" ? on.at.script : on.at.node);
+    expect(looked.filter((path) => path.startsWith(away))).toEqual([]);
+    expect(said).toContain("It will not come back by itself:");
+    expect(said).toContain(`${away}, is not on a local drive, so it was not looked up.`);
   });
 
   it("says that it comes back, and by which task", async () => {

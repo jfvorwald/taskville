@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import {
+  onLocalDrive,
   presentHomeProblem,
   type RunPowerShell,
 } from "@taskville/engine/src/config/private-files.ts";
@@ -555,13 +556,20 @@ export function keptProblems(
     why.push("The relay refused this computer's key.");
     auth = true;
   }
-  const gone = [
+  let there = true;
+  for (const [what, path] of [
     ["Node", node],
     ["Taskville", script],
-  ].filter(([, path]) => !existsSync(path as string));
-  for (const [what, path] of gone)
-    why.push(`The ${what} it starts, ${path}, is not there any more.`);
-  if (gone.length === 0) {
+  ] as const) {
+    // A record can name anything: looking on a share would sign in to the server it names.
+    const away = windows && !onLocalDrive(path, check);
+    if (!away && existsSync(path)) continue;
+    there = false;
+    why.push(
+      `The ${what} it starts, ${path}, ${away ? "is not on a local drive, so it was not looked up" : "is not there any more"}.`,
+    );
+  }
+  if (there) {
     const found = windows ? programsCheck(node, script, check) : undefined;
     const starts = windows
       ? found && "problem" in found

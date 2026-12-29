@@ -736,8 +736,11 @@ async function keepOn(
       if (plan.task !== undefined && argv[1] === "/Create") {
         const task = readTask(plan.name, io.checkWindows);
         if (task === undefined || task === "none" || !isWritten(task, plan.task)) {
-          fail("The Task Scheduler does not hold the task as it was written");
+          return fail("The Task Scheduler does not hold the task as it was written");
         }
+        // It may be the one that was written and still never start again by itself.
+        const [never] = taskProblems(plan, task);
+        if (never !== undefined) fail(never.replace(/\.$/, ""));
       }
     }
     const found = await sharingKept(io, home, at, earlier);
