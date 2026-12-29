@@ -190,15 +190,20 @@ describe("watch status after the clock was set", { timeout: 60_000 }, () => {
     expect(readRecord(at.engine.home)).toBeUndefined();
   });
 
-  it("says of a kept one that does not run its beat neither off nor that it is not running", async () => {
-    const at = await rig();
-    expect(await at.keep().done).toBe(0);
-    await at.manager.service?.stop();
-    const pid = sleeper();
-    held(at, pid, { kept: true });
-    dated(at.engine.home, DAY_MS);
-    const text = await at.status();
-    expect(text).toContain("Sharing may be on");
-    expect(text).not.toMatch(/Sharing is off|It is not running now/);
-  });
+  // The stand-in for the service manager is one of Linux.
+  const linux = it.skipIf(process.platform === "win32");
+  linux(
+    "says of a kept one that does not run its beat neither off nor that it is not running",
+    async () => {
+      const at = await rig();
+      expect(await at.keep().done).toBe(0);
+      await at.manager.service?.stop();
+      const pid = sleeper();
+      held(at, pid, { kept: true });
+      dated(at.engine.home, DAY_MS);
+      const text = await at.status();
+      expect(text).toContain("Sharing may be on");
+      expect(text).not.toMatch(/Sharing is off|It is not running now/);
+    },
+  );
 });
