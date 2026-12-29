@@ -354,7 +354,8 @@ describe("projects from the config file", () => {
 describe("git watcher (M2.09)", () => {
   it("serve records a configured repository's commits and branches", async () => {
     const home = tempDir();
-    const repoDir = tempDir("taskville-repo-");
+    // Under 20 characters: a longer random name in a Windows path may read as a key.
+    const repoDir = tempDir("tv-repo-");
     const repo = realpathSync(repoDir.path);
     const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env });

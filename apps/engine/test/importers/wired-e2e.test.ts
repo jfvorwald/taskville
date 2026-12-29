@@ -162,7 +162,8 @@ async function expectReplays(archiveId: string): Promise<void> {
 }
 
 beforeAll(async () => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), "taskville-m811-")));
+  // Under 20 characters: a longer random name in a Windows path may read as a key.
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "tv-m811-")));
   home = join(tmp, "tv-home");
   root = join(tmp, "work", "repo");
   const configDir = join(tmp, "claude-config");
