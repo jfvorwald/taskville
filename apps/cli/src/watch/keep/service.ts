@@ -537,16 +537,16 @@ export async function takeAway(
   const run = async (argv: string[]) => (await services?.run(argv))?.ok === true;
   remove(join(home, KEEP_FILE));
   if (plan.task !== undefined) {
-    const task = readTask(plan.name, check);
+    let task = readTask(plan.name, check);
+    // Only the task that was written is ended and removed, not one that was changed since.
+    if (made && task !== undefined && task !== "none" && isWritten(task, plan.task)) {
+      for (const argv of plan.stop) await run(argv);
+      task = readTask(plan.name, check);
+    }
     if (task !== "none") {
-      // Only the task that was written is ended and removed.
-      const ours = made && task !== undefined && isWritten(task, plan.task);
-      // One that was changed since it was last looked at is left, and the file it goes by with it.
-      if (made && task !== undefined && !ours) return [...byHand, ...removal(plan, true)];
-      if (ours) for (const argv of plan.stop) await run(argv);
-      if (!ours || readTask(plan.name, check) !== "none") {
-        byHand.push(...plan.stop.map((argv) => shownCommand(plan, argv)));
-      }
+      // It is there, or may be. The file it goes by stays with it, and tells the next `off` of it.
+      if (made) return [...byHand, ...removal(plan, true)];
+      byHand.push(...plan.stop.map((argv) => shownCommand(plan, argv)));
     }
     if (fileState(plan) === "other") byHand.push(deletion(plan, plan.file));
     else remove(plan.file);
@@ -630,6 +630,10 @@ export function keptProblems(
         : undefined
       : startsProblem(node, script, view);
     if (starts !== undefined) why.push(`${starts}.`);
+    // The task is still that account's, whatever else is well: a home can be put back under a new one.
+    if (found && "me" in found && kept.user !== undefined && kept.user !== found.me) {
+      why.push(`It was kept for another account of this computer (${kept.user}), not for yours.`);
+    }
   }
   const relay = relayAddress(kept.relay);
   if (relay !== undefined) {

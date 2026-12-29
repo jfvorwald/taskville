@@ -710,11 +710,16 @@ describe("watch off on Windows", { timeout: 60_000 }, () => {
     const off = on.win(["off"]);
 
     expect(await off.done).toBe(1);
-    expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    const byHand = [`${SCHTASKS} /Delete /TN ${name} /F\n`, on.file()];
+    for (const each of byHand) expect(off.said.out).toContain(each);
     expect(off.said.out).toMatch(/sends nothing more/i);
     expect(existsSync(on.record())).toBe(false);
-    expect(existsSync(on.file())).toBe(false);
     expect(await on.scheduler.service?.done).toBe(0);
+    // It tells of the task, also to the next one.
+    expect(existsSync(on.file())).toBe(true);
+    const again = on.win(["off"]);
+    expect(await again.done, again.said.err).toBe(0);
+    for (const each of byHand) expect(again.said.out).toContain(each);
   });
 
   it("names the command where the task cannot be removed", async () => {
@@ -726,7 +731,9 @@ describe("watch off on Windows", { timeout: 60_000 }, () => {
 
     expect(await off.done).toBe(1);
     expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    expect(off.said.out).toContain(on.file());
     expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(on.file())).toBe(true);
   });
 
   it("removes nothing by a record that names another file, and names the commands", async () => {
@@ -1457,6 +1464,29 @@ describe("watch status on Windows", { timeout: 60_000 }, () => {
 
     expect(await on.status()).toContain("It comes back by itself");
   });
+
+  // As a home put back at its path under a new account, with the old account's task still there.
+  it.each(["S-1-5-21-9-9-9-1002", ""])(
+    "says that it will not come back where it was kept for another account (trigger for %j)",
+    async (logonUser) => {
+      const on = await windows();
+      const name = on.left();
+      const other = "S-1-5-21-9-9-9-1002";
+      const record = JSON.parse(readFileSync(on.record(), "utf8"));
+      writeFileSync(on.record(), JSON.stringify({ ...record, user: other }));
+      const task = on.scheduler.tasks.get(name) as Registered;
+      on.scheduler.tasks.set(name, { ...task, user: other, logonUser });
+
+      const said = await on.status();
+
+      expect(said).toContain("It will not come back by itself:");
+      expect(said).toContain(`It was kept for another account of this computer (${other})`);
+      const run = on.win(["run"]);
+      expect(await run.done).not.toBe(0);
+      expect(run.said.err).toContain("It was kept for another account");
+      expect(on.at.relay.states()).toEqual([]);
+    },
+  );
 
   it("does not guess where the scheduler does not answer", async () => {
     const on = await windows();
