@@ -63,7 +63,7 @@ export function readOwn(
 }
 
 /**
- * Folders whose macOS access list was read and lets nobody in. Every sign-in comes through
+ * Folders whose macOS access list was read and lets nobody else in. Every sign-in comes through
  * `ownFolder`, and reading a list starts a program, so a clean one is read once in a run.
  */
 const listsRead = new Set<string>();
@@ -92,13 +92,14 @@ export function ownFolder(
   }
   try {
     // The list is read below, once.
-    ensurePrivateDir(folder, null);
+    ensurePrivateDir(folder, { read: null });
   } catch {
     // Its own words speak of the Taskville home.
     throw new UntrustedError(`${folder} must be a folder of this account, not a link.`);
   }
   if (!listsRead.has(folder)) {
-    const open = macListProblem(folder, acl);
+    // Shut to everyone else, as the home is: the files in it are behind that.
+    const open = macListProblem(folder, acl, { shut: true });
     if (open !== undefined) throw new UntrustedError(open);
     listsRead.add(folder);
   }

@@ -4,7 +4,6 @@ import {
   closeSync,
   constants,
   lstatSync,
-  mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -24,7 +23,7 @@ import {
 import { wirePermissionBridge } from "@taskville/engine/src/bridge/wire.ts";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { ensureHome, ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
-import { openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
+import { makeFolder, openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { type EvidenceStore, openEvidenceStore } from "@taskville/engine/src/evidence/index.ts";
@@ -271,7 +270,8 @@ export async function acquireLock(
 ): Promise<() => void> {
   const alive = deps.pidAlive ?? pidAlive;
   const path = join(home, deps.file ?? LOCK_FILE);
-  mkdirSync(home, { recursive: true, mode: 0o700 });
+  // First on the way of a start: what makes the home here takes the handed-down list off it.
+  makeFolder(home);
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
     try {

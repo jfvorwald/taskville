@@ -1,10 +1,11 @@
-import { chmodSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, lstatSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadOrCreateToken } from "../auth/token-file.ts";
 import {
   enterHome,
   macListProblem,
+  makeFolder,
   openPrivateHome,
   type ReadAcl,
   type RunPowerShell,
@@ -103,7 +104,8 @@ export function ensureHome(
   // Looked at again, whatever was found before: the tokens are written next.
   const problem = openPrivateHome(paths.home, { platform, run, fresh: true });
   if (problem !== undefined) throw new HomeError(problem);
-  ensurePrivateDir(paths.home);
+  ensurePrivateDir(paths.home, { shut: true });
+  // Behind the home, which is shut.
   ensurePrivateDir(paths.spoolDir);
   const cliToken = loadOrCreateToken(paths.token);
   const bridgeToken = loadOrCreateToken(paths.bridgeToken);
@@ -115,10 +117,16 @@ export function ensureHome(
   return { paths, cliToken, bridgeToken };
 }
 
-/** `acl` reads a macOS access list; null leaves the list unread. */
-export function ensurePrivateDir(dir: string, acl: ReadAcl | null | undefined = readMacList): void {
+/**
+ * `read` reads a macOS access list; null leaves the list unread. `shut` says that nobody else has
+ * any business in the folder (`macListProblem`), as in the home.
+ */
+export function ensurePrivateDir(
+  dir: string,
+  { read = readMacList, shut = false }: { read?: ReadAcl | null; shut?: boolean } = {},
+): void {
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    makeFolder(dir);
   } catch (err) {
     throw new HomeError(`cannot create directory ${dir}: ${(err as Error).message}`);
   }
@@ -135,7 +143,7 @@ export function ensurePrivateDir(dir: string, acl: ReadAcl | null | undefined = 
     throw new HomeError(`${dir} is owned by another user`);
   }
   // Before the mode is touched: a refusal changes nothing.
-  const open = macListProblem(dir, acl ?? undefined);
+  const open = macListProblem(dir, read ?? undefined, { shut });
   if (open !== undefined) throw new HomeError(open);
   if ((stats.mode & 0o777) !== 0o700) chmodSync(dir, 0o700);
 }

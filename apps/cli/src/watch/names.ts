@@ -2,10 +2,10 @@
 // 0600. Each is checked with the safe list's own schema when it is set and when it is read: one
 // bad name would stop the whole state from being sent.
 
-import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WatchInput } from "@taskville/domain/watch";
-import { openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
+import { makeFolder, openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { WATCH_NAME_MAX, watchNameSchema } from "@taskville/protocol";
 import { CliError, EXIT } from "../errors.ts";
@@ -68,7 +68,7 @@ export function setName(home: string, of: "sessions" | { project: string }, name
   const temp = `${path}.${process.pid}.tmp`;
   const problem = openPrivateHome(home);
   if (problem !== undefined) throw new CliError(EXIT.auth, problem);
-  mkdirSync(home, { recursive: true, mode: 0o700 });
+  makeFolder(home);
   rmSync(temp, { force: true });
   writeFileSync(temp, `${JSON.stringify(next)}\n`, { mode: 0o600, flag: "wx" });
   replaceFile(temp, path);

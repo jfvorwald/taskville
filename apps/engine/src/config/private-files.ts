@@ -20,7 +20,7 @@
 // it). Backup Operators can read past any access list.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, parse, resolve, sep, win32 } from "node:path";
 
@@ -879,6 +879,47 @@ const listByLs: ReadAcl = (path) => {
 export const readMacList: ReadAcl | undefined =
   process.platform === "darwin" ? oncePerTurn(listByLs) : undefined;
 
+/** Takes the access list off a path. */
+export type DropList = (path: string) => void;
+
+const dropByChmod: DropList = (path) => {
+  try {
+    execFileSync("/bin/chmod", ["-N", path], {
+      env: { LC_ALL: "C" },
+      stdio: "ignore",
+      timeout: 5_000,
+    });
+  } catch {
+    // The list is read next, and says what is still there.
+  }
+};
+
+/** The `chmod -N` of macOS, in an empty environment; nothing to take off on another system. */
+export const dropMacList: DropList | undefined =
+  process.platform === "darwin" ? dropByChmod : undefined;
+
+/**
+ * Creates `dir`, and what is above it, mode 0700 where missing. macOS hands a folder's list down to
+ * what is made in it, so the list comes off `dir` where this very call made it. A folder that was
+ * there before keeps its list, and is asked about it.
+ */
+export function makeFolder(dir: string, drop: DropList | undefined = dropMacList): void {
+  const all = () => mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (drop === undefined) {
+    all();
+    return;
+  }
+  try {
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+    // Alone, so that it fails where something is there already: that one was not made here.
+    mkdirSync(dir, { mode: 0o700 });
+  } catch {
+    all();
+    return;
+  }
+  drop(dir);
+}
+
 /** What an entry may allow and still change nothing. Any other word, a new one too, may change. */
 const MAC_HARMLESS = new Set([
   "read",
@@ -900,13 +941,15 @@ const MAC_ENTRY = /^ (\d+): (.+) (allow|deny) ([a-z_]+(?:,[a-z_]+)*)$/;
 /**
  * Why the access list of `path` lets an account other than this one and root change it, with the
  * command that takes the list away; undefined where it does not, and where `read` is undefined, as
- * off macOS. `admins` lets the group `admin` in, where the caller takes it for the mode too. A list
- * that cannot be read, or a line that is not understood, counts as open.
+ * off macOS. `admins` lets the group `admin` in, where the caller takes it for the mode too. `shut`
+ * is for a folder of mode 0700, where nobody else has any business: whatever an entry allows is
+ * refused there, reading too, which a list hands down to the files made inside. A list that cannot
+ * be read, or a line that is not understood, counts as open.
  */
 export function macListProblem(
   path: string,
   read: ReadAcl | undefined,
-  { admins = false, user = () => userInfo().username } = {},
+  { admins = false, shut = false, user = () => userInfo().username } = {},
 ): string | undefined {
   if (read === undefined) return undefined;
   const word = /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
@@ -922,11 +965,12 @@ export function macListProblem(
   for (const [index, line] of lines.entries()) {
     const [, number, name = "", kind, rights = ""] = MAC_ENTRY.exec(line) ?? [];
     if (number !== String(index)) return unread;
-    if (kind === "deny" || rights.split(",").every((right) => MAC_HARMLESS.has(right))) continue;
+    if (kind === "deny") continue;
+    if (!shut && rights.split(",").every((right) => MAC_HARMLESS.has(right))) continue;
     const who = name.replace(/ inherited$/, "");
     if (who === `user:${user()}` || who === "user:root") continue;
     if (admins && who === "group:admin") continue;
-    return `${path} has an access list that lets ${who} change it; ${mend}`;
+    return `${path} has an access list that lets ${who} ${shut ? "into" : "change"} it; ${mend}`;
   }
   return undefined;
 }

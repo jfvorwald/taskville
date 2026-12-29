@@ -19,7 +19,10 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import {
+  type DropList,
+  dropMacList,
   macListProblem,
+  makeFolder,
   type ReadAcl,
   readMacList,
 } from "@taskville/engine/src/config/private-files.ts";
@@ -249,12 +252,14 @@ const STICKY = 0o1000;
  * the installer only refuses, because a refusal must change nothing. That, and the parent check
  * below, is why this mirrors the engine's check rather than calling it: the engine's function
  * creates, chmods and throws `HomeError`. Both ask `macListProblem` about a macOS access list.
+ * `shut` is for the home, which nobody else has any business in; what is in it is behind it.
  */
 export function privateDirProblem(
   path: string,
   stat: StatLike,
   uid: number | undefined,
   view: Pick<ParentView, "acl"> = realView,
+  shut = true,
 ): string | undefined {
   if (stat.isSymbolicLink()) return `${path} is a symlink; refusing to use it`;
   if (!stat.isDirectory()) return `${path} is not a directory`;
@@ -262,7 +267,7 @@ export function privateDirProblem(
   if ((stat.mode & GROUP_OTHER_WRITE) !== 0) {
     return `${path} is writable by group or other (mode ${(stat.mode & 0o777).toString(8)}); run chmod 700 ${path} first`;
   }
-  return macListProblem(path, view.acl);
+  return macListProblem(path, view.acl, { shut });
 }
 
 export interface ParentView {
@@ -274,6 +279,8 @@ export interface ParentView {
   list?(path: string): string | undefined;
   /** What `ls -lde` prints of a path, on macOS only. A view without it reads no list. */
   acl?: ReadAcl | undefined;
+  /** Takes the list off a folder that the installer has just made (`makeFolder`). */
+  drop?: DropList | undefined;
 }
 
 /** `ls -ld` of the system, whose mode ends in a mark where there is an access list. */
@@ -291,6 +298,7 @@ export function listPath(path: string): string | undefined {
 }
 
 const realView: ParentView = {
+  drop: dropMacList,
   lstat: (path) => {
     try {
       return lstatSync(path);
@@ -518,19 +526,18 @@ export function checkHookRuntime(path: string, view?: ParentView): void {
 function privateDir(
   path: string,
   create: boolean,
-  checkParents: boolean,
+  // The home: its parents are checked too, and it is shut to everyone else.
+  isHome: boolean,
   view: ParentView = realView,
 ): void {
   const stat = lstatOrUndefined(path);
   const problem =
-    stat === undefined
-      ? checkParents
-        ? parentDirProblem(path, view)
-        : undefined
-      : (privateDirProblem(path, stat, process.getuid?.(), view) ??
-        (checkParents ? parentDirProblem(path, view) : undefined));
+    (stat === undefined
+      ? undefined
+      : privateDirProblem(path, stat, process.getuid?.(), view, isHome)) ??
+    (isHome ? parentDirProblem(path, view) : undefined);
   if (problem !== undefined) fail(problem);
-  if (stat === undefined && create) mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (stat === undefined && create) makeFolder(path, view.drop);
 }
 
 /**
@@ -560,11 +567,16 @@ export function checkShim(
 }
 
 /** Copies the shim into `<home>/hooks` (0700) as a 0755 file, atomically. */
-export function installShim(home: string, name: string, source: string): string {
-  privateDir(home, true, true);
+export function installShim(
+  home: string,
+  name: string,
+  source: string,
+  view: ParentView = realView,
+): string {
+  privateDir(home, true, true, view);
   const hooks = join(home, "hooks");
-  privateDir(hooks, true, false);
-  const { path } = checkShim(home, name, source);
+  privateDir(hooks, true, false, view);
+  const { path } = checkShim(home, name, source, view);
   writeAtomic(path, source, 0o755);
   return path;
 }
