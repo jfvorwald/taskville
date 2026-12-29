@@ -20,6 +20,192 @@ Entry format:
 
 ## Entries
 
+### L-346. A wait that runs out has to say which processes still live
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #779 · **Recorded by** lead
+- **What happened** Twice in some hundred runs the desktop app stood at "Starting Taskville" for good. The page "gave no answer", which I read as a page that hangs, and looked for a wait without a limit. A longer repeat that also printed each window's process showed that there was none: it had died, and the app had never asked to be told.
+- **Lesson** An app of several processes has to handle the death of each. A test's report on a wait that ran out names the processes that still live, not only what the window last showed.
+- **Action** The app opens the window again when its process dies, tested by killing it at each moment that matters (#779).
+
+### L-345. A stand-in cannot say what the real program does with its path
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #718 · **Recorded by** lead
+- **What happened** On Ubuntu the packed app asked for two `sudo` commands, and then still did not start where its folder's path had a space: Chromium takes the path of its sandbox helper apart at spaces. The start script's tests had used such folders all along, with a stand-in for the app. The proof on GitHub's Ubuntu found it once it worked in such a folder.
+- **Lesson** Try the real program in a folder with a space and letters outside ASCII, on every system it is for. And let a proof give the program's own last words, not only "timed out".
+- **Action** The start script says to move the folder, and the proof shows that sentence (#718).
+
+### L-344. Do not read a command to run out of text that was printed for a person
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #809 · **Recorded by** lead
+- **What happened** The app was to show one line of what `taskville init` had printed as the line to run. That text also holds names from a folder that may come from anybody, and one of them could look like such a line.
+- **Lesson** Make the line where it is shown, from the same function, and look only whether it was printed.
+- **Action** `claudeStart` makes it for both (#809).
+
+### L-343. Say what is recorded, not which thing it probably belongs to
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #790 · **Recorded by** lead
+- **What happened** After an answer the request card named what came of it, by looking for the call that the request was about. In three rounds of review it could each time be made to name another command.
+- **Lesson** Where nothing ties two records together, no rule of thumb is good enough for a sentence about them. Take the guess out and say only what is known.
+- **Action** The card says that the agent has finished a step, its turn or its session since, and nothing about the command (#790).
+
+### L-342. Two places that work out the same choice drift apart
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #790 · **Recorded by** lead
+- **What happened** The panel chose which request to show, and the city worked out again which card to mark. With a note being typed, or Codex requests set aside, they marked and showed different ones.
+- **Lesson** Let the one that decides say what it decided, and let the others ask it.
+- **Action** `shownRequest` holds it for both (#790).
+
+### L-341. Mending a folder by its path opens a gap, refusing it does not
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #773 · **Recorded by** lead
+- **What happened** On a Mac, Taskville took a wrong access list off its folder by itself. Between the look and the repair somebody else could put another folder in its place, and each review found a new way.
+- **Lesson** Where a check fails on something that others may reach, say so with the command that mends it, and stop. Repair only what this very run has made.
+- **Action** Nothing changes an access list any more (#773).
+
+### L-340. A changed rule breaks the tests that this computer cannot run
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #788, #789 · **Recorded by** lead
+- **What happened** Four branches passed everything here. The first run of all of them together on GitHub failed five tests: one needs a screen for the tray, three run differently on Windows, one depends on timing.
+- **Lesson** Before a branch is called ready, list the tests that are skipped here and touch the changed rule, and read them against the new one.
+- **Action** The five are corrected in #798. The tray's test now says that the number stays over a restart.
+
+### L-339. `rmSync` can return without an error and without having removed
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #793 · **Recorded by** lead
+- **What happened** Two processes tidied up the same folder at the same time. Node's `rmSync` with `force` found a file gone that it was about to remove, and returned as if it were done: 89 of 150 folders stayed, empty (Node 26.8.2). The first repair of this ticket had missed it.
+- **Lesson** Where another process may remove the same folder, look whether it is gone and go on until it is. Repeat a rare failure many times and look at what is left, before the cause is named.
+- **Action** `removeFolder` in the rehearsal, with a test of two processes (#798).
+
+### L-338. After a wait, ask again whether it is still the same folder
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #759 · **Recorded by** builder, lead
+- **What happened** `watch on --keep` on Windows asks the task scheduler several questions, and each takes a while. The home was compared too seldom, so another folder put in its place meanwhile could lose a file, or have its task started.
+- **Lesson** A check holds only for its moment. Compare again after every wait, and right before the step that cannot be taken back.
+- **Action** The folder is compared after every answer of the scheduler, before every removal and before the start (#759).
+
+### L-337. An expiry says that a hold ended, not that a need did
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #789 · **Recorded by** tester, builder
+- **What happened** After a restart of the engine an open request was called expired and vanished, while the agent still waited in its terminal.
+- **Lesson** Two things had one word. Name what ended, the engine's hold, and keep what did not, the agent's need, in words that say how sure it is.
+- **Action** Such a request is kept as "Possibly needs you" and is answered in the terminal (#789).
+
+### L-336. A limit raised for a slow machine has to be raised for the clean-up too
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #797 · **Recorded by** lead
+- **What happened** Tests had more time on GitHub's Windows machines, the hooks around them did not, and runs failed in the clean-up. A bound of 10 ms failed as well: Windows counts CPU time in steps of 15.6 ms.
+- **Lesson** Raise the limit for a test and for its hooks together, and allow at least one step of the clock that measures.
+- **Action** Hooks get 60 s, and the CPU test allows one step more on Windows (#797).
+
+### L-335. A helpful hint is no reason to start a program in a folder nobody approved
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #788 · **Recorded by** lead
+- **What happened** To name a better next step, a command asked Git about the folder it was called in. Git goes where the files of a repository point, on Windows also to another computer, where it signs in.
+- **Lesson** Ask Git only about folders that a person has named to Taskville. For any other, say "if this folder is a Git repository".
+- **Action** `import` asks Git about the roots of projects only (#788).
+
+### L-334. A command line to paste has to be tried in every shell it may land in
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #788 · **Recorded by** lead
+- **What happened** On Windows a printed command quoted a folder's name for PowerShell only. In the Command Prompt a name with `&` in it ended the command and started another.
+- **Lesson** Print a command only for names that both shells leave alone, and otherwise describe the step.
+- **Action** A test pastes the printed words into both real shells on Windows (#788).
+
+### L-333. A search under a wrong name finds nothing, and the test is content
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #759 · **Recorded by** builder
+- **What happened** A test on Windows proved that the rig key stays private by looking for it in `rig-key`. The file is called `watch-key`, so the test checked nothing.
+- **Lesson** Before a test says that something is not there, let it find the thing where it is, and see it fail with the protection removed.
+- **Action** The test looks for the key under its own name, and was seen failing (#759).
+
+### L-332. A look at a refused path can already be a call to another computer
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** builder, lead
+- **What happened** On Windows a home on a share was refused, and the code then asked "is this path mine" to word the refusal. That question alone opens a connection to the server the path names, with the account's credentials.
+- **Lesson** What is refused must not be looked at again, not even to say why. Judge the words of the path first, and word the refusal from them.
+- **Action** The app says the refusal without touching the path (#795).
+
+### L-331. A stand-in kinder than the real program passes a fix that does nothing
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #735 · **Recorded by** builder, lead
+- **What happened** The tests' service manager kept a link that the real `systemctl disable` removes, wherever it points. A fix was written against the stand-in and would have changed nothing on a real system.
+- **Lesson** Try the real program on the case first, write down what it does, and make the stand-in do that.
+- **Action** The stand-in follows what a real systemd was seen to do (#785).
+
+### L-330. A fresh tester with other habits finds what the reviews did not
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #787 to #790 · **Recorded by** lead
+- **What happened** The installer's code had been through many reviews of links, owners and access lists. A tester who had never seen it put a large number and a leftover marker into a settings file: the number came back rounded, and uninstall deleted the file.
+- **Lesson** Reviews look where the last review looked. Before something is called finished, give it to somebody new, with the rule "report only what you saw twice".
+- **Action** Two testers in the last stage, one for the interface and one for the commands; their 24 findings became #787 to #790.
+
+### L-329. A test that waits a fixed time judges the slowest machine's drawing
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #780 · **Recorded by** lead
+- **What happened** In the small window the first request takes room from the city, and the drawing gets its new size some frames later. A layout test waited 50 ms and then judged; on a slow runner it saw the new card over the old drawing.
+- **Lesson** Wait for the state that is to be judged, in every look, and not for a time after the event that starts it.
+- **Action** `Layout.browser.test.tsx` waits until the drawing is as high as its room (#785).
+
+### L-328. Two green pull requests can make a red main
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717, #718 · **Recorded by** lead
+- **What happened** One pull request added checks on Windows, another a test that expects a Unix mode. Each was green against a main without the other, and main failed after both.
+- **Lesson** After a pull request that adds a check is merged, whatever was merged beside it has not been checked. When a new check goes in, take main into it once more just before the merge.
+- **Action** The test asks for a mode only where folders have one (#785).
+
+### L-327. Measure the box before the drawing in it
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #780 · **Recorded by** lead
+- **What happened** The city was a strip in the small window, and the ticket blamed the camera. The camera fitted the city to its box exactly; the page kept 148 of 360 pixels for requests that nobody had made.
+- **Lesson** When something is drawn too small, measure the room it was given first.
+- **Action** While nobody asks, the city takes that room (`data-nobody-asks`).
+
+### L-326. A fix in a module that nothing imports passes its own tests
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #716 · **Recorded by** builder
+- **What happened** The change to the page's title was first made in a module that nothing imported. That module's own tests were green.
+- **Lesson** Follow what is on the screen back to its source before changing anything, and test it where it is shown.
+- **Action** none, awareness only.
+
+### L-325. Two branches can each be green and break each other without a conflict
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #738 · **Recorded by** lead
+- **What happened** The connect screen's tests made the engine slow by replacing `fetch`. Another branch stopped using `fetch` for the engine. Git merged both without a word, and two tests then waited for something that no longer happened.
+- **Lesson** After merging main, run the tests of what main brought that uses what the branch changed, and not only the branch's own.
+- **Action** The tests slow the connection itself, through Node's `http.client.*` channels (#777).
+
+### L-324. Before loosening a filter, count who is helped and what gets through
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #754 · **Recorded by** lead
+- **What happened** Long folder names on Windows are sometimes taken for secrets. The fix was built and tested before anybody counted. 18 of 23 real names already passed, and the change also let `C:\work\<secret>` through.
+- **Lesson** For a rule that keeps secrets in, measure both sides on examples first. The count can be the whole ticket.
+- **Action** Closed as not planned, with the numbers on the ticket.
+
+### L-323. An Electron utility process does not end with its script
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #718 · **Recorded by** lead
+- **What happened** The app runs `taskville start` in a utility process. After a failed start the script was at its end and the process stayed. `kill()` there is only a SIGTERM, which the command takes as "stop cleanly".
+- **Lesson** Whoever starts a command that way reads its output for the last line and then ends the process hard.
+- **Action** Done in the app (#755).
+
+### L-322. Closed fuses say nothing to a plain Node that the app starts
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #718 · **Recorded by** lead
+- **What happened** Electron's fuses keep `NODE_OPTIONS` and `--inspect` out of the app itself. The built app also brings its own Node for the engine's commands and hooks, and that one reads both.
+- **Lesson** List every program that a package starts, and decide for each what of the environment it may see.
+- **Action** The built app cleans the environment before it starts anything (`m13/builds`).
+
+### L-321. A test that looks once can look a moment too early
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #715 · **Recorded by** lead
+- **What happened** Three tests of the app failed only on GitHub's slower machines. Each looked once at something that ends a moment later: a window after its click, a process after its last answer, a log after its line.
+- **Lesson** Wait for the state and name it. Try a new test of a program ten times on a slow machine before it is merged.
+- **Action** Done in the app's tests (#776, `m13/tray`).
+
+### L-320. A wait that swallows errors has to say what it saw
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #779 · **Recorded by** lead
+- **What happened** A test waited 30 seconds for the city and then said only "timed out". Every error on the way had been dropped, so the one failure could not be explained.
+- **Lesson** When a wait gives up, it prints the last error and the state of what it waited for.
+- **Action** `appUntil` in `apps/desktop/e2e/harness.ts` says what the app was doing.
+
+### L-319. A temporary folder behind a link is a cheap test on every system
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** On a Mac the temporary folder lies behind a link: `/var` points to `/private/var`. The first full run there failed 13 tests that compared a path with its real path.
+- **Lesson** The same shows on Linux in seconds: point `TMPDIR` at a link and run the suite once.
+- **Action** Done for the command line's tests (#740), with `realTempDir` in their helpers.
+
+### L-318. A test of speed asks how the time grows, not how long it takes
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #769 · **Recorded by** lead
+- **What happened** A speed test had been moved from wall time to processor time (#629) and still failed on a slow GitHub machine: 519 ms where 500 were allowed.
+- **Lesson** What such a test is for is a time that grows with the square of the length. Compare two lengths, each the least of a few runs.
+- **Action** Done in the prompt filter's test (M13.14).
+
+### L-317. A test driver can start a program in a way no person does
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** Playwright starts Electron on Linux with `--no-sandbox`. So nearly every test of the app passed on Ubuntu 24.04, where the app does not start for a person: that system lets no ordinary program make Chromium's sandbox. Only the three tests that start Electron themselves failed.
+- **Lesson** For each system, start the program once exactly as a person does, without the test driver.
+- **Action** The test builds (#718) are proven that way too, and say in one sentence what Ubuntu needs.
+
+### L-316. A proof has to end with the thing it speaks for
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #765 · **Recorded by** lead
+- **What happened** A stopping engine freed its port and answered on old connections for another half a second, with its proof. A stranger on the port could pass that on and got a hook's token in 6 of 15 stops.
+- **Lesson** Look at the order in which a program lets go of its record, its port and its open connections, and end the proof before the first of them is anybody's.
+- **Action** Nothing is answered on an old connection once the server closes (#766).
+
 ### L-315. On Windows a process number says nothing about whose process it is
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #713 · **Recorded by** lead
 - **What happened** The hook took a process that it may signal for the owner's engine. On Linux and macOS another account's process always answers EPERM. On Windows the process's own access list decides, and its owner can open it to everyone. Another account could have received the hook's tokens and answered "allow". A review that asked what the rule rests on found it before the merge.
