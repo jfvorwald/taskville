@@ -17,7 +17,10 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import { freePort } from "../../cli/test/free-port.ts";
 import { runPowerShell } from "../../engine/src/config/private-files.ts";
+
+export { freePort };
 
 export const WINDOWS = process.platform === "win32";
 
@@ -51,14 +54,6 @@ export function folder(name: string): string {
   const path = join(scratch, `${name}-${++folders}`);
   mkdirSync(path, { mode: 0o700 });
   return path;
-}
-
-export async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((done) => server.close(done));
-  return port;
 }
 
 export async function until<T>(
@@ -282,7 +277,9 @@ export async function impostor(
       response.end('{"error":{"code":"unauthorized"}}');
     } else answer(request, response);
   });
-  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  // A test may close it and start an engine where it was.
+  const wanted = port || (await freePort());
+  await new Promise<void>((done) => server.listen(wanted, "127.0.0.1", done));
   const close = () =>
     new Promise<void>((done) => {
       server.close(() => done());

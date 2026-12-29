@@ -219,8 +219,8 @@ describe("with no engine running", () => {
 
   it("says in one sentence why it could not start one, and tries again", async () => {
     const other = createServer((_request, response) => response.end("something else"));
-    await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
-    const { port } = other.address() as AddressInfo;
+    const port = await freePort();
+    await new Promise<void>((done) => other.listen(port, "127.0.0.1", done));
     const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
     const failed = await app.ownPage("failed");
     await expect
@@ -1138,8 +1138,8 @@ describe("what the app cannot clear", () => {
     const home = folder("home");
     // The port is another program's at first: no engine starts until the store is broken.
     const other = createServer((_request, response) => response.end("something else"));
-    await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
-    const { port } = other.address() as AddressInfo;
+    const port = await freePort();
+    await new Promise<void>((done) => other.listen(port, "127.0.0.1", done));
     const app = await startApp({ home, port, profile: folder("profile") });
     const failed = await app.ownPage("failed");
     await breaks(app, store(home), true);
