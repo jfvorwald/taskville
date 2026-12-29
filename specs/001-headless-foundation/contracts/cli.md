@@ -55,8 +55,14 @@ access list when it creates the folder: the folder, and every missing folder on 
 made with that list in one call. A folder that was there is only checked, never changed. The check
 runs with the Windows PowerShell of the system folder, once per process: at every start of the
 engine (`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`, before
-it opens one; right before `start` and `serve` write the tokens it looks again. Other commands read
-the CLI token without it, as they read it without a mode check elsewhere.
+it opens one; right before `start` and `serve` write the tokens it looks again. A command that looks
+up the engine in `<home>/engine.json` makes it too, before it reads the record and only where there
+is one: a home or a record that another account may open or owns, a home that is a link, and a
+record that is no plain file are refused with why, as on Linux and macOS, and nothing is sent to an
+address from it. So each such command starts PowerShell once while an engine is recorded. With
+nothing recorded nothing is checked, also where the folder is another account's, which Linux and
+macOS refuse. Where no engine is looked up, the CLI token is read without the check, as it is read
+without a mode check elsewhere.
 
 Before any command reads from the folder, the way to it is looked at, once. Every command turns
 away there, `install`, `uninstall` and `doctor` too, with nothing looked up past it: a folder on a
@@ -112,9 +118,11 @@ and the sentence, and exits 0. Four cases exit 5 and never say "off":
 - the lock cannot be removed (a process is named only where the folder passes the check).
 
 A running `watch on` holds the folder it started in, and ends within about a second when the path as
-it was given no longer leads there, or now leads to a share or a network drive, or where that cannot
-be told. Where the way to that folder itself has, it ends without reading or removing anything
-in it. Each drive's kind is asked once in a run.
+it was given no longer leads there, or now leads to a share or a network drive, or is itself a link,
+also one back to the same folder, or where that cannot be told. Where the way to that folder itself
+has, or the folder's place is taken by a link, it ends without reading or removing anything in it.
+Where the folder moved while the question was open, nothing is shared and nothing is written. Each
+drive's kind is asked once in a run.
 
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.
