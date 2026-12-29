@@ -17,6 +17,7 @@ import { readToken } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
 import { EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
+import { readBytes } from "./install-files.ts";
 import {
   isTaskvilleHook,
   SHIM_NAME,
@@ -123,9 +124,21 @@ function checkNode(version: string): Check {
 
 type Settings = { hooks?: Record<string, { hooks?: unknown[] }[]> };
 
-function readJson(path: string): Settings | undefined {
+/**
+ * A settings file's JSON. Only a regular file is read, so that a FIFO in its place holds nothing;
+ * what cannot be read is said in `unread`.
+ */
+function readSettings(path: string, unread: string[]): Settings | undefined {
+  let bytes: Buffer | undefined;
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Settings;
+    // The user's own file may be a link; a project's is not reached (`linkedSettings`).
+    bytes = readBytes(existsSync(path) ? realpathSync(path) : path).bytes;
+  } catch (error) {
+    unread.push(`; ${(error as Error).message}`);
+    return undefined;
+  }
+  try {
+    return bytes === undefined ? undefined : (JSON.parse(bytes.toString("utf8")) as Settings);
   } catch {
     return undefined;
   }
@@ -213,15 +226,15 @@ function checkHooks(io: Io, home: string, url: string): Check {
       : userHome === undefined || userHome === ""
         ? undefined
         : join(userHome, ".claude");
-  const inFile = (path: string) => matchingHooks(readJson(path), home, url, windows);
+  const unread: string[] = [];
+  const inFile = (path: string) => matchingHooks(readSettings(path, unread), home, url, windows);
   const found: { scope: "user" | "project"; hooks: Hook[] }[] = [];
   const user = userDir === undefined ? [] : inFile(join(userDir, "settings.json"));
   if (user.length > 0) found.push({ scope: "user", hooks: user });
   // Project settings live at the project root; look in this folder and each parent.
-  const links: string[] = [];
   for (let dir = resolve(io.cwd); ; dir = dirname(dir)) {
     const link = linkedSettings(dir);
-    if (link !== undefined) links.push(`; ${link} is a link, so it was not read`);
+    if (link !== undefined) unread.push(`; ${link} is a link, so it was not read`);
     const project = link === undefined ? inFile(join(dir, ".claude", "settings.local.json")) : [];
     if (project.length > 0) found.push({ scope: "project", hooks: project });
     if (project.length > 0 || dirname(dir) === dir) break;
@@ -229,7 +242,7 @@ function checkHooks(io: Io, home: string, url: string): Check {
   if (found.length === 0) {
     return fail(
       "hooks",
-      visible(`no Claude Code hooks point at ${home} and ${url}${links.join("")}`),
+      visible(`no Claude Code hooks point at ${home} and ${url}${unread.join("")}`),
       "taskville install claude-code --scope user  (or --scope project)",
     );
   }
@@ -255,12 +268,12 @@ function checkHooks(io: Io, home: string, url: string): Check {
     const scopes = [...new Set(bad.map(({ scope }) => `--scope ${scope}`))].join(" and ");
     return fail(
       "hooks",
-      visible(`${bad.map(({ says }) => says).join("; ")}${links.join("")}`),
+      visible(`${bad.map(({ says }) => says).join("; ")}${unread.join("")}`),
       `taskville install claude-code again, with ${scopes}`,
     );
   }
   const scopes = found.map((f) => f.scope).join(" and ");
-  return ok("hooks", visible(`installed in ${scopes} settings for ${url}${links.join("")}`));
+  return ok("hooks", visible(`installed in ${scopes} settings for ${url}${unread.join("")}`));
 }
 
 function checkShim(io: Io, home: string): Check {

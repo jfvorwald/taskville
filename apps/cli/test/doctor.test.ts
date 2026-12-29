@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -259,6 +260,33 @@ describe("taskville doctor", () => {
     expect(r.code).toBe(1);
     expect(line(r.stdout, "hooks")).toContain(`${filter}, which is not a file`);
   });
+
+  // A repository can hold one, and reading it as a file would wait for a writer for ever.
+  it.skipIf(WINDOWS).each([
+    ["project", "user"],
+    ["user", "project"],
+  ] as const)(
+    "hooks: reads no FIFO in place of the %s settings, and goes on",
+    async (at, hooks) => {
+      const h = await healthy({ hooks });
+      const folder = join(at === "user" ? h.home : h.project, ".claude");
+      mkdirSync(folder, { recursive: true });
+      const fifo = join(folder, at === "user" ? "settings.json" : "settings.local.json");
+      rmSync(fifo, { force: true });
+      expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+      // Lets a reader that waits go on after a while, so that such a fault fails and does not hang.
+      const release = spawn("/bin/sh", ["-c", 'sleep 5; exec 3>"$1"', "sh", fifo]);
+      try {
+        const r = await h.run();
+
+        expect(line(r.stdout, "hooks")).toMatch(/^ok hooks/);
+        expect(line(r.stdout, "hooks")).toContain(`${fifo} is not a regular file`);
+        expect(line(r.stdout, "project")).toMatch(/^ok project/);
+      } finally {
+        release.kill("SIGKILL");
+      }
+    },
+  );
 
   it("hooks: fails when they point at another Taskville home", async () => {
     const sb = await healthy({ hooks: "other-home" });
