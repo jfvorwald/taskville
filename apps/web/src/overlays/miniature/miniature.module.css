@@ -87,6 +87,13 @@
   pointer-events: auto;
 }
 
+/* A card and a line of the list grow with the browser's text too (M11.59). The row for those
+   without a card keeps its size: its place is measured out before its words. */
+.card,
+.entry {
+  font-size: max(calc(14 * var(--tv-u, 1px)), var(--tv-words, 0px));
+}
+
 .card {
   position: absolute;
   top: 0;
@@ -206,7 +213,7 @@
   max-width: calc(100% - 30px);
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: calc(15 * var(--tv-u, 1px));
+  font-size: 1.0714em;
   font-weight: 650;
 }
 
@@ -276,7 +283,7 @@
 
 .time {
   flex: none;
-  font-size: calc(15 * var(--tv-u, 1px));
+  font-size: 1.0714em;
   font-weight: 650;
   color: var(--tv-project, inherit);
 }
@@ -326,11 +333,11 @@
   -webkit-line-clamp: 3;
   line-clamp: 3;
   margin-top: 2px;
-  font-size: calc(15 * var(--tv-u, 1px));
+  font-size: 1.0714em;
 }
 
 .need .action {
-  font-size: calc(16 * var(--tv-u, 1px));
+  font-size: 1.1429em;
   font-weight: 650;
 }
 

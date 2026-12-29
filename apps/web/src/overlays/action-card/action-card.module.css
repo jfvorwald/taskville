@@ -18,7 +18,8 @@
   border-radius: max(var(--tv-radius), 8px);
   background: var(--tv-surface);
   color: var(--tv-text);
-  font-size: 0.875rem;
+  /* As large as the city's cards on a large screen, and as the browser's own text (M11.59). */
+  font-size: max(0.875rem, calc(14 * var(--tv-u, 1px)));
 }
 
 /* Under the desktop size it is a sheet: all of the reading area, so no row of the list shows
@@ -44,7 +45,7 @@
   width: fit-content;
   max-width: 100%;
   margin: 0;
-  font-size: 1.3125rem;
+  font-size: 1.5em;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
@@ -63,7 +64,7 @@
 
 /* The strongest line under the name. */
 .action {
-  font-size: 1.0625rem;
+  font-size: 1.2143em;
   font-weight: 700;
   line-height: 1.35;
 }
@@ -79,7 +80,7 @@
   gap: 2px 12px;
   margin: 0;
   color: var(--tv-text-muted);
-  font-size: 0.8125rem;
+  font-size: 0.9286em;
   user-select: text;
 }
 
@@ -109,7 +110,7 @@
   background: var(--tv-surface);
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.8125rem;
+  font-size: 0.9286em;
   color: var(--tv-text-muted);
   overflow-wrap: anywhere;
   /* Two paths that differ never look the same: every space shows, in the order it is stored. */
@@ -144,7 +145,7 @@
   background: var(--tv-input-ground);
   line-height: 1.5;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.8125rem;
+  font-size: 0.9286em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   /* Right-to-left letters stay in the order the input holds them, and no glyphs are joined. */
@@ -264,7 +265,7 @@
   flex-shrink: 0;
   max-height: none;
   overflow: visible;
-  font-size: max(14px, 0.875rem);
+  font-size: max(14px, 1em);
   line-height: 1.35;
 }
 

@@ -218,6 +218,7 @@ afterEach(async () => {
   movementLineCounts.set([]);
   localStorage.clear();
   sessionStorage.clear();
+  document.documentElement.style.fontSize = "";
   selectProject(DEFAULT_PROJECT_ID);
   await page.viewport(viewport.width, viewport.height);
 });
@@ -987,4 +988,42 @@ it.each([
   expect(sheet.bottom).toBeLessThanOrEqual(controls.top);
   // It still has room to be read in.
   expect(sheet.height).toBeGreaterThan(100);
+});
+
+const wordsOf = (selector: string) => {
+  const element = document.querySelector<HTMLElement>(selector);
+  return element === null ? undefined : Number.parseFloat(getComputedStyle(element).fontSize);
+};
+const REVIEW = '[data-testid="action-card"]';
+const CITY = '[data-testid="agent-label"]';
+
+// M11.59: the review card grows with the screen as the city's labels do, and what is written in
+// the city, the header and at the foot grows with the browser's own text.
+it("grows the review card with the screen, as the city's cards grow", async () => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", { width: 3840, height: 1600 });
+  await vi.waitFor(() => expect(wordsOf(CITY)).toBeGreaterThan(23), WAIT);
+  selectionStore.select("asker-1");
+  await vi.waitFor(() => expect(wordsOf(REVIEW)).toBeDefined(), WAIT);
+  expect(wordsOf(REVIEW)).toBe(wordsOf(CITY));
+});
+
+it.each([
+  // [width, height, what the words over the city grow to, as far as the window has room]
+  [1440, 900, 21],
+  [1920, 1080, 28],
+])("grows with the browser's text at 200 percent, %i x %i", async (width, height, grown) => {
+  document.documentElement.style.fontSize = "200%";
+  const { engine } = askers(1);
+  await appOn(engine, "p", { width, height });
+  await vi.waitFor(() => expect(wordsOf(CITY)).toBeGreaterThanOrEqual(grown), WAIT);
+  await vi.waitFor(
+    () => expect(wordsOf('[data-testid="recent-line"]')).toBeGreaterThanOrEqual(grown),
+    WAIT,
+  );
+  const header = button(/^2 need you$/u) as HTMLElement;
+  expect(Number.parseFloat(getComputedStyle(header).fontSize)).toBeGreaterThanOrEqual(grown);
+  selectionStore.select("asker-1");
+  await vi.waitFor(() => expect(wordsOf(REVIEW)).toBe(28), WAIT);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
 });
