@@ -221,9 +221,13 @@ describe("install claude-code on Windows", () => {
 
   it("says nothing to change the second time", async () => {
     sb = sandbox(undefined, realTempDir);
-    await tv(sb, [...claude, "--yes"]);
+    const once = await tv(sb, [...claude, "--yes"]);
     const again = await tv(sb, [...claude, "--yes"]);
     expect(again.stdout).toContain("Already installed");
+    // How to start Claude Code with the token is said again: every launch needs it (M13.20).
+    const hint = once.stdout.split("\n").find((line) => line.includes("in PowerShell: $env:"));
+    expect(hint).toBeDefined();
+    expect(again.stdout.split("\n")).toContain(hint);
   });
 
   it("installs into the user's folder that USERPROFILE names, never HOME's", async () => {

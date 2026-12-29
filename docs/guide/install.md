@@ -60,7 +60,7 @@ Telemetry works as soon as the hooks are in. To answer Claude Code's permission 
 env TASKVILLE_BRIDGE_TOKEN="$(cat ~/.taskville/bridge-token)" claude
 ```
 
-Without it, prompts still appear in the terminal as usual. `init` prints this line with your real token path.
+Without it, prompts still appear in the terminal as usual. `init` prints this line with your real token path, also when you run it again.
 
 ### Codex
 

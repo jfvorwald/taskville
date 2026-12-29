@@ -29,7 +29,7 @@ import {
   misread,
   type Rect,
 } from "./layout.ts";
-import { useCardList, waited } from "./list.ts";
+import { useCardList, useMarked, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
 import { askers, chosenCards } from "./marks.ts";
 import styles from "./miniature.module.css";
@@ -176,7 +176,7 @@ export function Miniature({
   connectionOf,
   lineCounts = movementLineCounts,
 }: MiniatureProps) {
-  const { rows, breakTime, listed, heeded } = useCardList({
+  const { rows, breakTime, listed } = useCardList({
     store,
     projects,
     connectionOf,
@@ -534,8 +534,8 @@ export function Miniature({
     window.addEventListener("keydown", close, true);
     return () => window.removeEventListener("keydown", close, true);
   }, [open]);
-  const asked = useSyncExternalStore(selectionStore.subscribe, selectionStore.getRequest);
-  const chosen = chosenCards(cards, selection.selectedId, heeded(asked, cards));
+  const marked = useMarked(selection.selectedId);
+  const chosen = chosenCards(cards, selection.selectedId, marked);
   const lit = (card: Card) => card.key === pointed || chosen.has(card.key);
   // The same function all along, so that a card is not built again for it.
   const select = useRef(selection.select);

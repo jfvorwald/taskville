@@ -3,6 +3,7 @@ const element = (id) => document.getElementById(id);
 const main = document.querySelector("main");
 const say = element("say");
 const wrong = element("wrong");
+const start = element("start");
 const change = element("change");
 const question = element("question");
 const close = element("close");
@@ -13,6 +14,8 @@ const yes = element("yes");
 function show(view) {
   say.textContent = view.failed ? "" : view.say;
   wrong.textContent = view.failed ? view.say : "";
+  start.textContent = view.start ?? "";
+  start.hidden = view.start === undefined;
   change.textContent = view.change ?? "";
   change.hidden = view.change === undefined;
   question.textContent = view.question ?? "";

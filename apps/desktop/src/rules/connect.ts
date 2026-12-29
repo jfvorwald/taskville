@@ -56,6 +56,8 @@ export const CHANGED =
 export const DONE = "Claude Code sessions started in that folder from now on show up in Taskville.";
 export const THERE =
   "That folder is connected already: Claude Code sessions started in it show up in Taskville.";
+/** Comes after either of the two, above the line itself. */
+export const TO_ANSWER = "To answer their requests here, start Claude Code there with this line:";
 export const BY_LINK =
   "This app knows that engine by its link alone. Connect its projects where it runs, with taskville init in the project's folder.";
 export const NO_CITY = "Open Taskville's city first, then connect a project.";
@@ -75,6 +77,15 @@ export const visible = (text: string): string =>
       (mark) =>
         `[U+${(mark.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}]`,
     );
+
+/**
+ * `say`, and `start` below it if `init` printed it. The line is this app's own, never one read out
+ * of what was printed: that holds names from a folder that may come from anybody.
+ */
+export const toStart = (say: string, printed: string, start: string) =>
+  printed.includes(start) && visible(start) === start && !start.includes("\n")
+    ? { say: `${say} ${TO_ANSWER}`, start }
+    : { say };
 
 /** The command's own sentence, if it failed with one: a fault of the program prints its trace. */
 function said(stderr: string): string | undefined {

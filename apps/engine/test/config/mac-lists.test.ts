@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -205,8 +206,9 @@ describe("a folder that is shut to everyone else", () => {
   });
 });
 
-// macOS hands a folder's list down to what is made in it, so a home can be open from the start.
-describe("openPrivateHome on a Mac", () => {
+// macOS hands a folder's list down to what is made in it, so a home can be open from the start. Not
+// on Windows, where the made folders have paths that no Mac has.
+describe.skipIf(process.platform === "win32")("openPrivateHome on a Mac", () => {
   const temp = () => {
     const dir = mkdtempSync(join(tmpdir(), "taskville-made-"));
     scratch.push(dir);
@@ -215,16 +217,18 @@ describe("openPrivateHome on a Mac", () => {
   const open = (home: string, ...entries: string[]) =>
     openPrivateHome(home, { platform: "darwin", acl: (path) => listed(path, ...entries) });
 
-  // `ls` prints a link with where it leads. Whoever uses the home refuses a link, and says so.
-  it.skipIf(process.platform === "win32")(
-    "says nothing of the list of a home that is a link",
-    () => {
-      const dir = temp();
-      symlinkSync(temp(), join(dir, "home"));
-      const acl = (path: string) => listed(`${path} -> elsewhere`);
-      expect(openPrivateHome(join(dir, "home"), { platform: "darwin", acl })).toBeUndefined();
-    },
-  );
+  // `ls` prints a link with where it leads, and the list that counts is that folder's.
+  it("reads the list of the folder a linked home leads to", () => {
+    const dir = temp();
+    const real = realpathSync.native(temp());
+    const home = join(dir, "home");
+    symlinkSync(real, home);
+    const acl = (path: string) => listed(path === home ? `${path} -> ${real}` : path);
+    expect(openPrivateHome(home, { platform: "darwin", acl })).toBeUndefined();
+    expect(open(home, "user:nobody allow add_file")).toBe(
+      `${real} has an access list that lets user:nobody into it; run chmod -N ${real} first`,
+    );
+  });
 
   it("makes a missing home, and refuses it where it was handed a list that lets others in", () => {
     const home = join(temp(), "a", "b", "home");
@@ -233,7 +237,7 @@ describe("openPrivateHome on a Mac", () => {
     expect(open(home, handed)).toBe(why);
     // It stays, empty, for the command that is named.
     expect(readdirSync(home)).toEqual([]);
-    if (process.platform !== "win32") expect(statSync(home).mode & 0o777).toBe(0o700);
+    expect(statSync(home).mode & 0o777).toBe(0o700);
     expect(open(home, handed)).toBe(why);
     expect(open(home)).toBeUndefined();
     expect(open(home, "group:everyone deny delete")).toBeUndefined();

@@ -2971,6 +2971,8 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     // The recording keeps one finished call for each agent, the last.
     ["a later call finished", [call({ id: "c2", startedAt: at(1000) })], {}, STEP],
     ["another command finished", [call({ id: "c2", summary: "pnpm lint" })], {}, STEP],
+    // The last one takes the place of the others, whichever session it was in.
+    ["a call in another session finished", [call({ id: "c2", sessionId: "s2" })], {}, STEP],
     // As Codex reports each of its calls: it says not how it went.
     ["a call returned", [call({ phase: "returned" })], {}, STEP],
     ["the turn ended", [call()], { lastTurnEventAt: at(3000) }, "Sent. The turn has ended since."],
@@ -2982,7 +2984,6 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     ["a call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
     ["a call ended before the answer", [call({ finishedAt: at(-1000) })], {}, UNCONFIRMED],
     ["another helper's finished", [call({ id: "c2", agentId: "a2" })], {}, UNCONFIRMED],
-    ["another session's finished", [call({ id: "c2", sessionId: "s2" })], {}, UNCONFIRMED],
   ] as const)("says what is recorded where %s", async (_when, calls, session, words) => {
     const { store } = await answered();
     recorded(store, [...calls], session);

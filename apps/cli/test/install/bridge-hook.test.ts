@@ -170,11 +170,16 @@ describe("install: the PermissionRequest http hook", () => {
 
   it("is idempotent, and a changed hold window replaces the entry instead of adding one", async () => {
     sb = sandbox();
-    expect((await install()).code).toBe(0);
+    const once = await install();
+    expect(once.code).toBe(0);
     const first = read(sb.userSettings);
     const again = await install();
     expect(again.stdout).toMatch(/already installed/i);
     expect(read(sb.userSettings)).toBe(first);
+    // Every launch of Claude Code needs the token, so how to start it is said again (M13.20).
+    const hint = once.stdout.split("\n").find((line) => line.startsWith("To let Claude Code"));
+    expect(hint).toContain(BRIDGE_ENV);
+    expect(again.stdout.split("\n")).toContain(hint);
 
     writeConfig(sb, { bridge: { holdWindowSeconds: 60 } });
     const changed = await install();
