@@ -88,6 +88,13 @@ describe("outsideLink: what goes to the system", () => {
     "subl://open?url=file:///%2Fserver/share/x.ts",
     "subl://open?url=file:///%5Cserver%5Cshare",
     "txmt://open?url=file:///%252Fserver/share",
+    // Two files: an editor may open the second.
+    "idea://open?file=/home/a.ts&file=//server/share/x.ts",
+    "idea://open?file=//server/share/x.ts&file=/home/a.ts",
+    "idea://open?file=/home/a.ts&line=3&file=/home/b.ts",
+    "subl://open?url=file:///home/a.ts&url=file:////server/share",
+    "subl://open?url=file:////server/share&url=file:///home/a.ts",
+    "txmt://open?url=file:///home/a.ts&url=file:///home/b.ts",
     "vscode://user@file/home/a.ts",
     "vscode://file:8080/home/a.ts",
     "vscode://file/home/a.ts?windowId=_blank",

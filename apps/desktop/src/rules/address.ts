@@ -61,7 +61,10 @@ function opensAFile(url: URL, scheme: string): boolean {
     const [key = "", ...rest] = pair.split("=");
     const value = decoded(rest.join("="));
     if (!known.includes(key) || value === undefined) return false;
-    if (key === form.parameter) file ??= value;
+    if (key !== form.parameter) continue;
+    // Which of two files an editor opens is its own business.
+    if (file !== undefined) return false;
+    file = value;
   }
   return file?.startsWith(form.prefix) === true && localPath(file.slice(form.prefix.length - 1));
 }
