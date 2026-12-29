@@ -7,7 +7,7 @@ import {
   MAX_BATCH_BYTES,
   type StoredEnvelope,
 } from "@taskville/protocol";
-import { cityFrames, LiveEngineClient } from "../city-stream.ts";
+import { cityFrames } from "../city-stream.ts";
 import { type EngineClient, isAbort } from "../client.ts";
 import type { Context, Io } from "../context.ts";
 import { parseCommand, printJson, required } from "../context.ts";
@@ -270,13 +270,7 @@ async function readCity(client: EngineClient, io: Io, printer: CityPrinter): Pro
 }
 
 async function followAll(io: Io, context: Context): Promise<number> {
-  if (context.refused !== undefined) throw new CliError(EXIT.failure, context.refused);
-  const client = new LiveEngineClient({
-    url: context.url,
-    home: context.home,
-    signal: io.signal,
-    isAlive: io.isAlive,
-  });
+  const client = context.client();
   const printer = new CityPrinter(client, io, context.json);
   try {
     for (;;) {

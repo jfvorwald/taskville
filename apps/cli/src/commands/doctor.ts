@@ -13,9 +13,9 @@ import { onLocalDrive, presentHomeProblem } from "@taskville/engine/src/config/p
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
-import { readToken } from "../client.ts";
+import { EngineClient, NoToken, OtherAddress } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
-import { EXIT } from "../errors.ts";
+import { CliError, EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
 import { readBytes } from "./install-files.ts";
 import {
@@ -50,21 +50,22 @@ function realProbes(context: Context): DoctorProbes {
     nodeVersion: process.versions.node,
     webClientBuilt: () => resolveWebDir(context.io.env).dir !== undefined,
     engineHealthy: async (url) => {
-      let token: string | undefined;
+      // The proof's two askings, and the question itself.
+      const signal = AbortSignal.timeout(6000);
+      const { home, io, askedBy } = context;
+      const client = new EngineClient({ url, home, signal, io, askedBy });
       try {
-        token = readToken(context.home);
-      } catch {
-        token = undefined; // Probe anyway: no answer must not be reported as a token problem.
-      }
-      try {
-        const response = await fetch(`${url}/health`, {
-          ...(token === undefined ? {} : { headers: { Authorization: `Bearer ${token}` } }),
-          signal: AbortSignal.timeout(2000),
-        });
-        if (response.status === 401 || response.status === 403) return "unauthorized";
-        return response.ok;
-      } catch {
-        return false;
+        await (await client.send("GET", "/health")).body?.cancel();
+        return true;
+      } catch (error) {
+        if (!(error instanceof CliError)) return false;
+        // The engine's 401 or 403: a token file of no use is this computer's own matter.
+        if (error.code === EXIT.auth && !(error instanceof NoToken)) return "unauthorized";
+        // An engine that could not answer well is no answer; else, why nothing was sent.
+        if (error.message.startsWith("Engine error")) return false;
+        const own = error instanceof OtherAddress || error instanceof NoToken;
+        const fix = own ? { fix: error.fix } : {};
+        return { why: error.message, ...fix };
       }
     },
     onPath: (command) =>
@@ -349,15 +350,14 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
       ),
     );
   } else {
-    checks.push(
-      fail(
-        "engine",
-        engineUrl === undefined
-          ? (context.refused ?? "no engine is running")
-          : `no answer from ${engineUrl}`,
-        "taskville start",
-      ),
-    );
+    const why =
+      engineUrl === undefined
+        ? (context.refused ?? "no engine is running")
+        : health === false
+          ? `no answer from ${engineUrl}`
+          : health.why;
+    const fix = typeof health === "object" ? health.fix : undefined;
+    checks.push(fail("engine", visible(why), fix ?? "taskville start"));
   }
 
   checks.push(checkHooks(io, context.home, engineUrl ?? context.url));

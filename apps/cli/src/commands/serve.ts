@@ -329,7 +329,7 @@ export async function acquireLock(
   }
 }
 
-function writeRuntimeInfo(
+export function writeRuntimeInfo(
   home: string,
   url: string,
   startedAt: Date,
