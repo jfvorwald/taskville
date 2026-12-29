@@ -554,8 +554,13 @@ function canMergeNotice(notice: PendingRequest, bridge: PendingRequest): boolean
     return false;
   const promptId = notice.noticePromptId;
   // A bridge can make a match ambiguous even if it cannot absorb another notice.
-  if (bridge.hasMergedNotice && (promptId === undefined || promptId !== bridge.noticePromptId))
-    return false;
+  // One kept over a restart goes by the prompt its hook named (M11.58), whatever the notice it has
+  // taken in named.
+  const named =
+    bridge.restartedAt === undefined
+      ? bridge.noticePromptId
+      : bridge.permissionCorrelation?.promptId;
+  if (bridge.hasMergedNotice && (promptId === undefined || promptId !== named)) return false;
   // A kept request ends by inference (M11.58), which records its time as an end of the wait.
   const ended =
     bridge.resolvedAt !== undefined ||

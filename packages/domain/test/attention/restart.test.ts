@@ -315,6 +315,37 @@ describe("a notice delayed past the end of a kept request", () => {
     expect(state.requests[NOTICE]?.restartedAt).toBeUndefined();
   });
 
+  describe("where the request had taken in a notice without a prompt before", () => {
+    /** Asked with `p1`, noticed without a prompt, restarted; then a second notice. */
+    const second = (promptId: string | undefined, over: boolean) => {
+      const emit = eventStream();
+      const events = [prompted(opened(emit, "r1"), "p1"), notice(emit, undefined)];
+      events.push(restart(emit, "r1"));
+      const event = emit("request.opened", { requestId: SECOND, kind: "permission" }, LEAD);
+      const later = prompted({ ...event, sourceEventId: "n2:request.opened" }, promptId);
+      const ended = wentOn(emit, "tool_call.started");
+      return run(over ? [...events, ended, later] : [...events, later]);
+    };
+    const SECOND = "claude-code:request:n2";
+
+    it.each([
+      ["once it is over", true, []],
+      ["while it is kept", false, ["r1"]],
+    ])("folds the one that names its hook's prompt, %s", (_, over, open) => {
+      const state = second("p1", over);
+      expect(openIds(state)).toEqual(open);
+      expect(state.requests.r1?.mergedRequestIds).toEqual([NOTICE, SECOND]);
+    });
+
+    it.each([
+      ["names none", undefined],
+      ["names another", "p2"],
+    ])("leaves the one by itself that %s", (_, promptId) => {
+      expect(openIds(second(promptId, true))).toEqual([SECOND]);
+      expect(openIds(second(promptId, false))).toEqual([SECOND, "r1"]);
+    });
+  });
+
   it("stays its own where it happened after the end", () => {
     const emit = eventStream();
     const asked = prompted(opened(emit, "r1"), "p1");
