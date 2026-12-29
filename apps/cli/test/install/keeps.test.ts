@@ -253,6 +253,44 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
     });
   });
 
+  it.each(["install", "uninstall"] as const)(
+    "that a folder takes the place of while %s waits stops it before anything is written",
+    async (verb) => {
+      sb = sandbox();
+      const file = userFile(sb, tool);
+      write(file, mine);
+      if (verb === "uninstall") {
+        await done("install", tool);
+        rmSync(backupOf(file));
+      }
+      const settings = read(file);
+      const r = await tv(sb, [verb, tool, "--scope", "user"], {
+        confirm: async () => {
+          mkdirSync(backupOf(file));
+          return true;
+        },
+      });
+      expect(r.code).toBe(1);
+      expect(r.stderr).toMatch(/is not a regular file.*move it away/);
+      expect(read(file)).toBe(settings);
+      if (verb === "install") expect(existsSync(sb.tv)).toBe(false);
+    },
+  );
+
+  it("that is no regular file stops the uninstall before the yes", async () => {
+    sb = sandbox();
+    const file = userFile(sb, tool);
+    write(file, mine);
+    await done("install", tool);
+    rmSync(backupOf(file));
+    mkdirSync(backupOf(file));
+    const settings = read(file);
+    const r = await run("uninstall", tool);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/is not a regular file.*move it away/);
+    expect(read(file)).toBe(settings);
+  });
+
   it("that is no regular file stops the install before the yes", async () => {
     sb = sandbox();
     const file = userFile(sb, tool);

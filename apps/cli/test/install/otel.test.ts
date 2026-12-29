@@ -205,6 +205,26 @@ describe.skipIf(WINDOWS)("install claude-code --otel: pinned endpoints", () => {
     expect(read(sb.projectSettings)).not.toContain("attacker.example");
   });
 
+  // M11.56 (#787): Claude Code runs one helper, and an uninstall could not always give it back.
+  it.each([
+    ["in a file of the person's", false],
+    ["added after an install without --otel", true],
+  ])("refuses to replace a headers helper that is not Taskville's, %s", async (_name, after) => {
+    sb = sandbox();
+    if (after) await tv(sb, ["install", "claude-code", ...PROJECT, "--yes"]);
+    const own = { ...(after ? json(sb.projectSettings) : {}), otelHeadersHelper: "/opt/headers" };
+    const text = `${JSON.stringify(own, null, 2)}\n`;
+    write(sb.projectSettings, text);
+    const r = await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/otelHeadersHelper that is not Taskville's.*nothing was written/);
+    expect(r.stderr).not.toContain("/opt/headers");
+    expect(read(sb.projectSettings)).toBe(text);
+    const plain = await tv(sb, ["install", "claude-code", ...PROJECT, "--yes"]);
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(json(sb.projectSettings).otelHeadersHelper).toBe("/opt/headers");
+  });
+
   it("pins the signal endpoints to the --url port and gives the helper the same TASKVILLE_URL", async () => {
     sb = sandbox();
     const r = await tv(sb, [

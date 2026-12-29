@@ -528,6 +528,16 @@ export async function install(
           };
         })()
       : undefined;
+  // Claude Code runs one helper, and the backup may be of a file from before this one.
+  if (
+    otel !== undefined &&
+    settings.otelHeadersHelper !== undefined &&
+    installedOtel(settings) === undefined
+  ) {
+    fail(
+      `settings file ${p.target.shown} has an otelHeadersHelper that is not Taskville's, and --otel would replace it, so nothing was written; take it out first, or install without --otel`,
+    );
+  }
   const hooksDone = alreadyInstalled(settings, command, bridge);
   const otelDone = otel === undefined || hasOtelSettings(settings, port, otel.command);
   const settingsDone = hooksDone && otelDone;

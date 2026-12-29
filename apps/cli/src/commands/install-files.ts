@@ -177,12 +177,13 @@ export function removeFile(path: string): void {
 /** The backup of the settings file as it was before the first install, kept next to it. */
 export const backupPath = (settingsPath: string) => `${settingsPath}.taskville-backup`;
 
-/** Whether there is a backup at `path`. Anything but a regular file there is someone else's. */
-function backupAt(path: string): boolean {
+/** The bytes of the backup, undefined for none. Anything but a regular file is someone else's. */
+export function backupBytes(settingsPath: string): Buffer | undefined {
+  const path = backupPath(settingsPath);
   const stat = lstatOrUndefined(path);
-  if (stat === undefined) return false;
+  if (stat === undefined) return undefined;
   if (!stat.isFile()) fail(`${path} is not a regular file; move it away and run the command again`);
-  return true;
+  return readBytes(path).bytes;
 }
 
 /**
@@ -192,35 +193,23 @@ function backupAt(path: string): boolean {
  * that has changed since, and is replaced.
  */
 export function writeBackup(settingsPath: string, original: FileState): void {
-  const path = backupPath(settingsPath);
-  backupAt(path);
   // The bytes that were read, never text decoded from them.
-  writeAtomic(path, original.bytes ?? Buffer.alloc(0), original.mode);
-}
-
-/** The bytes of the backup there is now; undefined for none, and for what is no regular file. */
-export function backupBytes(settingsPath: string): Buffer | undefined {
-  const path = backupPath(settingsPath);
-  return lstatOrUndefined(path)?.isFile() === true ? readBytes(path).bytes : undefined;
+  writeAtomic(backupPath(settingsPath), original.bytes ?? Buffer.alloc(0), original.mode);
 }
 
 /** Whether a file still holds what was read of it; undefined is no file. */
 export const sameBytes = (before: Buffer | undefined, now: Buffer | undefined): boolean =>
   now === undefined ? before === undefined : before?.equals(now) === true;
 
-/**
- * What `writeBackup` would do, for the preview, over the `backup` that is there; it refuses here
- * what that cannot replace.
- */
+/** What `writeBackup` would do, for the preview, over the `backup` that is there. */
 export function backupPreview(
   settingsPath: string,
   original: FileState & { backup: Buffer | undefined },
 ): string[] {
   const path = backupPath(settingsPath);
-  const older =
-    backupAt(path) && !sameBytes(original.backup, original.bytes ?? Buffer.alloc(0))
-      ? " (it replaces the one an earlier install left)"
-      : "";
+  const replaces =
+    original.backup !== undefined && !sameBytes(original.backup, original.bytes ?? Buffer.alloc(0));
+  const older = replaces ? " (it replaces the one an earlier install left)" : "";
   return [
     original.text === undefined
       ? `Backup: note in ${path} that there was no file${older}`

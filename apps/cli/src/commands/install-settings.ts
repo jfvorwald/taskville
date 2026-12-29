@@ -568,8 +568,8 @@ function readAsSpelled(text: string): Json {
  * Whether a settings file written as `after` holds all that `before` holds apart from what is
  * Taskville's, every number spelled as it was. Undefined is no file. The order of an object's keys
  * and how a string is escaped say nothing to a reader of JSON and are not compared. Taskville's
- * own are the hooks `isMine` names, the OpenTelemetry settings that `install --otel` writes, and
- * the lists and objects these were in, where they are empty without them.
+ * own are the hooks `isMine` names, the helper and the `env` keys of `install --otel`, and the
+ * lists and objects these were in, where they are empty without them.
  */
 export function keepsTheRest(
   before: string | undefined,
@@ -583,7 +583,6 @@ export function keepsTheRest(
   for (const file of files) {
     const installed = installedOtel(file);
     if (installed === undefined) continue;
-    otel.add("otelHeadersHelper");
     const env = isObject(file.env) ? file.env : {};
     for (const [key, value] of Object.entries(otelEnv(installed.port))) {
       if (env[key] === value) otel.add(key);
@@ -599,7 +598,7 @@ export function keepsTheRest(
   }
   const [theirs, kept] = files.map((file) => {
     let rest = removeTaskvilleHooks(file, isMine).settings;
-    if (otel.has("otelHeadersHelper")) rest = without(rest, "otelHeadersHelper");
+    if (installedOtel(file) !== undefined) rest = without(rest, "otelHeadersHelper");
     for (const name of ["env", "hooks"]) {
       const ours = name === "env" ? otel : events;
       const part = rest[name];
