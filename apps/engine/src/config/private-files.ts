@@ -847,22 +847,37 @@ export function programCheck(
 /** What `ls -lde` prints of a path, or undefined where it cannot be had. */
 export type ReadAcl = (path: string) => string | undefined;
 
+/**
+ * `read`, asked once about each path until Node next turns to its events: one run of checks comes
+ * past the same folders many times, and nothing is remembered across a wait.
+ */
+export function oncePerTurn(read: ReadAcl): ReadAcl {
+  const said = new Map<string, string | undefined>();
+  return (path) => {
+    if (!said.has(path)) {
+      if (said.size === 0) setImmediate(() => said.clear());
+      said.set(path, read(path));
+    }
+    return said.get(path);
+  };
+}
+
+const listByLs: ReadAcl = (path) => {
+  try {
+    return execFileSync("/bin/ls", ["-lde", "--", path], {
+      env: { LC_ALL: "C" },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+    });
+  } catch {
+    return undefined;
+  }
+};
+
 /** The `ls` of macOS, in an empty environment; no reader on another system. */
 export const readMacList: ReadAcl | undefined =
-  process.platform !== "darwin"
-    ? undefined
-    : (path) => {
-        try {
-          return execFileSync("/bin/ls", ["-lde", "--", path], {
-            env: { LC_ALL: "C" },
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "ignore"],
-            timeout: 5_000,
-          });
-        } catch {
-          return undefined;
-        }
-      };
+  process.platform === "darwin" ? oncePerTurn(listByLs) : undefined;
 
 /** What an entry may allow and still change nothing. Any other word, a new one too, may change. */
 const MAC_HARMLESS = new Set([

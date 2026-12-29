@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ensurePrivateDir, HomeError } from "../../src/config/home.ts";
-import { macListProblem, type ReadAcl } from "../../src/config/private-files.ts";
+import { macListProblem, oncePerTurn, type ReadAcl } from "../../src/config/private-files.ts";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -151,6 +151,23 @@ describe("macListProblem", () => {
     expect(problem(listed(path), path)).toBeUndefined();
     expect(problem(listed(path, "user:nobody allow write"), path)).toContain("lets user:nobody");
     expect(problem(listed(path, "user:nobody deny write"), path)).toBeUndefined();
+  });
+});
+
+// One installation checks the same folders many times over.
+describe("oncePerTurn", () => {
+  it("asks about a path once until Node has turned to its events, and then anew", async () => {
+    const asked: string[] = [];
+    const read = oncePerTurn((path) => {
+      asked.push(path);
+      return `${asked.length}`;
+    });
+    expect([read("/a"), read("/a"), read("/b"), read("/a")]).toEqual(["1", "1", "2", "1"]);
+    await Promise.resolve();
+    expect(read("/a")).toBe("1");
+    await new Promise(setImmediate);
+    expect([read("/a"), read("/a")]).toEqual(["3", "3"]);
+    expect(asked).toEqual(["/a", "/b", "/a"]);
   });
 });
 

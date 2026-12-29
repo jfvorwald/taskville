@@ -37,8 +37,12 @@ function made(): Sandbox & { real: string } {
   return { ...sb, real: realpathSync(sb.root) };
 }
 
-const allow = (path: string, entry = "nobody allow write") => {
+/** A list is read once until Node turns to its events; what changed one here has waited. */
+const turn = () => new Promise(setImmediate);
+
+const allow = async (path: string, entry = "nobody allow write") => {
   execFileSync("/bin/chmod", ["+a", entry, path]);
+  await turn();
 };
 
 function program(dir: string, name = "run"): string {
@@ -49,25 +53,27 @@ function program(dir: string, name = "run"): string {
 }
 
 describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
-  it("refuses a file another account may write, and its command mends it", () => {
+  it("refuses a file another account may write, and its command mends it", async () => {
     const { real } = made();
     const file = program(join(real, "bin"));
     expect(programProblem(file)).toBeUndefined();
-    allow(file);
+    await allow(file);
     expect(readFileSync(file, "utf8")).toBe("#!/bin/sh\n");
     const why = programProblem(file);
     expect(why).toContain(file);
     const command = /run (chmod -N .*) first/.exec(why ?? "")?.[1];
     expect(command).toBeDefined();
     execFileSync("/bin/sh", ["-c", command as string]);
+    await turn();
     expect(programProblem(file)).toBeUndefined();
   });
 
-  it("refuses a folder above that another account may add to", () => {
+  it("refuses a folder above that another account may add to", async () => {
     const { real } = made();
     const above = join(real, "above");
     const file = program(join(above, "bin"));
-    allow(above, "nobody allow add_file");
+    expect(programProblem(file)).toBeUndefined();
+    await allow(above, "nobody allow add_file");
     expect(programProblem(file)).toContain(`chmod -N ${above} `);
     expect(parentDirProblem(file)).toContain(`chmod -N ${above} `);
   });
@@ -83,29 +89,29 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
     "writeextattr",
     "writesecurity",
     "chown",
-  ])("refuses a folder with an entry that allows %s", (right) => {
+  ])("refuses a folder with an entry that allows %s", async (right) => {
     const { real } = made();
     const above = join(real, "above");
     const file = program(join(above, "bin"));
-    allow(above, `nobody allow ${right}`);
+    await allow(above, `nobody allow ${right}`);
     expect(programProblem(file)).toContain(above);
   });
 
-  it("accepts entries that let another account read, and entries that only deny", () => {
+  it("accepts entries that let another account read, and entries that only deny", async () => {
     const { real } = made();
     const above = join(real, "above");
     const file = program(join(above, "bin"));
-    allow(above, "nobody allow list,search,readattr,readextattr,readsecurity");
-    allow(above, "everyone deny delete");
-    allow(file, "nobody allow read,execute");
-    allow(file, "everyone deny delete");
+    await allow(above, "nobody allow list,search,readattr,readextattr,readsecurity");
+    await allow(above, "everyone deny delete");
+    await allow(file, "nobody allow read,execute");
+    await allow(file, "everyone deny delete");
     expect(programProblem(file)).toBeUndefined();
   });
 
-  it("takes the administrators' group only where it is named", () => {
+  it("takes the administrators' group only where it is named", async () => {
     const { real } = made();
     const file = program(join(real, "bin"));
-    allow(file, "group:admin allow write");
+    await allow(file, "group:admin allow write");
     expect(programProblem(file, { admins: 80 })).toBeUndefined();
     expect(programProblem(file)).toContain("group:admin");
   });
@@ -129,22 +135,22 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
 
   it.each(["a name\n 0: user:nobody allow write", "two\n\nbreaks\n", "é 漢 'quoted'", "-> arrow"])(
     "reads the list of a folder named %j, and no list from the name",
-    (name) => {
+    async (name) => {
       const { real } = made();
       const dir = join(real, name);
       const file = program(dir);
       expect(programProblem(file)).toBeUndefined();
-      allow(dir, "nobody allow add_file");
+      await allow(dir, "nobody allow add_file");
       expect(programProblem(file)).toContain("user:nobody");
     },
   );
 
-  it("refuses the engine's home and its spool, and writes no token", () => {
+  it("refuses the engine's home and its spool, and writes no token", async () => {
     const { real } = made();
     for (const part of ["", "spool"]) {
       const home = join(real, `home-${part}`);
       mkdirSync(join(home, part), { recursive: true, mode: 0o700 });
-      allow(join(home, part), "nobody allow add_file");
+      await allow(join(home, part), "nobody allow add_file");
       expect(() => ensureHome(home)).toThrow(`chmod -N ${join(home, part)} `);
       expect(existsSync(join(home, "token"))).toBe(false);
     }
@@ -153,7 +159,7 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
   it("refuses to install the hooks under a folder another account may write", async () => {
     const box = made();
     const home = join(box.real, "home");
-    allow(home, "nobody allow add_subdirectory");
+    await allow(home, "nobody allow add_subdirectory");
     const tvHome = join(home, ".taskville");
     const args = ["install", "claude-code", "--scope", "user", "--yes", "--home", tvHome];
     const r = await tv(box, args);
@@ -170,19 +176,20 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
     const source = readFileSync(box.shim, "utf8");
     const name = "taskville-claude-code-shim.sh";
     expect(checkShim(box.tv, name, source).changes).toBe(false);
-    allow(box.shim);
+    await allow(box.shim);
     expect(checkShim(box.tv, name, source).changes).toBe(true);
     expect((await tv(box, args)).code).toBe(0);
+    await turn();
     expect(checkShim(box.tv, name, source).changes).toBe(false);
   });
 
-  it("refuses to keep the sharing of a home another account may write", () => {
+  it("refuses to keep the sharing of a home another account may write", async () => {
     const { real } = made();
     const home = join(real, "kept");
     mkdirSync(home, { mode: 0o700 });
     chmodSync(home, 0o700);
     expect(homeProblem(home)).toBeUndefined();
-    allow(home, "nobody allow add_file");
+    await allow(home, "nobody allow add_file");
     expect(homeProblem(home)).toContain(`chmod -N ${home} `);
   });
 });
