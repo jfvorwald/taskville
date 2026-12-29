@@ -175,6 +175,30 @@ it("measures the page again after a change beside the cards, not after one of a 
   await vi.waitFor(() => expect(measured()[2]).toBeGreaterThan(0), WAIT);
 });
 
+// The selected person's file screen hangs in such a layer too, and the cards leave it its place.
+it("measures the page again when a file screen comes, moves or goes in such a layer", async () => {
+  await city();
+  const measured = reads();
+  const rects = () => measured()[2] as number;
+  const layer = document.querySelector("[data-anchor-layer]") as HTMLElement;
+  const hung = document.createElement("div");
+  hung.style.cssText = "position: absolute; left: 40px; top: 40px";
+  hung.innerHTML = '<div data-testid="file-screen" style="width: 200px; height: 40px">a</div>';
+  layer.append(hung);
+  await vi.waitFor(() => expect(rects()).toBeGreaterThan(0), WAIT);
+  for (const change of [
+    () => {
+      hung.style.left = "400px";
+    },
+    () => hung.remove(),
+  ]) {
+    await rest(600);
+    const before = rects();
+    change();
+    await vi.waitFor(() => expect(rects()).toBeGreaterThan(before), WAIT);
+  }
+});
+
 it("puts a number that changes its size where its new size says", async () => {
   await city();
   const mark = document.querySelector('[data-testid="need-mark"]') as HTMLElement;

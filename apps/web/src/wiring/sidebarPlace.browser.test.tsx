@@ -23,9 +23,11 @@ interface Props {
   readonly under?: number;
   readonly drawn?: number;
   readonly sidebar?: string;
+  /** The Settings button under the header, standing where the placing itself puts it. */
+  readonly floating?: boolean;
 }
 
-function Root({ tall = 60, under, drawn = 0, sidebar = "panel" }: Props) {
+function Root({ tall = 60, under, drawn = 0, sidebar = "panel", floating = false }: Props) {
   const layer = useRef<HTMLDivElement>(null);
   useSidebarPlace(layer, sidebar);
   return (
@@ -40,6 +42,12 @@ function Root({ tall = 60, under, drawn = 0, sidebar = "panel" }: Props) {
           <div data-header-under="" style={{ position: "absolute", top: 60, height: under }} />
         )}
       </div>
+      {floating && (
+        <div
+          data-settings-floating=""
+          style={{ position: "absolute", top: "var(--tv-floating-settings-top, 50px)", height: 40 }}
+        />
+      )}
     </div>
   );
 }
@@ -87,4 +95,14 @@ it("places again when the header changes its size with no render, as when a font
   await placed();
   (document.querySelector('[data-slot="header"]') as HTMLElement).style.height = "120px";
   await vi.waitFor(() => expect(at("--tv-sidebar-top")).toBe("128px"));
+});
+
+// Nothing draws the overlays again to correct a first try, so one placing has to be enough.
+it("leaves the Settings button its room when the header alone grows", async () => {
+  await placed({ floating: true });
+  expect(at("--tv-sidebar-top")).toBe("116px");
+  (document.querySelector('[data-slot="header"]') as HTMLElement).style.height = "120px";
+  await vi.waitFor(() => expect(at("--tv-floating-settings-top")).toBe("128px"));
+  await settled();
+  expect(at("--tv-sidebar-top")).toBe("176px");
 });

@@ -109,12 +109,23 @@ export function useFrames(
     };
     const overlay = root.closest('[data-testid="overlay-root"]') ?? root;
     const scene = overlay.parentElement ?? overlay;
-    // Neither the drawing itself nor the bubbles' layer, which lies over the page and takes no
-    // room in it, moves anything the cards keep off.
-    const own = ({ target }: MutationRecord) =>
-      root.contains(target) ||
-      (target instanceof Element ? target : target.parentElement)?.closest("[data-anchor-layer]") !=
-        null;
+    // Neither the drawing itself nor what hangs in a layer of bubbles or labels, which lies over
+    // the page and takes no room in it, moves anything the cards keep off. The file screen hangs
+    // there too, and they do keep off that.
+    const screen = '[data-testid="file-screen"]';
+    const holds = (node: Node) =>
+      node instanceof Element && (node.matches(screen) || node.querySelector(screen) !== null);
+    const own = ({ target, addedNodes, removedNodes }: MutationRecord) => {
+      if (root.contains(target)) return true;
+      const element = target instanceof Element ? target : target.parentElement;
+      if (element === null || element.closest("[data-anchor-layer]") === null) return false;
+      return !(
+        element.closest(screen) !== null ||
+        // Only what is put in or taken out of the layer counts, not all it holds.
+        [...addedNodes, ...removedNodes].some(holds) ||
+        (!element.matches("[data-anchor-layer]") && holds(element))
+      );
+    };
     const watched = new MutationObserver((records) => {
       if (!records.every(own)) changed();
     });

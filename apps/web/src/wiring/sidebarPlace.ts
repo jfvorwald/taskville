@@ -26,13 +26,14 @@ function placeSidebar(root: HTMLElement) {
   const floating = root.querySelector<HTMLElement>("[data-settings-floating]");
   const { bottom } = header.getBoundingClientRect();
   const toggleTop = bottom - root.getBoundingClientRect().top + 8;
+  // Set first: the button stands there, and where it then stands is read below.
+  root.style.setProperty("--tv-floating-settings-top", `${toggleTop}px`);
   // At desktop size the floating button stands in the header's own row and takes no room below.
   const below = floating !== null && floating.getBoundingClientRect().top >= bottom;
   const under = wrapped
     ? history.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8
     : 0;
   const sidebarTop = Math.max(64, under, toggleTop + (below ? floating.offsetHeight + 8 : 0));
-  root.style.setProperty("--tv-floating-settings-top", `${toggleTop}px`);
   root.style.setProperty("--tv-sidebar-top", `${sidebarTop}px`);
 }
 
