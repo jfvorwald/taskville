@@ -38,15 +38,16 @@ const LEFTWARD =
 
 /** A name in two parts, so that a long one is cut before its sign, or its last word (`.card .name`). */
 function Name({ name, sign }: { name: string; sign: string | undefined }) {
-  const cut = sign === undefined ? name.lastIndexOf(" ") : name.length - sign.length - 1;
-  if (cut <= 0) return <span>{name}</span>;
+  const cut =
+    sign === undefined ? Math.max(name.lastIndexOf(" "), 0) : name.length - sign.length - 1;
+  const last = name.slice(cut);
   // Of a path the start is kept, of anything else the end.
-  const keepsLeft = (sign?.includes("/") ?? false) !== LEFTWARD.test(name.slice(cut));
+  const keepsLeft = (sign?.includes("/") ?? false) !== LEFTWARD.test(last);
   return (
     <>
-      <span>{name.slice(0, cut)}</span>
+      {cut > 0 && <span>{name.slice(0, cut)}</span>}
       <span data-keeps-left={keepsLeft ? "" : undefined}>
-        <span dir="auto">{name.slice(cut)}</span>
+        <span dir="auto">{last}</span>
       </span>
     </>
   );
