@@ -233,16 +233,23 @@
 }
 
 /* The parts of a long name stand in the row by themselves, so that they give way in turn: its start
-   down to a little of it, then the project, and only then its folder or last word, which may be all
-   of it. That one loses its start: two folders of one kind mostly differ at their end.
-   A path has more than its last folder only where the parent differs, so it keeps its start. */
+   down to a little of it, then the project, then the folder that others have too, and only then what
+   tells it apart, which may be all of it. That loses its start: two of a kind mostly differ at their
+   end. */
 .layer > .card .name[data-long] {
   display: contents;
 }
 
-.layer > .card .name[data-long] > :first-child:not(:only-child) {
-  flex-shrink: 1000000;
+.layer > .card .name[data-long] > [data-start] {
+  flex-shrink: 1000000000;
   min-width: 1.5em;
+}
+
+/* Right behind its parent, across the gap of the row. */
+.layer > .card .name[data-long] > [data-rest] {
+  flex-shrink: 1000;
+  min-width: 1.5em;
+  margin-inline-start: -7px;
 }
 
 /* The project and the wait stand in the row by themselves too: only the project gives way. */
@@ -256,15 +263,15 @@
 }
 
 .layer > .card .project {
-  flex-shrink: 1000;
+  flex-shrink: 1000000;
   max-width: calc(16em + 6px);
 }
 
-.layer > .card .name[data-long] > :last-child {
+.layer > .card .name[data-long] > [data-sign] {
   white-space: nowrap;
 }
 
-.layer > .card .name[data-long] > :last-child:not([data-keeps-left]) {
+.layer > .card .name[data-long] > [data-sign=""] {
   direction: rtl;
 }
 

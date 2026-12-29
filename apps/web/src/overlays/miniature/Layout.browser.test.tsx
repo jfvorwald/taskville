@@ -770,14 +770,18 @@ it("keeps a long name on one row, shortened before the folder that tells it apar
   }
 });
 
-/** The letter at `at` in the folder on each card, which has to be on screen; the folder is cut. */
-function lettersOnCards(at: (text: string) => number): string[] {
+/** The part of a card's name that tells it apart. */
+const signOf = (card: Element) => card.querySelector("[data-sign]") as HTMLElement;
+
+/**
+ * The letter at `at` in that part of each card, which has to be on screen; `cut` where it has to be
+ * too long for its room.
+ */
+function lettersOnCards(at: (text: string) => number, cut = true): string[] {
   return cards().map((card) => {
-    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    const folder = signOf(card);
     const room = folder.getBoundingClientRect();
-    expect(textWidth(folder), "a folder with no room for all of it").toBeGreaterThan(
-      room.width + 1,
-    );
+    if (cut) expect(textWidth(folder), "no room for all of it").toBeGreaterThan(room.width + 1);
     const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
     const letter = document.createRange();
     letter.setStart(text, at(text.data));
@@ -789,7 +793,7 @@ function lettersOnCards(at: (text: string) => number): string[] {
   });
 }
 
-// Two folders of one kind differ at their end; a path is there only because its parent differs.
+// Two folders of one kind differ at their end.
 it.each([
   ["Ida", "MMMM-WWWW-MMMM-WWWW-MMMM-WWWW-", ["a", "b"]],
   ["Noa", "ששששש-ששששש-ששששש-ששששש-ששש-", ["א", "ב"]],
@@ -802,16 +806,22 @@ it.each([
   expect(lettersOnCards((text) => text.length - 1).sort()).toEqual(ends);
 });
 
+// What follows the parent is the same for both, so it gives way first, and the parent keeps its end.
 it.each([
   ["Kim", ["a", "b"], "MMMM-WWWW-MMMM-WWWW-MMMM-WWWW"],
   ["Tal", ["א", "ב"], "ששששש-ששששש-ששששש-ששששש-שששש"],
-])("shows the start of a path too long for %s's card", async (name, parents, folder) => {
+  ["Uma", ["integration-regression-a", "integration-regression-b"], "app"],
+  ["Gil", ["WWWWWWWWWWWWWWWWWWWa", "WWWWWWWWWWWWWWWWWWWb"], "app"],
+])("shows which parent %s's folder has", async (name, parents, folder) => {
   await namesakes(
     name,
     parents.map((parent) => `${parent}/${folder}`),
+    undefined,
+    "harbour-lights-and-masts-sweep",
   );
   expect(cards()).toHaveLength(2);
-  expect(lettersOnCards((text) => text.search(/\S/u)).sort()).toEqual(parents);
+  const seen = lettersOnCards((text) => text.indexOf("/") - 1, false);
+  expect(seen.sort()).toEqual(parents.map((parent) => parent.at(-1)));
 });
 
 it("shows all of a long folder that has room, where only its start differs", async () => {
@@ -820,10 +830,19 @@ it("shows all of a long folder that has room, where only its start differs", asy
   await namesakes("Grace", folders);
   expect(cards()).toHaveLength(2);
   for (const card of cards()) {
-    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
-    expect(folder.textContent?.trim()).toMatch(/^[ab]\/integration-regression-tests$/u);
-    expect(textWidth(folder)).toBeLessThanOrEqual(folder.getBoundingClientRect().width + 0.5);
-    expect(folder.getBoundingClientRect().right).toBeLessThan(card.getBoundingClientRect().right);
+    expect(card.querySelector("bdi")?.textContent).toMatch(
+      /^Grace [ab]\/integration-regression-tests$/u,
+    );
+    const rest = card.querySelector("[data-rest]") as HTMLElement;
+    for (const part of [signOf(card), rest]) {
+      expect(textWidth(part)).toBeLessThanOrEqual(part.getBoundingClientRect().width + 0.5);
+      expect(part.getBoundingClientRect().right).toBeLessThan(card.getBoundingClientRect().right);
+    }
+    // One path, with no gap in it.
+    expect(rest.getBoundingClientRect().left).toBeCloseTo(
+      signOf(card).getBoundingClientRect().right,
+      0,
+    );
   }
 });
 
