@@ -35,6 +35,17 @@ import {
 } from "./helpers.ts";
 import { tlsRelay } from "./tls-helpers.ts";
 
+// The publisher as it is, with what the command gave it kept to be asked at any moment.
+const started = vi.hoisted(() => ({ allowed: undefined as (() => boolean) | undefined }));
+vi.mock("../../src/watch/publisher.ts", async (load) => {
+  const real = await load<typeof import("../../src/watch/publisher.ts")>();
+  const start: typeof real.start = (options) => {
+    started.allowed = options.allowed;
+    return real.start(options);
+  };
+  return { ...real, start };
+});
+
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
@@ -126,6 +137,8 @@ async function rig({ key = true } = {}) {
     /** The kept publisher it has started. */
     service: undefined as ReturnType<typeof watch> | undefined,
     startsNothing: false,
+    /** Holds the next `daemon-reload` back until it resolves. */
+    holds: undefined as Promise<void> | undefined,
     /** The unit its `service` was started from. */
     started: "",
   };
@@ -136,6 +149,11 @@ async function rig({ key = true } = {}) {
     uid: 1000,
     run: async (argv: string[]) => {
       manager.calls.push(argv);
+      if (argv[2] === "daemon-reload" && manager.holds !== undefined) {
+        const held = manager.holds;
+        manager.holds = undefined;
+        await held;
+      }
       if (manager.refuses(argv)) return { ok: false, out: "Failed to connect to bus\n" };
       if (argv[0] === "loginctl") return { ok: true, out: `${manager.linger}\n` };
       const verb = argv[2];
@@ -448,6 +466,29 @@ describe("watch on --keep", { timeout: 60_000 }, () => {
     expect(at.unitNames()).toEqual([]);
   });
 
+  it("is not taken away under its hands: watch off waits until it is done", async () => {
+    const at = await rig();
+    let go = () => {};
+    at.manager.holds = new Promise((resolve) => {
+      go = resolve;
+    });
+    const first = at.keep();
+    await vi.waitFor(
+      () => expect(at.manager.calls.some((c) => c[2] === "daemon-reload")).toBe(true),
+      WAIT,
+    );
+    const off = at.watch(["off"]);
+    await quiet(600);
+    expect(off.code()).toBeUndefined();
+    expect(at.manager.calls.map((c) => c[2])).not.toContain("disable");
+    go();
+    expect(await off.done).toBe(0);
+    expect(await first.done).toBe(130);
+    expect(at.kept()).toBeUndefined();
+    expect(at.unitNames()).toEqual([]);
+    expect(sharing(at.engine.home)).toBeUndefined();
+  });
+
   it("is named by a plain watch on for another relay, which leaves the key as it is", async () => {
     const at = await rig();
     expect(await at.keep().done).toBe(0);
@@ -597,7 +638,10 @@ describe("watch run, which the service starts", { timeout: 60_000 }, () => {
     const at = await restarted();
     const service = at.watch(["run"]);
     await vi.waitFor(() => expect(at.relay.states().length).toBeGreaterThan(0), WAIT);
+    expect(started.allowed?.()).toBe(true);
     change(at, join(at.engine.home, "watch-keep.json"));
+    // At once, so before the next send, not only when the command next looks.
+    expect(started.allowed?.()).toBe(false);
     const sent = at.relay.states().length;
     await at.engine.project("lantern-shoal", "Lantern Shoal");
     expect(await service.done).toBe(0);
