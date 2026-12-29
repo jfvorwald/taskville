@@ -293,7 +293,12 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
 
   const at = movement(io, home, context.given);
   const strayed = () => {
-    io.stderr(`${context.given} no longer leads to ${home}.\n`);
+    const other = !at.lost() && at.replaced();
+    io.stderr(
+      other
+        ? `${visible(home)} is not the folder it was.\n`
+        : `${context.given} no longer leads to ${home}.\n`,
+    );
     return notShared(io);
   };
   let release: (() => void) | undefined;
@@ -318,6 +323,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
         // Again, before the first write: the question may have been answered much later.
         refuseUnsafe(io, keep.services, keep.name);
         await refuseToWrite(io, keep.services, home, keep.plan);
+        // The scheduler was asked, which can take a while: no lock is made in another folder.
+        if (at.moved()) return strayed();
       }
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);

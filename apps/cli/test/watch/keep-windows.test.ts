@@ -1455,6 +1455,48 @@ it.skipIf(process.platform === "win32").each(["/Create", "/Run"])(
   },
 );
 
+// The same: an engine has files open in the home.
+it.skipIf(process.platform === "win32")(
+  "`--keep` writes nothing to a folder that took the home's place while the scheduler was asked after the yes",
+  { timeout: 60_000 },
+  async () => {
+    const on = await windows();
+    const { home } = on.at.engine;
+    const aside = join(on.at.user.path, "moved-home");
+    let answered = false;
+    const swapping: WatchIo["checkWindows"] = (script, env) => {
+      const answer = on.check?.(script, env);
+      if (answered && env.TASKVILLE_TASK !== undefined && !existsSync(aside)) {
+        renameSync(home, aside);
+        mkdirSync(home, { mode: 0o700 });
+        // With the same key, so that nothing has to be asked for.
+        writeFileSync(join(home, RIG_KEY_FILE), readFileSync(join(aside, RIG_KEY_FILE)), {
+          mode: 0o600,
+        });
+      }
+      return answer;
+    };
+    try {
+      const command = on.keep({
+        checkWindows: swapping,
+        confirm: async () => {
+          answered = true;
+          return true;
+        },
+      });
+      expect(await command.done).toBe(130);
+      expect(existsSync(aside)).toBe(true);
+      expect(command.said.err).toContain(`${home} is not the folder it was.`);
+      expect(command.said.err).toContain("Nothing is shared.");
+      expect(readdirSync(home)).toEqual([RIG_KEY_FILE]);
+      expect(on.scheduler.calls).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      renameSync(aside, home);
+    }
+  },
+);
+
 describe("watch status on Windows", { timeout: 60_000 }, () => {
   it.each<[string, (on: Awaited<ReturnType<typeof windows>>, name: string) => void, RegExp]>([
     ["the task is gone", (on) => on.scheduler.tasks.clear(), /There is no task taskville-watch-/],
