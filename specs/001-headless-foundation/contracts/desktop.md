@@ -110,9 +110,10 @@ address is gone, with a page of the app's own in the place of the one shown, bef
 keeps of the address is removed. A choice that requests ask for while the app is busy with something
 else waits its turn. A home whose live engine is from before proofs takes no link at all. The
 app removes what the link store keeps of an address, and the link saved for it, when it sees the
-home record that address (when it next chooses an engine, or at the next request of a page shown
-from there, which then gives way to one that comes through the record) and before it pairs with an
-engine of its own there. A record that came and went while the app was closed was not seen: what a
+home record that address (when it next chooses an engine; when a link is pasted, whether or not it
+is taken; or at the next request of a page shown from there, which then gives way to one that comes
+through the record) and before it pairs with an engine of its own there. A home that is not read may
+record any address, so the saved link goes then too. A record that came and went while the app was closed was not seen: what a
 link had brought from that address stays. Links are saved for each home.
 
 If the record goes, or comes, between the choice of an engine and its first load, nothing is sent

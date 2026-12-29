@@ -2,13 +2,7 @@
 // specs/001-headless-foundation/contracts/desktop.md). `pnpm desktop` starts it.
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  type EngineRecord,
-  liveEngine,
-  processRuns,
-  proves,
-  readRecord,
-} from "@taskville/cli/src/runtime-info.ts";
+import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { DEFAULT_PORT, loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
@@ -77,10 +71,11 @@ const linkPages = new Map<BrowserWindow, { at: string; gone: Promise<void> }>();
 /** The kinds of step that requests have asked for and that have not begun. */
 const waiting = new Set<string>();
 let quitting = false;
-/** The home's record, where there is one to believe. */
-function recorded(): EngineRecord | undefined {
+/** The address the home records. A home that is not read may name any: the saved link's then. */
+function homeAddress(): string | undefined {
   const found = readRecord(home);
-  return found !== undefined && !("refused" in found) ? found : undefined;
+  if (found !== undefined && "refused" in found) return linkFor(settings, HOME_STORE);
+  return found?.origin;
 }
 
 const record = createRecordRule({
@@ -219,6 +214,16 @@ async function dropLink(at: string | undefined): Promise<void> {
 }
 
 /**
+ * `liveEngine`, and whatever the home names by then loses its link: it is the home's, whether or
+ * not its page is loaded.
+ */
+async function lookHome(): ReturnType<typeof liveEngine> {
+  const found = await liveEngine(home);
+  await dropLink(homeAddress());
+  return found;
+}
+
+/**
  * After a load from the link store, whatever came of it: a record may name the address by now, or
  * the home be refused. Then the link and what it left go, and an engine is chosen again.
  */
@@ -256,7 +261,7 @@ async function startAndShow(): Promise<void> {
   } catch (error) {
     clearTimeout(slow);
     // Another start may have won: then there is an engine to show after all.
-    if ((await liveEngine(home)) !== undefined) return decide();
+    if ((await lookHome()) !== undefined) return decide();
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
@@ -288,10 +293,10 @@ const decide = (again = 0): Promise<void> => orSay(() => choose(again));
 /** Which engine to show, and shows it. */
 async function choose(again: number): Promise<void> {
   await stopOwn();
-  await dropLink(recorded()?.origin);
+  await dropLink(homeAddress());
   for (const at of turnedAway) await dropLink(at);
   const choice = await chooseEngine({
-    recorded: () => liveEngine(home),
+    recorded: lookHome,
     remembered: linkFor(settings, HOME_STORE),
     fallback: `http://127.0.0.1:${port()}`,
     answers: answersAsTaskville,
@@ -324,8 +329,10 @@ async function useLink(given: string): Promise<string | undefined> {
   }
   // Looked at before anything is asked: a record that goes while an engine answers is still minded.
   const ofHome = record.names(link.origin);
+  // Seen to name the address: the link to it goes now, whatever is answered below.
+  if (ofHome) await dropLink(link.origin);
   // A home that is refused, or whose engine gives no answer, takes no link at all.
-  const found = await liveEngine(home);
+  const found = await lookHome();
   if (found !== undefined && "refused" in found) return found.refused;
   // An engine from before keys is restarted first: a link to another one is no way round that.
   if (found?.proven === false) return OLD_ENGINE;
@@ -335,7 +342,6 @@ async function useLink(given: string): Promise<string | undefined> {
   if (ofHome) {
     if (record.old(link.origin)) return OLD_ENGINE;
     if (!(await record.allows(link.origin))) return unsent(RECORD_UNPROVEN);
-    await dropLink(link.origin);
   } else if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
