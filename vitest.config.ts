@@ -36,6 +36,8 @@ export default defineConfig({
         // GitHub's machines take two to three times as long as a developer's, and some tests walk
         // every way through the town. The limit is there to end a test that hangs, not to time one.
         testTimeout: 20_000,
+        // Clearing up after a test that writes a lot took more than 10 s on their Windows.
+        hookTimeout: 60_000,
       },
     })),
   },
