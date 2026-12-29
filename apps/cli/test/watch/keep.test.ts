@@ -10,6 +10,8 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -17,6 +19,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ParentView } from "../../src/commands/install-files.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { run } from "../../src/main.ts";
 import { lockHolder, readRecord, sharing } from "../../src/watch/state.ts";
@@ -30,6 +33,7 @@ import {
   testEngine,
   testRelay,
 } from "./helpers.ts";
+import { tlsRelay } from "./tls-helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -41,25 +45,47 @@ const WAIT = { timeout: 20_000, interval: 50 };
 const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 const quiet = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+type Rig = Awaited<ReturnType<typeof rig>>;
+
 async function rig({ key = true } = {}) {
   const engine = await testEngine();
   cleanup.push(() => engine.remove());
   await engine.project("kite-fen", "Kite Fen");
-  const relay = await testRelay();
+  // Over TLS, as `--keep` asks: by a name that resolves nowhere, told to the client only.
+  const relay = await tlsRelay();
   cleanup.push(() => relay.close());
   const rigsKey = rigKey();
-  if (key) putKey(engine.home, rigsKey);
+  if (key) putKey(engine.home, rigsKey, relay.url);
   // The user's own folder, for the service manager's files, and a Node and a checkout that the
   // test can take away.
   const user = tempDir("taskville-keep-");
   cleanup.push(() => user.remove());
   const node = join(user.path, "node", "bin", "node");
   const script = join(user.path, "checkout", "main.ts");
-  for (const path of [node, script]) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, "");
+  // Modes said outright: under a umask of 002 they would be open to the group, and refused.
+  for (const [path, mode] of [
+    [node, 0o755],
+    [script, 0o644],
+  ] as const) {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
+    writeFileSync(path, "", { mode });
   }
   const units = join(user.path, ".config", "systemd", "user");
+  // The temporary folder lies under one that every account may write to. What is above the test's
+  // own folder is taken as closed; from there down the real files are read.
+  const view: ParentView = {
+    lstat: (path) => {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat === undefined || path.startsWith(user.path)) return stat;
+      return {
+        uid: process.getuid?.() ?? 0,
+        mode: 0o755,
+        isDirectory: () => stat.isDirectory(),
+        isSymbolicLink: () => stat.isSymbolicLink(),
+      };
+    },
+    readlink: (path) => readlinkSync(path),
+  };
 
   function watch(args: string[], io: Partial<WatchIo> = {}, home = engine.home) {
     const said = { out: "", err: "" };
@@ -75,6 +101,7 @@ async function rig({ key = true } = {}) {
       cwd: user.path,
       platform: "linux",
       services,
+      relayTrust: relay.trust,
       signal: abort.signal,
       ...io,
     } as WatchIo);
@@ -105,6 +132,7 @@ async function rig({ key = true } = {}) {
   const services = {
     node,
     script,
+    view,
     uid: 1000,
     run: async (argv: string[]) => {
       manager.calls.push(argv);
@@ -242,6 +270,9 @@ describe("watch on --keep", { timeout: 60_000 }, () => {
     );
     expect(sharing(at.engine.home)).toBeDefined();
     await vi.waitFor(() => expect(at.relay.states().length).toBeGreaterThan(0), WAIT);
+    // Over TLS, the bytes that were shown, under the key.
+    expect(command.said.out.split("\n")).toContain(at.relay.states()[0]);
+    expect(at.relay.received[0]?.headers.authorization).toBe(`Bearer ${at.key}`);
     expect(command.said.out).toMatch(/comes back by itself/);
   });
 
@@ -354,6 +385,85 @@ describe("watch on --keep", { timeout: 60_000 }, () => {
     at.nothingWritten();
   });
 
+  it.each([
+    ["the folder of Node", (at: Rig) => dirname(at.node), 0o775],
+    ["Node itself", (at: Rig) => at.node, 0o775],
+    ["the folder of Taskville", (at: Rig) => dirname(at.script), 0o757],
+    ["Taskville itself", (at: Rig) => at.script, 0o664],
+  ])("refuses where another account could replace %s", async (_, what, mode) => {
+    const at = await rig();
+    const path = what(at);
+    chmodSync(path, mode);
+    const confirm = vi.fn(async () => true);
+    const command = at.keep({ confirm });
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toContain(`chmod go-w ${path}`);
+    expect(command.said.err.trim().split("\n")).toHaveLength(1);
+    expect(confirm).not.toHaveBeenCalled();
+    at.nothingWritten();
+  });
+
+  it.each(["http://127.0.0.1:4790", "http://[::1]:4790", undefined])(
+    "keeps no sharing to a relay on this computer (%s)",
+    async (near) => {
+      const at = await rig();
+      const relay = near === undefined ? [] : ["--relay", near];
+      const command = at.watch(["on", "--keep", "--yes", ...relay]);
+      expect(await command.done).toBe(1);
+      expect(command.said.err).toMatch(/https only[\s\S]*port/);
+      at.nothingWritten();
+    },
+  );
+
+  it("changes nothing where another one is writing", async () => {
+    const at = await rig();
+    at.manager.startsNothing = true;
+    const first = at.keep();
+    await vi.waitFor(
+      () => expect(at.manager.calls.some((c) => c[2] === "restart")).toBe(true),
+      WAIT,
+    );
+    const before = [at.manager.calls.length, readFileSync(at.unit(), "utf8")];
+    const second = at.keep();
+    expect(await second.done).toBe(1);
+    expect(second.said.err).toMatch(/nothing was changed/);
+    expect(at.manager.calls.filter((c) => c[2] === "restart")).toHaveLength(1);
+    expect(readFileSync(at.unit(), "utf8")).toBe(before[1]);
+    expect(await first.stop()).toBe(130);
+    expect(existsSync(join(at.engine.home, "watch-keep.lock"))).toBe(false);
+  });
+
+  it("is ended by a watch off that comes while its service starts", async () => {
+    const at = await rig();
+    at.manager.startsNothing = true;
+    const first = at.keep();
+    await vi.waitFor(
+      () => expect(at.manager.calls.some((c) => c[2] === "restart")).toBe(true),
+      WAIT,
+    );
+    const off = at.watch(["off"]);
+    expect(await off.done).toBe(0);
+    expect(await first.done).toBe(130);
+    expect(at.kept()).toBeUndefined();
+    expect(at.unitNames()).toEqual([]);
+  });
+
+  it("is named by a plain watch on for another relay, which leaves the key as it is", async () => {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    await at.manager.service?.stop();
+    const near = await testRelay();
+    cleanup.push(() => near.close());
+    const file = readFileSync(join(at.engine.home, "watch-key"), "utf8");
+    const readSecret = vi.fn(async () => rigKey());
+    const command = at.watch(["on", "--relay", near.url, "--yes"], { readSecret });
+    expect(await command.done).toBe(1);
+    expect(command.said.err).toMatch(/kept[\s\S]*`taskville watch off` first/);
+    expect(readSecret).not.toHaveBeenCalled();
+    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(file);
+    expect(near.received).toEqual([]);
+  });
+
   it("refuses a home whose path cannot be written into the file", async () => {
     const at = await rig();
     const command = at.watch(
@@ -377,8 +487,11 @@ describe("watch on --keep", { timeout: 60_000 }, () => {
   });
 
   it("leaves a watch on without --keep as it was", async () => {
-    const at = await rig();
-    const command = at.watch(["on", "--relay", at.relay.url, "--yes"]);
+    const at = await rig({ key: false });
+    const near = await testRelay();
+    cleanup.push(() => near.close());
+    putKey(at.engine.home, at.key);
+    const command = at.watch(["on", "--relay", near.url, "--yes"]);
     await at.on();
     expect(command.said.out).not.toMatch(/restart|keep/i);
     expect(at.kept()).toBeUndefined();
@@ -447,6 +560,51 @@ describe("watch run, which the service starts", { timeout: 60_000 }, () => {
     expect(sharing(at.engine.home)).toBeUndefined();
   });
 
+  it("shares nothing where another account could replace what it starts", async () => {
+    const at = await restarted();
+    chmodSync(at.script, 0o664);
+    const service = at.watch(["run"]);
+    expect(await service.done).toBe(1);
+    expect(service.said.err).toContain(`chmod go-w ${at.script}`);
+    expect(at.relay.received).toEqual([]);
+  });
+
+  it("takes no record for a relay on this computer", async () => {
+    const at = await restarted();
+    const near = await testRelay();
+    cleanup.push(() => near.close());
+    putKey(at.engine.home, at.key);
+    const record = { ...at.kept(), relay: near.url };
+    writeFileSync(join(at.engine.home, "watch-keep.json"), JSON.stringify(record));
+    const service = at.watch(["run"]);
+    expect(await service.done).toBe(1);
+    expect(near.received).toEqual([]);
+  });
+
+  it.each([
+    [
+      "names another relay",
+      (at: Rig, path: string) =>
+        writeFileSync(path, JSON.stringify({ ...at.kept(), relay: "https://other.example.test" })),
+    ],
+    [
+      "names another home",
+      (at: Rig, path: string) =>
+        writeFileSync(path, JSON.stringify({ ...at.kept(), home: at.user.path })),
+    ],
+    ["cannot be read", (_: Rig, path: string) => chmodSync(path, 0o644)],
+  ])("sends nothing more once its record %s", async (_, change) => {
+    const at = await restarted();
+    const service = at.watch(["run"]);
+    await vi.waitFor(() => expect(at.relay.states().length).toBeGreaterThan(0), WAIT);
+    change(at, join(at.engine.home, "watch-keep.json"));
+    const sent = at.relay.states().length;
+    await at.engine.project("lantern-shoal", "Lantern Shoal");
+    expect(await service.done).toBe(0);
+    expect(at.relay.states()).toHaveLength(sent);
+    expect(sharing(at.engine.home)).toBeUndefined();
+  });
+
   it("shares nothing from a home that another account may write to", async () => {
     const at = await restarted();
     chmodSync(at.engine.home, 0o770);
@@ -472,6 +630,7 @@ describe("watch run, which the service starts", { timeout: 60_000 }, () => {
     expect(text).toMatch(/will not come back by itself[\s\S]*refused this computer's key/);
     // With the relay it was for, or `--keep` would take the one on this computer.
     expect(text).toContain(`watch on --keep --relay ${at.relay.url}`);
+    expect(text).not.toContain("watch on --relay");
     expect(again.said.err).toContain(`watch on --keep --relay ${at.relay.url}`);
   });
 });
@@ -561,10 +720,84 @@ describe("watch off, where sharing is kept", { timeout: 60_000 }, () => {
     const off = at.watch(["off"], {}, copy);
     expect(await off.done).toBe(0);
     expect(off.said.out).not.toContain("removed");
+    expect(off.said.out).toContain(`${at.unit()} is left alone`);
+    expect(off.said.out).toContain(`${at.engine.home}, which is still there`);
     expect(existsSync(join(copy, "watch-keep.json"))).toBe(false);
     expect(existsSync(at.unit())).toBe(true);
     expect(at.kept()).toBeDefined();
     expect(sharing(at.engine.home)).toBeDefined();
+  });
+
+  it.each([
+    ["is edited to say the home is its own", (copy: string) => ({ home: copy })],
+    ["names a home that is not there", (copy: string) => ({ home: join(copy, "gone") })],
+  ])("leaves another home's service alone where the record %s", async (_, change) => {
+    const at = await keeping();
+    const copy = join(at.user.path, "copy");
+    mkdirSync(copy, { mode: 0o700 });
+    const record = { ...at.kept(), ...change(copy) };
+    writeFileSync(join(copy, "watch-keep.json"), JSON.stringify(record), { mode: 0o600 });
+    at.manager.calls.length = 0;
+    const off = at.watch(["off"], {}, copy);
+    expect(await off.done).toBe(0);
+    expect(off.said.out).toContain(`${at.unit()} is left alone`);
+    expect(off.said.out).toMatch(/is not what `--keep` writes for/);
+    expect(at.manager.calls).toEqual([]);
+    expect(existsSync(join(copy, "watch-keep.json"))).toBe(false);
+    expect(there(at.wants())).toBe(true);
+    expect(sharing(at.engine.home)).toBeDefined();
+  });
+
+  it("leaves a file that was changed, and takes its own record", async () => {
+    const at = await keeping();
+    const unit = at.unit();
+    writeFileSync(unit, "[Service]\n");
+    const off = at.watch(["off"]);
+    expect(await off.done).toBe(0);
+    expect(off.said.out).toContain(`${unit} is left alone`);
+    expect(readFileSync(unit, "utf8")).toBe("[Service]\n");
+    expect(at.kept()).toBeUndefined();
+    expect(await at.manager.service?.done).toBe(0);
+  });
+
+  it("takes away the service of a home that was moved", async () => {
+    const at = await keeping();
+    const unit = at.unit();
+    const link = at.wants();
+    await at.manager.service?.stop();
+    await at.engine.stop();
+    const moved = `${at.engine.home}-moved`;
+    renameSync(at.engine.home, moved);
+    const off = at.watch(["off"], {}, moved);
+    expect(await off.done).toBe(0);
+    expect(off.said.out).toContain(`removed ${unit}`);
+    expect(existsSync(unit)).toBe(false);
+    expect(there(link)).toBe(false);
+    expect(existsSync(join(moved, "watch-keep.json"))).toBe(false);
+  });
+
+  it("takes away the service of a home that was deleted, and makes no home", async () => {
+    const at = await keeping();
+    const unit = at.unit();
+    await at.manager.service?.stop();
+    await at.engine.stop();
+    rmSync(at.engine.home, { recursive: true });
+    const off = at.watch(["off"]);
+    expect(await off.done).toBe(0);
+    expect(existsSync(unit)).toBe(false);
+    expect(existsSync(at.engine.home)).toBe(false);
+  });
+
+  it("takes away a link that points at nothing, with no record left", async () => {
+    const at = await keeping();
+    await at.manager.service?.stop();
+    const link = at.wants();
+    rmSync(at.unit());
+    rmSync(join(at.engine.home, "watch-keep.json"));
+    expect(there(link)).toBe(true);
+    const off = at.watch(["off"]);
+    expect(await off.done).toBe(0);
+    expect(there(link)).toBe(false);
   });
 
   it("takes away a file left without its record", async () => {
@@ -604,6 +837,11 @@ describe("watch status, where sharing is kept", { timeout: 60_000 }, () => {
       /Taskville.*not there/,
     ],
     ["the file is gone", (at: Awaited<ReturnType<typeof rig>>) => rmSync(at.unit()), /is gone/],
+    [
+      "another account could replace the checkout",
+      (at: Awaited<ReturnType<typeof rig>>) => chmodSync(dirname(at.script), 0o775),
+      /chmod go-w/,
+    ],
     [
       "the file was changed",
       (at: Awaited<ReturnType<typeof rig>>) => writeFileSync(at.unit(), "[Service]\n"),

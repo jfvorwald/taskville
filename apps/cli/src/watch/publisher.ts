@@ -194,8 +194,10 @@ export async function preview(options: {
 /** Each problem in plain words: what is wrong, and what to do. */
 export function problemSentence(
   code: PublisherProblem,
-  { home, relay }: { home: string; relay: string },
+  { home, relay, keep = false }: { home: string; relay: string; keep?: boolean },
 ): string {
+  // Where sharing is kept, turning it on again has to keep it.
+  const again = `taskville watch on ${keep ? "--keep " : ""}--relay ${relay}`;
   const sentences: Record<PublisherProblem, string> = {
     engine_unreachable: "The engine cannot be read, so nothing is sent: run `taskville start`.",
     not_shown:
@@ -216,8 +218,8 @@ export function problemSentence(
     relay_refused:
       "The relay does not take what is sent: it is probably of another version, so update both.",
     relay_too_fast: "The relay asks for fewer sends: sharing waits and goes on by itself.",
-    bad_key: `The relay refused this computer's key, so nothing more is sent: make a new one with the relay's \`add\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on --relay ${relay}\`.`,
-    front_refused: `The relay's front refused this computer, so nothing new is taken, and what it took last is shown for 45 seconds at most: the pass for machines is missing, wrong or cancelled, or the relay is set up for another address than ${relay}. Sharing goes on trying, after 10 refusals once every 5 minutes. For a new line, run \`taskville watch off\`, remove ${join(home, RIG_KEY_FILE)} and run \`taskville watch on --relay ${relay}\` with a new line.`,
+    bad_key: `The relay refused this computer's key, so nothing more is sent: make a new one with the relay's \`add\`, remove ${join(home, RIG_KEY_FILE)} and run \`${again}\`.`,
+    front_refused: `The relay's front refused this computer, so nothing new is taken, and what it took last is shown for 45 seconds at most: the pass for machines is missing, wrong or cancelled, or the relay is set up for another address than ${relay}. Sharing goes on trying, after 10 refusals once every 5 minutes. For a new line, run \`taskville watch off\`, remove ${join(home, RIG_KEY_FILE)} and run \`${again}\` with a new line.`,
   };
   return sentences[code];
 }

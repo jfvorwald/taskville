@@ -279,6 +279,10 @@ export function parentDirProblem(
   const dirProblem = (dir: string, stat: StatLike) => {
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
     if ((stat.mode & GROUP_OTHER_WRITE) !== 0 && !(allowSticky && (stat.mode & STICKY) !== 0)) {
+      // A sticky folder is every account's on purpose: no chmod of it is the answer.
+      if ((stat.mode & STICKY) !== 0) {
+        return `${dir} is shared by every account, so ${path} is not safe under it; keep it in a folder of your own`;
+      }
       return `${dir} is writable by other accounts and is not sticky, so one of them could replace ${path}; run chmod go-w ${dir} first`;
     }
     return undefined;
@@ -319,27 +323,38 @@ export function parentDirProblem(
   return undefined;
 }
 
-/** Verify the executable and its path before the installer gives them to context hooks. */
-export function checkHookRuntime(path: string): void {
+/**
+ * Why another account could replace a program or script that runs as this one, or undefined. The
+ * file, and each folder above it, through links, is this account's or root's and closed to others.
+ */
+export function runtimeProblem(
+  path: string,
+  { run = true, view = realView }: { run?: boolean; view?: ParentView | undefined } = {},
+): string | undefined {
   try {
-    if (
-      isAbsolute(path) &&
-      parentDirProblem(path, realView, process.getuid?.(), false) === undefined
-    ) {
-      const resolved = realpathSync(path);
-      const file = lstatSync(resolved);
-      if (
-        file.isFile() &&
-        (file.uid === 0 || file.uid === process.getuid?.()) &&
-        (file.mode & GROUP_OTHER_WRITE) === 0
-      ) {
-        accessSync(resolved, constants.X_OK);
-        return;
-      }
+    if (!isAbsolute(path)) return `${path} is not an absolute path`;
+    const above = parentDirProblem(path, view, process.getuid?.(), false);
+    if (above !== undefined) return above;
+    const resolved = realpathSync(path);
+    const file = lstatSync(resolved);
+    if (!file.isFile()) return `${resolved} is not a file`;
+    if (file.uid !== 0 && file.uid !== process.getuid?.()) {
+      return `${resolved} is owned by another user, who could replace it`;
     }
+    if ((file.mode & GROUP_OTHER_WRITE) !== 0) {
+      return `${resolved} is writable by other accounts; run chmod go-w ${resolved} first`;
+    }
+    accessSync(resolved, run ? constants.X_OK : constants.R_OK);
+    return undefined;
   } catch {
     // An inaccessible file or path cannot be verified.
+    return `${path} cannot be checked`;
   }
+}
+
+/** Verify the executable and its path before the installer gives them to context hooks. */
+export function checkHookRuntime(path: string): void {
+  if (runtimeProblem(path) === undefined) return;
   fail(
     "The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.",
   );

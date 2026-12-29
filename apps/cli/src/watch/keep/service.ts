@@ -3,7 +3,9 @@
 // a systemd user unit, a launchd agent, a task of this user in the Windows scheduler.
 //
 // `<home>/watch-keep.json` is the yes: `watch run`, which the service starts, shares only while it
-// is there. So taking it away ends the sharing for good, whatever the service manager does.
+// is there. So taking it away ends the sharing for good, whatever the service manager does. What
+// runs unattended is held to more than what a person starts: a relay over TLS only, a program that
+// no other account can replace, and no file taken for this home's that is not.
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,12 +20,15 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
+import { type ParentView, runtimeProblem } from "../../commands/install-files.ts";
 import { relayAddress } from "../address.ts";
 import { keyOfAnotherRelay } from "../secrets.ts";
 import { readPlain } from "../state.ts";
 import { plistText, shellWord, taskText, unitText } from "./format.ts";
 
 export const KEEP_FILE = "watch-keep.json";
+/** Held while what keeps the sharing is written or taken away. */
+export const KEEP_LOCK_FILE = "watch-keep.lock";
 /** How long the service manager gets for one command before it counts as not answering. */
 const COMMAND_MS = 15_000;
 const NAME = /^taskville-watch-[a-z0-9-]+$/;
@@ -34,6 +39,8 @@ export interface Services {
   node: string;
   script: string;
   uid: number | undefined;
+  /** What the folder rule reads, in tests only: no command reaches it. */
+  view?: ParentView | undefined;
   /** Runs a program of the system without a shell. Never throws; `ok` is exit 0. */
   run(argv: string[]): Promise<{ ok: boolean; out: string }>;
 }
@@ -69,7 +76,8 @@ export function readKept(home: string): Kept | undefined {
     const { relay, ended } = value;
     const paths = ["home", "file", "node", "script"].map((field) => value[field]);
     if (!paths.every((path) => typeof path === "string" && isAbsolute(path))) return undefined;
-    if (typeof relay !== "string" || relayAddress(relay) === undefined) return undefined;
+    // Never a relay on this computer, which whoever takes its port would be.
+    if (typeof relay !== "string" || relayAddress(relay)?.tls !== true) return undefined;
     if (ended !== undefined && ended !== "bad_key") return undefined;
     return value as unknown as Kept;
   } catch {
@@ -129,6 +137,14 @@ const nameFor = (home: string): string => {
   const own = slug === "" || slug === "taskville" ? "" : `${slug}-`;
   return `taskville-watch-${own}${hash}`;
 };
+
+/** Why what the service starts could be replaced by another account, or undefined. */
+export const startsProblem = (
+  node: string,
+  script: string,
+  view: ParentView | undefined,
+): string | undefined =>
+  runtimeProblem(node, { view }) ?? runtimeProblem(script, { view, run: false });
 
 const EXTENSION = { systemd: ".service", launchd: ".plist", schtasks: ".xml" } as const;
 
@@ -254,7 +270,7 @@ export function writeFiles(home: string, plan: Plan, kept: Kept): void {
   put(plan.file, content, plan.mode);
 }
 
-const thereIs = (path: string): boolean => {
+export const thereIs = (path: string): boolean => {
   try {
     lstatSync(path);
     return true;
@@ -262,6 +278,30 @@ const thereIs = (path: string): boolean => {
     return false;
   }
 };
+
+/** The text of the system's file, or undefined where there is none to read. */
+export function planText(plan: Plan): string | undefined {
+  try {
+    const encoding = plan.kind === "schtasks" ? "utf16le" : "utf8";
+    return readFileSync(plan.file, encoding).replace(/^\u{FEFF}/u, "");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the text is what `--keep` writes for this home, whatever Node and Taskville it names:
+ * only such a file is this home's to take away.
+ */
+export function writtenFor(input: PlanInput, at: string | undefined, text: string): boolean {
+  const any = planKeep({ ...input, node: "@node@", script: "@script@" }, at);
+  if (typeof any === "string") return false;
+  const pattern = any.text
+    .replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")
+    .replace("@node@", () => "[^\\n]*?")
+    .replace("@script@", () => "[^\\n]*?");
+  return new RegExp(`^${pattern}$`).test(text);
+}
 
 /**
  * Has the service manager let go and removes the files, going on past whatever fails. What is
@@ -304,7 +344,13 @@ export async function takeAway(
  * Why it would not come back after a restart, from files alone. `expected` is the plan for what
  * the record names.
  */
-export function keptProblems(home: string, kept: Kept, expected: Plan, platform: string): string[] {
+export function keptProblems(
+  home: string,
+  kept: Kept,
+  expected: Plan,
+  platform: string,
+  view?: ParentView,
+): string[] {
   const problems: string[] = [];
   if (kept.ended === "bad_key") problems.push("The relay refused this computer's key.");
   if (kept.home !== home) {
@@ -312,14 +358,9 @@ export function keptProblems(home: string, kept: Kept, expected: Plan, platform:
       `This home was moved or copied from ${kept.home}, which the service still names.`,
     );
   }
-  let text: string | undefined;
-  try {
-    const encoding = expected.kind === "schtasks" ? "utf16le" : "utf8";
-    text = readFileSync(expected.file, encoding).replace(/^\u{FEFF}/u, "");
-  } catch {
-    problems.push(`${expected.file} is gone.`);
-  }
-  if (text !== undefined && text !== expected.text) {
+  const text = planText(expected);
+  if (text === undefined) problems.push(`${expected.file} is gone.`);
+  else if (text !== expected.text) {
     problems.push(`${expected.file} is not what \`--keep\` writes: it was changed since.`);
   }
   if (expected.link !== undefined && !thereIs(expected.link)) {
@@ -330,6 +371,10 @@ export function keptProblems(home: string, kept: Kept, expected: Plan, platform:
   }
   if (!existsSync(kept.script)) {
     problems.push(`The Taskville it starts, ${kept.script}, is not there any more.`);
+  }
+  if (existsSync(kept.node) && existsSync(kept.script)) {
+    const open = startsProblem(kept.node, kept.script, view);
+    if (open !== undefined) problems.push(`${open}.`);
   }
   const relay = relayAddress(kept.relay);
   if (relay !== undefined) {
