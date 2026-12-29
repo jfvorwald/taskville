@@ -22,7 +22,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { acquireLock } from "../../src/commands/serve.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
-import { planKeep } from "../../src/watch/keep/service.ts";
+import { clearAside, planKeep } from "../../src/watch/keep/service.ts";
 import { windowsShown } from "../../src/watch/keep/windows.ts";
 import { RIG_KEY_FILE } from "../../src/watch/secrets.ts";
 import { sharing } from "../../src/watch/state.ts";
@@ -33,7 +33,11 @@ import { type Rig, rig, WAIT } from "./keep-rig.ts";
 const { looked, disk } = vi.hoisted(() => ({
   looked: [] as string[],
   /** The end of the names that another process keeps open: they are renamed, and not removed. */
-  disk: { holds: undefined as string | undefined },
+  disk: {
+    holds: undefined as string | undefined,
+    /** While set, a folder can be written to and not be listed. */
+    unlisted: false,
+  },
 }));
 
 vi.mock("node:fs", async (original) => {
@@ -48,6 +52,12 @@ vi.mock("node:fs", async (original) => {
       looked.push(path);
       return fs.statSync(path, options);
     }) as typeof fs.statSync,
+    readdirSync: ((path: string, options?: never) => {
+      if (disk.unlisted) {
+        throw Object.assign(new Error("EACCES: permission denied, scandir"), { code: "EACCES" });
+      }
+      return fs.readdirSync(path, options);
+    }) as typeof fs.readdirSync,
     rmSync: (...args: Parameters<typeof fs.rmSync>) => {
       if (disk.holds !== undefined && String(args[0]).endsWith(disk.holds)) {
         throw Object.assign(new Error("EBUSY: resource busy or locked, unlink"), { code: "EBUSY" });
@@ -1226,6 +1236,42 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(on.scheduler.tasks.has(name)).toBe(open);
   });
 
+  it.each([
+    ["goes", undefined, undefined],
+    ["is said to stay where it is held", ".off", "EBUSY"],
+  ])("%s also in a home that cannot be listed", async (_, holds, stays) => {
+    const { home } = await matched();
+    const own = "watch-keep.1.2.off";
+    writeFileSync(join(home, own), "mine\n");
+    Object.assign(disk, { unlisted: true, holds });
+    try {
+      expect(clearAside(home, own)).toBe(stays);
+    } finally {
+      Object.assign(disk, { unlisted: false, holds: undefined });
+    }
+    expect(existsSync(join(home, own))).toBe(stays !== undefined);
+  });
+
+  it("touches nothing of a folder that takes the home's place while the task is removed", async () => {
+    const { on, home } = await matched();
+    const task = readFileSync(join(home, "watch-task.xml"));
+    on.scheduler.refuses = ([, verb]) => {
+      if (verb === "/Delete") {
+        renameSync(home, join(on.at.user.path, "moved-home"));
+        mkdirSync(home, { mode: 0o700 });
+        // The same, byte for byte: what it holds does not make it this home's.
+        writeFileSync(join(home, "watch-task.xml"), task, { mode: 0o600 });
+      }
+      return false;
+    };
+
+    const said = await off(on, home);
+
+    expect(said.code).toBe(5);
+    expect(said.err).toContain("another folder");
+    expect(readdirSync(home)).toEqual(["watch-task.xml"]);
+  });
+
   it("has the task named where it cannot be read and the file is gone", async () => {
     const { on, home, name } = await matched();
     writeFileSync(on.record(home), "{ not a record", { mode: 0o600 });
@@ -1339,6 +1385,37 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(existsSync(aside)).toBe(false);
   });
 });
+
+// Windows does not rename a folder that an engine has files open in.
+it.skipIf(process.platform === "win32")(
+  "`--keep` takes nothing back from a folder that took the home's place",
+  { timeout: 60_000 },
+  async () => {
+    const on = await windows();
+    const { home } = on.at.engine;
+    const aside = join(on.at.user.path, "moved-home");
+    let files: string[] = [];
+    on.scheduler.refuses = ([, verb]) => {
+      if (verb !== "/Run") return false;
+      renameSync(home, aside);
+      mkdirSync(home, { mode: 0o700 });
+      for (const name of ["watch-keep.json", "watch-task.xml"]) {
+        writeFileSync(join(home, name), readFileSync(join(aside, name)), { mode: 0o600 });
+      }
+      files = readdirSync(home);
+      return true;
+    };
+    try {
+      const command = on.keep();
+      expect(await command.done).not.toBe(0);
+      expect(command.said.err).toContain("another folder");
+      expect(readdirSync(home)).toEqual(files);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      renameSync(aside, home);
+    }
+  },
+);
 
 describe("watch status on Windows", { timeout: 60_000 }, () => {
   it.each<[string, (on: Awaited<ReturnType<typeof windows>>, name: string) => void, RegExp]>([

@@ -740,7 +740,13 @@ async function keepOn(
   let made = plan.task === undefined;
   // Nothing was there before, so all of it is this attempt's to take back.
   const undo = async () => {
-    const byHand = await takeAway(home, plan, services, io.checkWindows, made);
+    const still = () => {
+      if (!at.replaced()) return;
+      fail(
+        `${visible(home)} led to another folder while this ran, so nothing more was done there. What was written stays where that folder went: put it back and run \`taskville watch off\`.`,
+      );
+    };
+    const byHand = await takeAway(home, plan, services, io.checkWindows, made, still);
     if (byHand.length === 0) return "";
     const how = made
       ? "To finish by hand:"
@@ -948,7 +954,9 @@ function movement(io: Io, home: string, given: string) {
   const lost = () => (left ||= away(io, home));
   // The way first: past what may not be looked into, nothing is looked up.
   const moved = () => lost() || away(io, given) || folderAt(given) !== held;
-  return { lost, moved };
+  /** Whether another folder is where the held one was, whatever the path as given names. */
+  const replaced = () => lost() || folderAt(home) !== held;
+  return { lost, moved, replaced };
 }
 
 type Movement = ReturnType<typeof movement>;
@@ -1160,7 +1168,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     const rest =
       keep?.ours !== true || left !== undefined
         ? []
-        : await takeAway(home, keep.plan, io.services, io.checkWindows);
+        : await takeAway(home, keep.plan, io.services, io.checkWindows, true, refuseElsewhere);
     if (unchecked !== undefined) {
       const named = at.moved() ? "" : taskByName();
       fail(`${what}. ${unchecked}${named === "" ? "" : `\n${named}`}`, EXIT.auth);
@@ -1280,7 +1288,7 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
         `The \`taskville watch on\` process (number ${record?.pid}) has not ended yet. It sends nothing more, and ends by itself when it runs again.\n`,
       );
     }
-    const code = keeping ? await takeKept(io, home, written, unread) : EXIT.ok;
+    const code = keeping ? await takeKept(io, home, written, unread, refuseElsewhere) : EXIT.ok;
     return asideStays() ? EXIT.failure : code;
   } finally {
     if (!at.moved()) {
@@ -1296,12 +1304,14 @@ async function takeKept(
   home: string,
   kept: Kept | undefined,
   unread: boolean,
+  /** Throws once the home is another folder. */
+  still: () => void,
 ): Promise<number> {
   // The file is looked at only now, after all the waiting.
   const keep = keptHere(io, home, kept);
   if (keep === undefined) {
     const unnamed = unread ? unreadTask(io, home) : undefined;
-    if (unnamed !== undefined) return takeTask(io, home, unnamed);
+    if (unnamed !== undefined) return takeTask(io, home, unnamed, still);
     if (kept === undefined) return EXIT.ok;
     // The yes is taken back; no file is touched that could not be told to be ours.
     const why = planFor(io, home, kept) as string;
@@ -1319,7 +1329,7 @@ async function takeKept(
     return EXIT.failure;
   }
   const { plan } = keep;
-  if (plan.task !== undefined) return takeTask(io, home, keep);
+  if (plan.task !== undefined) return takeTask(io, home, keep, still);
   const { file, link } = plan;
   if (!keep.ours) {
     // A link that points at nothing enables nothing, whoever made it.
@@ -1387,7 +1397,12 @@ function unreadTask(io: WatchIo, home: string): KeptHere | undefined {
  * `takeKept` on Windows, where the task is what brings it back: only the task that the record says
  * was written is removed, and every other of this name is left and named.
  */
-async function takeTask(io: WatchIo, home: string, keep: KeptHere): Promise<number> {
+async function takeTask(
+  io: WatchIo,
+  home: string,
+  keep: KeptHere,
+  still: () => void,
+): Promise<number> {
   const { plan } = keep;
   const task = readTask(plan.name, io.checkWindows);
   const left = leftTask(keep, task);
@@ -1399,7 +1414,7 @@ async function takeTask(io: WatchIo, home: string, keep: KeptHere): Promise<numb
     ...(task === "none" ? [] : [`the task ${plan.name}`]),
     ...(thereIs(plan.file) ? [plan.file] : []),
   ];
-  const byHand = await takeAway(home, plan, io.services, io.checkWindows);
+  const byHand = await takeAway(home, plan, io.services, io.checkWindows, true, still);
   if (byHand.length === 0) {
     const removed = had.length === 0 ? "" : `: removed ${had.join(" and ")}`;
     io.stdout(`It no longer comes back by itself${removed}.\n`);

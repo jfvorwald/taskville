@@ -141,23 +141,28 @@ export const writeKept = (home: string, kept: Kept): void =>
  * still there, or undefined.
  */
 export function clearAside(home: string, own?: string): string | undefined {
+  let stays: string | undefined;
+  // By its name, whether or not the home can be listed.
+  if (own !== undefined) {
+    try {
+      whileHeld(() => rmSync(join(home, own), { force: true }));
+    } catch (error) {
+      stays = (error as NodeJS.ErrnoException).code ?? "unknown";
+    }
+  }
   let names: string[];
   try {
     names = readdirSync(home);
   } catch {
-    return undefined;
+    return stays;
   }
-  let stays: string | undefined;
   for (const name of names) {
     const [whole, pid] = ASIDE_FILE.exec(name) ?? [];
-    if (whole !== name || (name !== own && ownProcessAlive(Number(pid)))) continue;
-    const remove = () => rmSync(join(home, name), { force: true });
+    if (whole !== name || name === own || ownProcessAlive(Number(pid))) continue;
     try {
-      if (name === own) whileHeld(remove);
-      else remove();
-    } catch (error) {
+      rmSync(join(home, name), { force: true });
+    } catch {
       // A folder of that name, or a file that cannot go: it is never read.
-      if (name === own) stays = (error as NodeJS.ErrnoException).code ?? "unknown";
     }
   }
   return stays;
@@ -525,6 +530,8 @@ export async function takeAway(
   check?: RunPowerShell,
   /** False where the scheduler did not take the task: one of its name is then another's. */
   made = true,
+  /** On Windows: throws once the home is another folder, in which nothing is looked up or removed. */
+  still: () => void = () => {},
 ): Promise<string[]> {
   const byHand: string[] = [];
   const remove = (path: string) => {
@@ -535,6 +542,7 @@ export async function takeAway(
     }
   };
   const run = async (argv: string[]) => (await services?.run(argv))?.ok === true;
+  if (plan.task !== undefined) still();
   remove(join(home, KEEP_FILE));
   if (plan.task !== undefined) {
     let task = readTask(plan.name, check);
@@ -543,6 +551,8 @@ export async function takeAway(
       for (const argv of plan.stop) await run(argv);
       task = readTask(plan.name, check);
     }
+    // The scheduler takes a while.
+    still();
     if (task !== "none") {
       // It is there, or may be. The file it goes by stays with it, and tells the next `off` of it.
       if (made) return [...byHand, ...removal(plan, true)];
