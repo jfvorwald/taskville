@@ -13,6 +13,7 @@ import {
   hostCheck,
   noStore,
   originCheck,
+  prove,
   requireCredential,
   requireOrigin,
   requireScope,
@@ -43,6 +44,8 @@ export interface AppOptions {
    * Asked for each /health, which the local page reads to show it.
    */
   sharing?: () => { since: string; run: string } | undefined;
+  /** The key of this start's `engine.json`, proved to whoever challenges `/health` (M13.04). */
+  proof?: string;
 }
 
 const PAIRING_EXCHANGE = "/v1/pairing";
@@ -77,6 +80,10 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
   app.use(secureHeaders({ strictTransportSecurity: false }));
   app.use(hostCheck(new Set([`127.0.0.1:${port}`, `localhost:${port}`])));
   app.use(originCheck(new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`])));
+  // After the Host and Origin checks, and before the credential: also a caller with none is shown.
+  if (options.proof !== undefined) {
+    app.on("GET", "/health", prove(options.proof, `http://127.0.0.1:${port}`));
+  }
   app.use(authenticate({ cliToken, bridgeToken, pairing }));
   app.use("/v1/*", noStore, requireCredential(PUBLIC_ROUTES));
   app.use("/health", noStore);
