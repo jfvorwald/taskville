@@ -530,6 +530,8 @@ function doing(scoped: ScopedAgent, options: DescriptionOptions): Doing {
     return { state: "last", line, object: true, failed: last.phase === "failed" };
   }
   if (presence === "working" && activity !== undefined) {
+    // At work with nothing to name: a turn a prompt began, in the bottom line's own words.
+    if (activity.activity === "unknown") return { state: "working", line: "New prompt" };
     const line = activityWords(activity.activity, activity.heuristic);
     return { state: "working", line, guessed: activity.heuristic };
   }

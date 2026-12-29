@@ -25,7 +25,7 @@ ProjectState
 | --- | --- | --- |
 | Agent | `id`, `sourceId`, `sourceAgentId`, `displayName`, `role`, `kind`, `parentAgentId?`, `teamId?`, `connection`, `lastSeenAt`, `finishedAt?`, `toolCallCount`, `consecutiveToolFailures`, `lastTurn?`, `lastTurnAt?`, `lastTurnSessionId?` | Identity key is `(sourceId, sourceAgentId)`; never merged on `displayName`. `parentAgentId` only for `subagent`; `teamId` only for `lead` and `teammate`. `finishedAt` set by `agent.finished` (finished subagents are hidden by `status` unless `--all`) |
 | Team | `id`, `leadAgentId`, `memberAgentIds[]`, `startedAt`, `endedAt?` | Members are the agents whose `teamId` equals the team ID, ordered by registration |
-| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastStartAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
+| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastStartAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `livePromptAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `testRun?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
@@ -353,6 +353,11 @@ that Claude Code or Codex reported for the session's own agent. A turn event or 
 the session clears it, unless the work started later. Work from before the session's latest turn
 event (`lastTurnEventAt`) never sets it, nor do late events, transcripts and helpers. Nothing
 infers a connection from it. The browser reports no silence while it is disconnected itself.
+
+A prompt that Claude Code or Codex reported live for the session's own agent is kept as
+`livePromptAt`. While the session is open and no later turn event follows it, the agent's
+presence is `working`, before the first call too, unless something that stands before observed
+work applies (an open request, a turn result, waiting or idle). It is not evidence for silence.
 
 A session starts again when `session.started` is newer than its recorded end (`reopenedAt`). Its
 earlier run then no longer describes the agent: its turn result and running calls go, and the

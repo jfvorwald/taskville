@@ -290,7 +290,7 @@ describe("returned is not succeeded", () => {
       e("session.prompt_submitted", {}, of(3)),
     ]);
     expect(agent.tools[0]?.phase).toBe("unfinished");
-    expect(line(agent)).toBe("Unknown");
+    expect(line(agent)).toBe("New prompt");
   });
 });
 
@@ -530,14 +530,16 @@ describe("turns", () => {
     expect(said).not.toHaveProperty("context");
   });
 
-  it("says Unknown in a new turn without evidence, quoting what was asked", () => {
+  it("says New prompt in a turn with no call yet, quoting what was asked", () => {
     const agent = edited((e) => [
       e("session.turn_ended", {}, of(3)),
       e("session.prompt_submitted", { promptLine: "Sort the kites" }, of(4)),
     ]);
     const said = describeAgent(agent, options(30));
     expect(said).toMatchObject({
-      line: "Unknown",
+      state: "working",
+      line: "New prompt",
+      guessed: false,
       context: "You asked “Sort the kites”",
       asked: "You asked “Sort the kites”",
     });
@@ -545,12 +547,12 @@ describe("turns", () => {
       e("session.turn_ended", {}, of(3)),
       e("session.prompt_submitted", {}, of(4)),
     ]);
-    expect(line(quiet)).toBe("Unknown");
+    expect(line(quiet)).toBe("New prompt");
   });
 
   it("forgets the last call once the next prompt arrives mid-turn", () => {
     const agent = edited((e) => [e("session.prompt_submitted", {}, of(4))]);
-    expect(line(agent)).toBe("Unknown");
+    expect(line(agent)).toBe("New prompt");
   });
 
   it("shows the asked line only where the tool names nothing", () => {
