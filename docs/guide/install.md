@@ -2,12 +2,12 @@
 
 ## Requirements
 
-- Node 26.8.x
+- Node 26.8.2 or a later 26
 - pnpm 12
-- `curl` on your PATH (the Claude Code hook shim uses it)
-- A Git repository you want to watch, and Claude Code if you want live agents
+- `curl` on your PATH (the hooks use it)
+- A Git repository you want to watch, and Claude Code or Codex if you want live agents
 
-Taskville runs on your machine only. Nothing is hosted, and there is no installer yet.
+Taskville runs on your machine only. Nothing is hosted, and there is no published installer. Linux, including WSL2, is where Taskville is used today. The steps here are written for it.
 
 ## 1. Bootstrap
 
@@ -39,7 +39,7 @@ In a Git repository you want to watch:
 taskville init
 ```
 
-`init` adds the repository as a project (once; running it again says it is already set up) and offers the Claude Code hooks for that project. Answer `y` to install them, or pass `--yes` to skip the question. Pass `--no-hooks` to add the project without touching Claude Code settings. Pass `--name <name>` to choose the project name.
+`init` adds the repository as a project (once; running it again says it is already set up) and offers the Claude Code hooks for that project. For Codex, see [below](#codex). Answer `y` to install them, or pass `--yes` to skip the question. Pass `--no-hooks` to add the project without touching Claude Code settings. Pass `--name <name>` to choose the project name.
 
 `init` writes project hooks to `.claude/settings.local.json`, which holds machine-specific paths. Add that file to `.gitignore` if your repository does not ignore it already.
 
@@ -60,6 +60,21 @@ env TASKVILLE_BRIDGE_TOKEN="$(cat ~/.taskville/bridge-token)" claude
 
 Without it, prompts still appear in the terminal as usual. `init` prints this line with your real token path.
 
+### Codex
+
+```sh
+taskville install codex --scope project    # in the repository
+taskville install codex --scope user       # for every project
+```
+
+This writes `.codex/hooks.json` and leaves `config.toml` alone. Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks. Codex needs no token on its command line.
+
+A project's `.codex/hooks.json` holds paths of your machine. Do not commit it, or the `.taskville-backup` file beside it.
+
+### Prompt lines
+
+By default no words of your prompts are kept. With `--prompt-line` on `taskville install`, the city can show the first line of a prompt, masked. Read [what that keeps](privacy.md#session-names-and-prompt-lines) first.
+
 ### Installing hooks by hand
 
 Both commands show the exact settings change and ask before writing. Add `--dry-run` to look without writing. To remove Taskville's entries again:
@@ -68,7 +83,7 @@ Both commands show the exact settings change and ask before writing. Add `--dry-
 taskville uninstall claude-code --scope user
 ```
 
-Uninstall removes only Taskville's entries. Use the same `--scope` you installed with, and `--project-dir <dir>` for a project scope outside the current folder.
+Uninstall removes only Taskville's entries (`taskville uninstall codex` for Codex). Use the same `--scope` you installed with, and `--project-dir <dir>` for a project scope outside the current folder.
 
 ## 4. See the city without a real session
 
@@ -76,7 +91,7 @@ Uninstall removes only Taskville's entries. Use the same `--scope` you installed
 taskville demo
 ```
 
-`demo` plays a seeded crew of six agents with no flags needed. It is the quickest way to check that the browser and engine work.
+`demo` plays six invented agents and their helpers, with no flags needed. It is the quickest way to check that the browser and engine work. The invented requests are not held by a real agent, so they cannot be answered.
 
 ## Checking the setup
 
@@ -95,3 +110,4 @@ Everything lives in `~/.taskville` by default: the event log, the pairing record
 - After you pull new code, run `pnpm bootstrap` again. It is safe to repeat.
 - To stop Claude Code telemetry for a repository, run `taskville uninstall claude-code --scope project` in it. The engine still watches the repository's Git activity while the project is registered, and there is no command to remove a project yet.
 - To remove Taskville's hooks from user settings, run `taskville uninstall claude-code --scope user`.
+- For Codex hooks, use `taskville uninstall codex` with the same `--scope`.

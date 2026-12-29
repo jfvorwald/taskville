@@ -1,5 +1,9 @@
 # Taskville UI models
 
+The current look is "the living miniature" ([design](../superpowers/specs/2026-12-23-living-miniature-design.md)). Everything below this paragraph is the archive of earlier mockups.
+
+![The living miniature: a small isometric city with six robots, two of them with a raised amber hand and an amber card.](../screenshots/city-cyberpunk.png)
+
 These are generated visual concept mockups from the design conversation. They are reference images, not functional screens or runtime assets. Text and sample statuses in them are illustrative.
 
 ## Current direction: minimalist 3D city
