@@ -1,9 +1,12 @@
 // What `pnpm desktop` hands to Electron: the app's own two options and nothing else, so that a
 // switch such as `--remote-debugging-port` does not get to Chromium this way.
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
-import { resolveHome } from "@taskville/engine/src/config/home.ts";
+import { givenHome } from "@taskville/engine/src/config/home.ts";
 
-/** `from` is where the person is: a relative `--home` is meant from there. */
+/**
+ * `from` is where the person is: a relative `--home` is meant from there. The path is made whole and
+ * no more: the app judges the home, so that its window can say why one is refused.
+ */
 export function launchArgs(
   argv: readonly string[],
   from: string,
@@ -12,7 +15,7 @@ export function launchArgs(
   const ignored: string[] = [];
   // The engine's own reading: a shell leaves the tilde in `--home=~/tv` as it is.
   const value = (name: string, given: string) =>
-    name === "--home" ? resolveHome({ flag: given, cwd: from }) : given;
+    name === "--home" ? givenHome({ flag: given, cwd: from }) : given;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     const [name = "", ...rest] = arg.split("=");
@@ -40,7 +43,7 @@ export function launchEnv(
   from: string,
 ): Record<string, string | undefined> {
   if (!env.TASKVILLE_HOME) return { ...env };
-  return { ...env, TASKVILLE_HOME: resolveHome({ env, cwd: from }) };
+  return { ...env, TASKVILLE_HOME: givenHome({ env, cwd: from }) };
 }
 
 /**

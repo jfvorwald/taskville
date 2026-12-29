@@ -100,7 +100,7 @@ describe.skipIf(WINDOWS)("parentDirProblem (injected stat)", () => {
         stat(p === "/Applications" ? { mode, gid, uid: 0 } : { mode: 0o40755, uid: 0 }),
     });
     const why = (mode: number, gid: number, admins?: number) =>
-      parentDirProblem("/Applications/T/run", applications(mode, gid), ME, false, admins);
+      parentDirProblem("/Applications/T/run", applications(mode, gid), ME, false, { admins });
     expect(why(0o40775, 80, 80)).toBeUndefined();
     expect(why(0o40775, 20, 80)).toMatch(/\/Applications is writable by/);
     expect(why(0o40777, 80, 80)).toMatch(/\/Applications is writable by/);
