@@ -146,6 +146,9 @@ to, `init`, `doctor`, `import`):
   folder." or "is long (20 characters or more) and looks random, as a key does. Rename that
   folder." The name is not repeated.
 
+The self-hosted relay (`relay add | cancel | list | serve`) is not offered on Windows yet: there
+it says so in one sentence and exits 1. `taskville watch` publishes from Windows like anywhere.
+
 ## `watch`
 
 What may be sent is the safe list of `packages/protocol/src/watch.ts`; nothing else leaves the

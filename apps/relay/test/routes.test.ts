@@ -109,9 +109,9 @@ describe("the routes", () => {
 
 describe("the code", () => {
   const SRC = join(import.meta.dirname, "../src");
-  const files = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((file) =>
-    file.endsWith(".ts"),
-  );
+  const files = readdirSync(SRC, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => file.replaceAll("\\", "/"));
   /** The file without its comments, which may say any word. */
   const codeOf = (file: string) =>
     readFileSync(join(SRC, file), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
