@@ -788,6 +788,26 @@ it("shows the end of a folder too long for its card, where two of a name differ"
   expect(ends.sort()).toEqual(["a", "b"]);
 });
 
+it("shows the start of a path too long for its card, where only the parent differs", async () => {
+  const folders = ["a/MMMM-WWWW-MMMM-WWWW-MMMM-WWWW", "b/MMMM-WWWW-MMMM-WWWW-MMMM-WWWW"];
+  await namesakes("Kim", folders);
+  expect(cards()).toHaveLength(2);
+  const starts = cards().map((card) => {
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    const room = folder.getBoundingClientRect();
+    expect(textWidth(folder), "a path with no room for all of it").toBeGreaterThan(room.width + 1);
+    const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const first = document.createRange();
+    const at = text.data.search(/\S/u);
+    first.setStart(text, at);
+    first.setEnd(text, at + 1);
+    expect(first.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
+    expect(first.getBoundingClientRect().right).toBeLessThanOrEqual(room.right);
+    return first.toString();
+  });
+  expect(starts.sort()).toEqual(["a", "b"]);
+});
+
 it("shows all of a long folder that has room, where only its start differs", async () => {
   const folders = ["a/integration-regression-tests", "b/integration-regression-tests"];
   // Another name than above: whoever was told apart once keeps their folder while the page lives.

@@ -39,7 +39,7 @@ function Name({ name, sign }: { name: string; sign: string | undefined }) {
   return (
     <>
       <span>{name.slice(0, cut)}</span>
-      <span>
+      <span data-path={sign?.includes("/") ? "" : undefined}>
         <span dir="auto">{name.slice(cut)}</span>
       </span>
     </>
