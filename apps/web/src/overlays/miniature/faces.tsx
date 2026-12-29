@@ -32,14 +32,20 @@ export function Sentence({ card }: { card: Card }) {
   );
 }
 
+/** Read from right to left, by its first letter, as `dir="auto"` has it. */
+const LEFTWARD =
+  /^[^\p{L}]*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}]/u;
+
 /** A name in two parts, so that a long one is cut before its sign, or its last word (`.card .name`). */
 function Name({ name, sign }: { name: string; sign: string | undefined }) {
   const cut = sign === undefined ? name.lastIndexOf(" ") : name.length - sign.length - 1;
   if (cut <= 0) return <span>{name}</span>;
+  // Of a path the start is kept, of anything else the end.
+  const keepsLeft = (sign?.includes("/") ?? false) !== LEFTWARD.test(name.slice(cut));
   return (
     <>
       <span>{name.slice(0, cut)}</span>
-      <span data-path={sign?.includes("/") ? "" : undefined}>
+      <span data-keeps-left={keepsLeft ? "" : undefined}>
         <span dir="auto">{name.slice(cut)}</span>
       </span>
     </>

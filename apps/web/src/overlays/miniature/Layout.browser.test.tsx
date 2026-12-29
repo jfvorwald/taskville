@@ -770,42 +770,48 @@ it("keeps a long name on one row, shortened before the folder that tells it apar
   }
 });
 
-it("shows the end of a folder too long for its card, where two of a name differ", async () => {
-  const folders = ["release-preparation-regression-a", "release-preparation-regression-b"];
-  await namesakes("Ada", folders);
-  expect(cards()).toHaveLength(2);
-  const ends = cards().map((card) => {
-    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
-    const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
-    const last = document.createRange();
-    last.setStart(text, text.length - 1);
-    last.setEnd(text, text.length);
-    const [letter, room] = [last.getBoundingClientRect(), folder.getBoundingClientRect()];
-    expect(letter.left).toBeGreaterThanOrEqual(room.left);
-    expect(letter.right).toBeLessThanOrEqual(room.right + 0.5);
-    return last.toString();
-  });
-  expect(ends.sort()).toEqual(["a", "b"]);
-});
-
-it("shows the start of a path too long for its card, where only the parent differs", async () => {
-  const folders = ["a/MMMM-WWWW-MMMM-WWWW-MMMM-WWWW", "b/MMMM-WWWW-MMMM-WWWW-MMMM-WWWW"];
-  await namesakes("Kim", folders);
-  expect(cards()).toHaveLength(2);
-  const starts = cards().map((card) => {
+/** The letter at `at` in the folder on each card, which has to be on screen; the folder is cut. */
+function lettersOnCards(at: (text: string) => number): string[] {
+  return cards().map((card) => {
     const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
     const room = folder.getBoundingClientRect();
-    expect(textWidth(folder), "a path with no room for all of it").toBeGreaterThan(room.width + 1);
+    expect(textWidth(folder), "a folder with no room for all of it").toBeGreaterThan(
+      room.width + 1,
+    );
     const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
-    const first = document.createRange();
-    const at = text.data.search(/\S/u);
-    first.setStart(text, at);
-    first.setEnd(text, at + 1);
-    expect(first.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
-    expect(first.getBoundingClientRect().right).toBeLessThanOrEqual(room.right);
-    return first.toString();
+    const letter = document.createRange();
+    letter.setStart(text, at(text.data));
+    letter.setEnd(text, at(text.data) + 1);
+    const seen = letter.getBoundingClientRect();
+    expect(seen.left).toBeGreaterThanOrEqual(room.left - 0.5);
+    expect(seen.right).toBeLessThanOrEqual(room.right + 0.5);
+    return letter.toString();
   });
-  expect(starts.sort()).toEqual(["a", "b"]);
+}
+
+// Two folders of one kind differ at their end; a path is there only because its parent differs.
+it.each([
+  ["Ida", "MMMM-WWWW-MMMM-WWWW-MMMM-WWWW-", ["a", "b"]],
+  ["Noa", "ששששש-ששששש-ששששש-ששששש-ששש-", ["א", "ב"]],
+])("shows the end of a folder too long for %s's card", async (name, folder, ends) => {
+  await namesakes(
+    name,
+    ends.map((end) => folder + end),
+  );
+  expect(cards()).toHaveLength(2);
+  expect(lettersOnCards((text) => text.length - 1).sort()).toEqual(ends);
+});
+
+it.each([
+  ["Kim", ["a", "b"], "MMMM-WWWW-MMMM-WWWW-MMMM-WWWW"],
+  ["Tal", ["א", "ב"], "ששששש-ששששש-ששששש-ששששש-שששש"],
+])("shows the start of a path too long for %s's card", async (name, parents, folder) => {
+  await namesakes(
+    name,
+    parents.map((parent) => `${parent}/${folder}`),
+  );
+  expect(cards()).toHaveLength(2);
+  expect(lettersOnCards((text) => text.search(/\S/u)).sort()).toEqual(parents);
 });
 
 it("shows all of a long folder that has room, where only its start differs", async () => {

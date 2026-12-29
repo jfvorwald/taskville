@@ -264,7 +264,7 @@
   white-space: nowrap;
 }
 
-.layer > .card .name[data-long] > :last-child:not(:only-child, [data-path]) {
+.layer > .card .name[data-long] > :last-child:not(:only-child, [data-keeps-left]) {
   direction: rtl;
 }
 
