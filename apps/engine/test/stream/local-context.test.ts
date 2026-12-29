@@ -34,9 +34,12 @@ import {
 
 const dbPath = useDbPath();
 let engine: Engine | undefined;
+// Windows deletes no folder that holds an open database.
+const stores: { close(): void }[] = [];
 afterEach(() => {
   engine?.close();
   engine = undefined;
+  for (const store of stores.splice(0)) store.close();
 });
 
 const TITLE = "Synthetic title marker";
@@ -325,6 +328,7 @@ describe("readers that are not a paired session", () => {
     const booted = boot();
     // The agent feed and crew, as `serve` registers them.
     const evidence = openEvidenceStore(join(dirname(dbPath()), "evidence.db"));
+    stores.push(evidence);
     registerFeedRoutes(booted.app, {
       storage: booted.engine.storage,
       hub: booted.engine.hub,

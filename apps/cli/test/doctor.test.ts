@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -101,6 +110,13 @@ const line = (stdout: string, id: string) => {
   return /^\s+\S/.test(rows[at + 1] ?? "") ? `${rows[at]}\n${rows[at + 1]}` : rows[at];
 };
 
+const WINDOWS = process.platform === "win32";
+// A check that fails on this system: Windows needs no curl, so there it is the engine.
+const BROKEN: Partial<Probes> = WINDOWS
+  ? { engineHealthy: async () => false }
+  : { onPath: () => false };
+const BROKEN_ID = WINDOWS ? "engine" : "curl";
+
 describe("taskville doctor", () => {
   it("prints one ok line per check in order and exits 0 when everything is fine", async () => {
     const sb = await healthy();
@@ -138,13 +154,13 @@ describe("taskville doctor", () => {
 
   it("--json includes the fix on a failing check and exits 1", async () => {
     const sb = await healthy();
-    const r = await sb.run(["--json"], { onPath: () => false });
+    const r = await sb.run(["--json"], BROKEN);
     expect(r.code).toBe(1);
-    const curl = (JSON.parse(r.stdout) as { id: string; status: string; fix?: string }[]).find(
-      (c) => c.id === "curl",
+    const broken = (JSON.parse(r.stdout) as { id: string; status: string; fix?: string }[]).find(
+      (c) => c.id === BROKEN_ID,
     );
-    expect(curl?.status).toBe("fail");
-    expect(curl?.fix).toMatch(/curl/);
+    expect(broken?.status).toBe("fail");
+    expect(broken?.fix).toMatch(WINDOWS ? /taskville start/ : /curl/);
   });
 
   it("node: fails outside the engines range, with the fix on the line", async () => {
@@ -212,6 +228,66 @@ describe("taskville doctor", () => {
     );
   });
 
+  it("hooks: takes localhost and a last slash for the same engine, and another port not", async () => {
+    const s = await healthy();
+    for (const url of ["http://localhost:4999", `${URL_OK}/`]) {
+      expect(line((await s.run(["--url", url])).stdout, "hooks"), url).toMatch(/^ok hooks/);
+    }
+    const other = await s.run(["--url", "http://localhost:4998"]);
+    expect(line(other.stdout, "hooks")).toMatch(/^fail hooks/);
+  });
+
+  it.each([".claude", join(".claude", "settings.local.json")])(
+    "hooks: reads no settings of a project through a linked %s, and says so",
+    async (linked) => {
+      const s = await healthy({ hooks: "project" });
+      const at = join(s.project, linked);
+      const moved = join(s.root, "moved");
+      renameSync(at, moved);
+      symlinkSync(moved, at);
+      const hooks = line((await s.run()).stdout, "hooks");
+      expect(hooks).toMatch(/^fail hooks/);
+      expect(hooks).toContain(`${at} is a link, so it was not read`);
+    },
+  );
+
+  it("hooks: fails when the context filter they run is not a file", async () => {
+    const h = await healthy({ hooks: "project" });
+    const filter = join(h.tv, "hooks", "context-filter.mjs");
+    rmSync(filter);
+    mkdirSync(filter);
+    const r = await h.run();
+    expect(r.code).toBe(1);
+    expect(line(r.stdout, "hooks")).toContain(`${filter}, which is not a file`);
+  });
+
+  // A repository can hold one, and reading it as a file would wait for a writer for ever.
+  it.skipIf(WINDOWS).each([
+    ["project", "user"],
+    ["user", "project"],
+  ] as const)(
+    "hooks: reads no FIFO in place of the %s settings, and goes on",
+    async (at, hooks) => {
+      const h = await healthy({ hooks });
+      const folder = join(at === "user" ? h.home : h.project, ".claude");
+      mkdirSync(folder, { recursive: true });
+      const fifo = join(folder, at === "user" ? "settings.json" : "settings.local.json");
+      rmSync(fifo, { force: true });
+      expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+      // Lets a reader that waits go on after a while, so that such a fault fails and does not hang.
+      const release = spawn("/bin/sh", ["-c", 'sleep 5; exec 3>"$1"', "sh", fifo]);
+      try {
+        const r = await h.run();
+
+        expect(line(r.stdout, "hooks")).toMatch(/^ok hooks/);
+        expect(line(r.stdout, "hooks")).toContain(`${fifo} is not a regular file`);
+        expect(line(r.stdout, "project")).toMatch(/^ok project/);
+      } finally {
+        release.kill("SIGKILL");
+      }
+    },
+  );
+
   it("hooks: fails when they point at another Taskville home", async () => {
     const sb = await healthy({ hooks: "other-home" });
     const r = await sb.run();
@@ -222,13 +298,17 @@ describe("taskville doctor", () => {
 
   it("shim: fails when missing or not executable, ok otherwise", async () => {
     const sb = await healthy();
-    const shim = join(sb.tv, "hooks", "taskville-claude-code-shim.sh");
-    chmodSync(shim, 0o644);
-    const noexec = await sb.run();
-    expect(noexec.code).toBe(1);
-    expect(line(noexec.stdout, "shim")).toMatch(
-      /^fail shim[^\n]*\n {6}fix:.*taskville install claude-code/,
-    );
+    const name = WINDOWS ? "taskville-hook.mjs" : "taskville-claude-code-shim.sh";
+    const shim = join(sb.tv, "hooks", name);
+    // Windows runs the program with Node, so there is no right to run it that could be missing.
+    if (!WINDOWS) {
+      chmodSync(shim, 0o644);
+      const noexec = await sb.run();
+      expect(noexec.code).toBe(1);
+      expect(line(noexec.stdout, "shim")).toMatch(
+        /^fail shim[^\n]*\n {6}fix:.*taskville install claude-code/,
+      );
+    }
     rmSync(shim);
     const missing = await sb.run();
     expect(line(missing.stdout, "shim")).toMatch(/^fail shim/);
@@ -239,6 +319,11 @@ describe("taskville doctor", () => {
   it("curl: fails when not on PATH", async () => {
     const sb = await healthy();
     const r = await sb.run([], { onPath: (c) => c !== "curl" });
+    if (WINDOWS) {
+      expect(r.code).toBe(0);
+      expect(line(r.stdout, "curl")).toMatch(/^ok curl: curl is not needed on Windows/);
+      return;
+    }
     expect(r.code).toBe(1);
     expect(line(r.stdout, "curl")).toMatch(/^fail curl[^\n]*\n {6}fix:.*curl/);
   });
@@ -257,7 +342,7 @@ describe("taskville doctor", () => {
 
   it("a single fail makes the exit code 1 while the other checks still report ok", async () => {
     const sb = await healthy();
-    const r = await sb.run([], { onPath: () => false });
+    const r = await sb.run([], BROKEN);
     expect(r.code).toBe(1);
     expect(r.stdout.split("\n").filter((l) => l.startsWith("ok ")).length).toBeGreaterThanOrEqual(
       6,
@@ -274,9 +359,11 @@ describe("taskville doctor output shape", () => {
     expect(engineAt).toBeGreaterThanOrEqual(0);
     expect(rows[engineAt]).not.toContain("fix:");
     expect(rows[engineAt + 1]).toBe("      fix: taskville start");
-    const curlAt = rows.findIndex((l) => l.startsWith("fail curl:"));
-    expect(rows[curlAt]).not.toContain("fix:");
-    expect(rows[curlAt + 1]).toMatch(/^ {6}fix: .*curl/);
+    if (!WINDOWS) {
+      const curlAt = rows.findIndex((l) => l.startsWith("fail curl:"));
+      expect(rows[curlAt]).not.toContain("fix:");
+      expect(rows[curlAt + 1]).toMatch(/^ {6}fix: .*curl/);
+    }
     // Passing checks have no fix line.
     const okAt = rows.findIndex((l) => l.startsWith("ok node:"));
     expect(rows[okAt + 1]).toMatch(/^(ok|warn|fail) /);

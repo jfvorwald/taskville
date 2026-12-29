@@ -233,7 +233,12 @@ describe("NUL framing", () => {
 
 describe("bounded sourceId", () => {
   it("imports a repository whose realpath is over 196 characters, with the watcher's sourceId", async () => {
-    const deep = join(dir, "d".repeat(70), "e".repeat(70), "f".repeat(70));
+    // Over 196 characters. Git on Windows writes no file over about 260 unless told to, so the
+    // root is 200 long there.
+    const deep =
+      process.platform === "win32"
+        ? join(dir, "d".repeat(200 - dir.length - "//repo".length))
+        : join(dir, "d".repeat(70), "e".repeat(70), "f".repeat(70));
     const root = initRepo(deep, "repo");
     const real = realpathSync(root);
     expect(real.length).toBeGreaterThan(196);
@@ -275,7 +280,8 @@ describe("large output and git failures", () => {
     expect(error.message).toBe("not_a_repository");
   });
 
-  it("maps a timeout to git_timeout", async () => {
+  // The stand-in for git is a shell script, which Windows cannot start.
+  it.skipIf(process.platform === "win32")("maps a timeout to git_timeout", async () => {
     const root = initRepo(dir);
     commit(root, 1000, "base", { "a.txt": "a\n" });
     // A fake git that sleeps far past the configured timeout makes this deterministic.
@@ -400,55 +406,60 @@ describe("coverage gaps", () => {
     expect(seen.flatMap((b) => b.events)).toHaveLength(0);
   });
 
-  it("kills the running git child when aborted mid-call", async () => {
-    const root = initRepo(dir);
-    commit(root, 1000, "base", { "a.txt": "a\n" });
-    const bin = join(dir, "fakebin");
-    mkdirSync(bin);
-    const pidFile = join(dir, "fake-git.pid");
-    writeFileSync(
-      join(bin, "git"),
-      `#!/bin/sh\necho $$ > "$TASKVILLE_FAKE_PID_FILE"\nexec sleep 30\n`,
-    );
-    chmodSync(join(bin, "git"), 0o755);
-
-    const savedPath = process.env.PATH;
-    process.env.PATH = `${bin}${delimiter}${savedPath ?? ""}`;
-    process.env.TASKVILLE_FAKE_PID_FILE = pidFile;
-    try {
-      const controller = new AbortController();
-      const abortable = runWith(gitModule.gitImporter, root, controller.signal).then(
-        () => undefined,
-        () => undefined,
+  // The stand-in for git is a shell script, which Windows cannot start.
+  it.skipIf(process.platform === "win32")(
+    "kills the running git child when aborted mid-call",
+    async () => {
+      const root = initRepo(dir);
+      commit(root, 1000, "base", { "a.txt": "a\n" });
+      const bin = join(dir, "fakebin");
+      mkdirSync(bin);
+      const pidFile = join(dir, "fake-git.pid");
+      writeFileSync(
+        join(bin, "git"),
+        `#!/bin/sh\necho $$ > "$TASKVILLE_FAKE_PID_FILE"\nexec sleep 30\n`,
       );
-      const deadline = Date.now() + 5000;
-      while (!existsSync(pidFile) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      expect(existsSync(pidFile)).toBe(true);
-      const pid = Number(readFileSync(pidFile, "utf8").trim());
-      expect(Number.isInteger(pid)).toBe(true);
-      const abortedAt = Date.now();
-      controller.abort();
-      await abortable;
-      // Prompt, well before the runner's own timeout would kill the child.
-      expect(Date.now() - abortedAt).toBeLessThan(3000);
-      await new Promise((r) => setTimeout(r, 300));
-      const alive = (() => {
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch {
-          return false;
+      chmodSync(join(bin, "git"), 0o755);
+
+      const savedPath = process.env.PATH;
+      process.env.PATH = `${bin}${delimiter}${savedPath ?? ""}`;
+      process.env.TASKVILLE_FAKE_PID_FILE = pidFile;
+      try {
+        const controller = new AbortController();
+        const abortable = runWith(gitModule.gitImporter, root, controller.signal).then(
+          () => undefined,
+          () => undefined,
+        );
+        const deadline = Date.now() + 5000;
+        while (!existsSync(pidFile) && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 25));
         }
-      })();
-      if (alive) process.kill(pid, "SIGKILL");
-      expect(alive).toBe(false);
-    } finally {
-      process.env.PATH = savedPath;
-      delete process.env.TASKVILLE_FAKE_PID_FILE;
-    }
-  }, 30_000);
+        expect(existsSync(pidFile)).toBe(true);
+        const pid = Number(readFileSync(pidFile, "utf8").trim());
+        expect(Number.isInteger(pid)).toBe(true);
+        const abortedAt = Date.now();
+        controller.abort();
+        await abortable;
+        // Prompt, well before the runner's own timeout would kill the child.
+        expect(Date.now() - abortedAt).toBeLessThan(3000);
+        await new Promise((r) => setTimeout(r, 300));
+        const alive = (() => {
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        })();
+        if (alive) process.kill(pid, "SIGKILL");
+        expect(alive).toBe(false);
+      } finally {
+        process.env.PATH = savedPath;
+        delete process.env.TASKVILLE_FAKE_PID_FILE;
+      }
+    },
+    30_000,
+  );
 
   it("ignores refs/replace entries: imported parents are the real ones", async () => {
     const root = initRepo(dir);

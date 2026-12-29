@@ -48,9 +48,15 @@ interface Running {
 }
 
 const running: Running[] = [];
-afterEach(async () => {
+const stopAll = async () => {
   for (const r of running.splice(0)) await r.stop();
-});
+};
+afterEach(stopAll);
+/** Windows removes no folder while its database is open, so the engines stop first. */
+const remove = async (home: { remove: () => void }) => {
+  await stopAll();
+  home.remove();
+};
 
 async function startServe(
   home: string,
@@ -136,7 +142,7 @@ describe("fresh pairing link on a keypress (TTY)", () => {
       // The code appears only on the serve terminal's output, never in the log.
       expect(serve.err()).not.toContain(fresh);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 
@@ -150,7 +156,7 @@ describe("fresh pairing link on a keypress (TTY)", () => {
       expect((await exchange(serve, first ?? "")).status).toBe(200);
       expect((await exchange(serve, second ?? "")).status).toBe(200);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 
@@ -170,7 +176,7 @@ describe("fresh pairing link on a keypress (TTY)", () => {
       tty.type("P");
       expect(serve.codes()).toHaveLength(3);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 
@@ -190,7 +196,7 @@ describe("fresh pairing link on a keypress (TTY)", () => {
       expect((await exchange(serve, codes[5] ?? "")).status).toBe(200);
       expect((await exchange(serve, codes[1] ?? "")).status).toBe(200);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 
@@ -202,7 +208,7 @@ describe("fresh pairing link on a keypress (TTY)", () => {
       tty.type("x\r\n q");
       expect(serve.codes()).toHaveLength(1);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 
@@ -218,7 +224,7 @@ describe("fresh pairing link on a keypress (TTY)", () => {
       expect(tty.flowing).toBe(false);
       expect(tty.listenerCount("data")).toBe(0);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 
@@ -231,7 +237,7 @@ describe("fresh pairing link on a keypress (TTY)", () => {
       expect(tty.rawModes).toEqual([true, false]);
       expect(tty.listenerCount("data")).toBe(0);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 });
@@ -255,7 +261,7 @@ describe("without a terminal", () => {
         }
         expect(serve.codes()).toHaveLength(1);
       } finally {
-        home.remove();
+        await remove(home);
       }
     });
   }
@@ -275,7 +281,7 @@ describe("failures after the server listens (roborev 5255)", () => {
       expect(tty.flowing).toBe(false);
       expect((await fetch(`${serve.url}/health`)).status).toBe(401);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 
@@ -298,7 +304,7 @@ describe("failures after the server listens (roborev 5255)", () => {
       expect(err).toContain("Cannot start the engine");
       await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 });
@@ -324,7 +330,7 @@ describe("terminal restored on a failure after the keys are attached (roborev 52
       expect(tty.flowing).toBe(false);
       await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 });
@@ -383,7 +389,7 @@ describe("no route mints a pairing code (#113, #174)", () => {
         await parts.close();
       }
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 });
@@ -423,7 +429,7 @@ describe("persisted pairings (#113 default)", () => {
       const third = await startServe(home.path);
       expect((await asSession(third, session)).status).toBe(401);
     } finally {
-      home.remove();
+      await remove(home);
     }
   });
 });

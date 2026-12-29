@@ -37,7 +37,8 @@ function git(cwd: string, ...args: string[]) {
 
 /** A Git repo in a temp dir, a temp HOME, and a temp Taskville home. */
 function sandbox() {
-  const dir = tempDir("taskville-init-");
+  // Under 20 characters: a longer random name in a Windows path may read as a key.
+  const dir = tempDir("tv-init-");
   dirs.push(dir);
   const repo = join(dir.path, "my-app");
   const home = join(dir.path, "home");

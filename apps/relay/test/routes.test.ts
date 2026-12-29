@@ -111,9 +111,9 @@ describe("the code", () => {
   const SRC = join(import.meta.dirname, "../src");
   // The Worker is a host of its own, held by test/worker/: its tick, its one call for the sign-in's
   // keys and its imports from above its folder.
-  const files = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter(
-    (file) => file.endsWith(".ts") && !file.startsWith("worker"),
-  );
+  const files = readdirSync(SRC, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts") && !file.startsWith("worker"));
   /** The file without its comments, which may say any word. */
   const codeOf = (file: string) =>
     readFileSync(join(SRC, file), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");

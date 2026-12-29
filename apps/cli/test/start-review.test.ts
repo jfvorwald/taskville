@@ -339,47 +339,55 @@ describe("6. openerCommand", () => {
     expect(openerCommand("linux", url)).toEqual({ command: "xdg-open", args: [url] });
   });
 
-  it("on win32 uses rundll32 with the URL as one argument, never cmd.exe", () => {
+  const browser = "C:\\Program Files\\Browser\\browser.exe";
+  const chosen = () => `"${browser}" --single-argument %1`;
+
+  it("on win32 starts the browser with the URL as one argument, never cmd.exe", () => {
     const url = "file:///C:/Users/A%20B%20C/.tv/run/a&b(1)^!,;=.html";
-    expect(openerCommand("win32", url)).toEqual({
-      command: "rundll32",
-      args: ["url.dll,FileProtocolHandler", url],
+    expect(openerCommand("win32", url, chosen)).toEqual({
+      command: browser,
+      args: ["--single-argument", url],
     });
   });
 
   it("on win32 passes a URL with several %20 and & through unchanged (no cmd percent expansion)", () => {
     const url = "file:///C:/Users/Jane%20Q%20Doe/.tv/run/p.html?a=1&b=2";
-    const got = openerCommand("win32", url);
-    expect(got.command).not.toMatch(/cmd/i);
-    expect(got.args).not.toContain("/c");
-    expect(got.args[got.args.length - 1]).toBe(url);
+    const got = openerCommand("win32", url, chosen);
+    expect(got?.command).not.toMatch(/cmd/i);
+    expect(got?.args).not.toContain("/c");
+    expect(got?.args.at(-1)).toBe(url);
   });
 });
 
 describe("7. SIGHUP", () => {
-  it("stops the engine cleanly like SIGTERM: exit 0, engine.json removed", async () => {
-    const s = setup();
-    const port = await freePort();
-    const child = spawn(
-      process.execPath,
-      [
-        join(import.meta.dirname, "..", "src", "main.ts"),
-        "serve",
-        "--headless",
-        "--home",
-        s.home,
-        "--port",
-        String(port),
-      ],
-      { env: { ...process.env, TASKVILLE_WEB_DIR: s.env.TASKVILLE_WEB_DIR }, stdio: "ignore" },
-    );
-    const exit = new Promise<{ code: number | null; signal: string | null }>((resolve) =>
-      child.once("exit", (code, signal) => resolve({ code, signal })),
-    );
-    cleanups.push(() => void child.kill("SIGKILL"));
-    await until(() => existsSync(engineJson(s.home)), "engine.json", 30_000);
-    child.kill("SIGHUP");
-    expect(await exit).toEqual({ code: 0, signal: null });
-    expect(existsSync(engineJson(s.home))).toBe(false);
-  }, 60_000);
+  // Windows has no signals to send: `kill()` ends the process at once.
+  it.skipIf(process.platform === "win32")(
+    "stops the engine cleanly like SIGTERM: exit 0, engine.json removed",
+    async () => {
+      const s = setup();
+      const port = await freePort();
+      const child = spawn(
+        process.execPath,
+        [
+          join(import.meta.dirname, "..", "src", "main.ts"),
+          "serve",
+          "--headless",
+          "--home",
+          s.home,
+          "--port",
+          String(port),
+        ],
+        { env: { ...process.env, TASKVILLE_WEB_DIR: s.env.TASKVILLE_WEB_DIR }, stdio: "ignore" },
+      );
+      const exit = new Promise<{ code: number | null; signal: string | null }>((resolve) =>
+        child.once("exit", (code, signal) => resolve({ code, signal })),
+      );
+      cleanups.push(() => void child.kill("SIGKILL"));
+      await until(() => existsSync(engineJson(s.home)), "engine.json", 30_000);
+      child.kill("SIGHUP");
+      expect(await exit).toEqual({ code: 0, signal: null });
+      expect(existsSync(engineJson(s.home))).toBe(false);
+    },
+    60_000,
+  );
 });

@@ -2040,7 +2040,11 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
   );
 });
 
-describe("forgetting a tracked request (roborev 5763)", () => {
+// 1000 requests, each written to the database before the next: 6 s on Linux; on GitHub's Windows
+// machine 19 to 29 s alone and 35 to 50 s beside the rest of the suite.
+const LIMIT = process.platform === "win32" ? 120_000 : 30_000;
+
+describe("forgetting a tracked request (roborev 5763)", { timeout: LIMIT }, () => {
   it("does not let eviction hide a duplicate: a PostToolUse in that session closes nothing", async () => {
     harness = bootBridge(dbPath());
     const { engine, bridge, connectViewer } = harness;
@@ -2078,7 +2082,7 @@ describe("forgetting a tracked request (roborev 5763)", () => {
 
     bridge.close();
     await Promise.all([one, two]);
-  }, 30_000);
+  });
 });
 
 describe("a hook connection that closes late (roborev 5774, 5775)", () => {

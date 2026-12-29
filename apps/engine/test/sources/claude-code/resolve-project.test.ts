@@ -100,15 +100,18 @@ describe("resolveProjectId", () => {
     }
   });
 
+  // These are Unix paths, so the rules of Linux are asked for; resolve-project-windows.test.ts
+  // holds Windows's.
   it("uses the reported path first and the resolved real path only when that matches nothing", async () => {
     // /work/repo/link -> /work/a/sub: the path as reported wins.
     const realpath = async (p: string) =>
       p === "/work/repo/link" ? "/work/a/sub" : p === "/tmp/x" ? "/private/tmp/x" : p;
-    expect(await resolveProjectId("/work/repo/link", projects, { realpath })).toBe("repo");
+    const linux = { realpath, platform: "linux" };
+    expect(await resolveProjectId("/work/repo/link", projects, linux)).toBe("repo");
     // Only the real path matches: a root configured through its real path.
     const realRoot = [{ id: "real", roots: ["/private/tmp/x"], builtin: false }];
-    expect(await resolveProjectId("/tmp/x/src", realRoot, { realpath })).toBe("unsorted");
-    expect(await resolveProjectId("/tmp/x", realRoot, { realpath })).toBe("real");
+    expect(await resolveProjectId("/tmp/x/src", realRoot, linux)).toBe("unsorted");
+    expect(await resolveProjectId("/tmp/x", realRoot, linux)).toBe("real");
   });
 
   it("matches a cwd against a root's real path (root configured through a symlink)", async () => {
