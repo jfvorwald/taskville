@@ -414,7 +414,11 @@ function start(): void {
     return false;
   };
   lockCitySession(session.fromPartition(HOME_STORE), () => origin, record.allows, refused);
-  lockCitySession(linkStore, () => origin, linkAllows, refused);
+  // What a page leaves behind (a worker) outlives it: the store has an address only while a page of
+  // its own is there.
+  const linkOrigin = () =>
+    [...linkPages.values()].some((page) => page.at === origin) ? origin : "";
+  lockCitySession(linkStore, linkOrigin, linkAllows, refused);
   servePage({
     link: (given) => queued(() => useLink(given)),
     retry: () => void queued(decide),

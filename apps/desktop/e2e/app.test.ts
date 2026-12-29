@@ -2005,3 +2005,65 @@ describe.skipIf(!ENGINE_RUNS)("a refused link to an address that the home names"
     },
   );
 });
+
+// A page can register a worker, which outlives it: a link store with no page of an address has none.
+describe("a worker that a link's page has left behind", () => {
+  const WORKER =
+    'const ask = () => fetch("/worker").catch(() => {}).finally(() => setTimeout(ask, 50)); ask();';
+  const PAGE =
+    '<link rel="icon" href="data:,"><script>navigator.serviceWorker.register("/worker.js")</script>';
+
+  /** A link's engine whose page registers a worker that keeps asking it. */
+  const withWorker = (port = 0) =>
+    impostor((request, response) => {
+      const worker = request.url === "/worker.js";
+      response.writeHead(200, { "content-type": worker ? "text/javascript" : "text/html" });
+      response.end(worker ? WORKER : html("paired", PAGE));
+    }, port);
+  const asking = (asked: string[]) =>
+    until("the worker to ask", () => asked.filter((path) => path === "/worker").length > 3);
+  const later = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+  it.skipIf(!ENGINE_RUNS)("does not turn the app's own engine there over and over", async () => {
+    const port = await freePort();
+    const other = await withWorker(port);
+    const home = folder("home");
+    const app = await startApp({ home, port, profile: folder("profile") });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await app.city(other.origin);
+    await asking(other.asked);
+    await other.close();
+    // A record of an engine that has gone names the address: the app chooses, and starts one.
+    const gone = spawnSync(process.execPath, ["-e", "0"]).pid;
+    writeRecord(home, other.origin, { pid: gone });
+    await until("its own engine's record", () => (record(home)?.pid ?? gone) !== gone);
+    const engine = record(home)?.pid;
+    await app.city(other.origin);
+    expect(await app.storeOf()).toMatch(/^home-/);
+    await later(3000);
+    expect(record(home)?.pid).toBe(engine);
+    await app.close();
+  });
+
+  it("sends nothing once its address has no page", async () => {
+    const other = await withWorker();
+    // What answers at the app's own port: once the link is dropped, a link is asked for.
+    const fallback = await impostor();
+    const home = folder("home");
+    const app = await startApp({ home, port: fallback.port, profile: folder("profile") });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await app.city(other.origin);
+    await asking(other.asked);
+    writeRecord(home, other.origin);
+    await app.ownPage("ask");
+    // The record goes: the address is nobody's again, and nothing has a page there.
+    rmSync(join(home, "engine.json"));
+    await later(500);
+    other.asked.length = 0;
+    await later(2000);
+    expect(other.asked).toEqual([]);
+    await app.close();
+    await other.close();
+    await fallback.close();
+  });
+});

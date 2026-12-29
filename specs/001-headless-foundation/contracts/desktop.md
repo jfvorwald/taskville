@@ -109,6 +109,8 @@ it are removed. A page holds its session in memory too, so every page of the lin
 address is gone, with a page of the app's own in the place of the one shown, before what the store
 keeps of the address is removed. A choice that requests ask for while the app is busy with something
 else waits its turn. A home whose live engine is from before proofs takes no link at all. The
+link store may send to the address in front only while it has a page there: what a page leaves
+behind, a service worker, can otherwise send nothing from it. The
 app removes what the link store keeps of an address, and the link saved for it, when it sees the
 home record that address (when it next chooses an engine; when a link is pasted, whether or not it
 is taken; or at the next request of a page shown from there, which then gives way to one that comes
