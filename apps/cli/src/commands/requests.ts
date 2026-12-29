@@ -51,6 +51,8 @@ export async function requests(io: Io, args: string[]): Promise<number> {
         projectId,
         agentName: state.agents[request.agentId]?.displayName ?? request.agentId,
         ...request,
+        // The store keeps of a closed one that it was held.
+        answerable: request.answerable && request.state === "open",
       });
     }
   }

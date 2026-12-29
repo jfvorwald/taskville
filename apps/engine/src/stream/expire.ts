@@ -47,16 +47,18 @@ export function expireOpenRequests(
         stored && stored.reducerVersion === reducer.version && stored.head === head
           ? stored.state
           : [...tx.events(project.id)].reduce(reducer.apply, reducer.initial(project.id));
-      const openRequests = Object.values(state.requests)
-        .filter((request) => request.state === "open")
-        .map((request) => request.id);
+      const openRequests = new Set(
+        Object.values(state.requests)
+          .filter((request) => request.state === "open")
+          .map((request) => request.id),
+      );
       const openAliases = Object.entries(state.bridgeAliases ?? {})
         .filter(([, alias]) => alias.projectId === project.id && alias.closedAt === undefined)
         .map(([id]) => id);
       const due: { requestId: string; stillWaits?: "possibly" }[] = [];
       for (const requestId of [...new Set([...openRequests, ...openAliases])].sort()) {
         // An alias has no record of its own: the wait it was folded into says what remains.
-        const request = openRequests.includes(requestId) ? state.requests[requestId] : undefined;
+        const request = openRequests.has(requestId) ? state.requests[requestId] : undefined;
         if (request === undefined || restartedSince(request.openedAt)) due.push({ requestId });
         else if (request.restartedAt === undefined) due.push({ requestId, stillWaits: "possibly" });
       }

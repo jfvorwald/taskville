@@ -82,7 +82,13 @@ describe("requests", () => {
     server = createServer(
       proving((_, res) => {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify(snapshot([kept, certain, gone, known])));
+        // As the store holds one that ended while it was held.
+        const held = [
+          request("r5", { answerable: true }),
+          request("r6", { answerable: true, state: "expired" }),
+          request("r7", { answerable: true, state: "answered_here" }),
+        ];
+        res.end(JSON.stringify(snapshot([kept, certain, gone, known, ...held])));
       }),
     );
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -94,6 +100,22 @@ describe("requests", () => {
   afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
     home.remove();
+  });
+
+  it("says of none that is closed that it can be answered", async () => {
+    const at = ["requests", "--all", "--project", "p1", "--home", home.path, "--url", url];
+    const rows = (await cli(at)).stdout.split("\n").slice(4, 7);
+    expect(rows.map((row) => row.split("\t")[5])).toEqual([
+      "answerable: yes",
+      "answerable: no",
+      "answerable: no",
+    ]);
+    const { requests } = JSON.parse((await cli([...at, "--json"])).stdout);
+    expect(requests.slice(4).map((each: { answerable: boolean }) => each.answerable)).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 
   it("says which requests only possibly wait, and whose answer is not known", async () => {
