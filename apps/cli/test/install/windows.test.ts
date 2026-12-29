@@ -16,7 +16,7 @@ import { basename, dirname, join } from "node:path";
 import type { RunPowerShell } from "@taskville/engine/src/config/private-files.ts";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { powershellQuote } from "../../src/commands/install-settings.ts";
-import { cli, freePort, startServe, tempDir } from "../helpers.ts";
+import { cli, freePort, realTempDir, startServe, tempDir } from "../helpers.ts";
 import {
   BRIDGE_ENV,
   bridgeHook,
@@ -154,7 +154,7 @@ function write(path: string, text: string) {
 
 describe("install claude-code on Windows", () => {
   it("writes one hook per event that runs Node with no shell", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const result = await tv(sb, [...claude, "--yes"]);
     expect(result.code, result.stderr).toBe(0);
 
@@ -186,7 +186,7 @@ describe("install claude-code on Windows", () => {
   });
 
   it("asks for the prompt line only where --prompt-line was given", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     expect((await tv(sb, [...claude, "--yes", "--prompt-line"])).code).toBe(0);
     const hooks = hooksOf(sb.projectSettings);
     expect(only(hooks, "UserPromptSubmit").args?.slice(-2)).toEqual([
@@ -197,7 +197,7 @@ describe("install claude-code on Windows", () => {
   });
 
   it("shows the change and writes nothing, not even the Taskville folder", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const check = windows();
     const result = await tv(sb, [...claude, "--dry-run"], check.run);
     expect(result.code, result.stderr).toBe(0);
@@ -213,21 +213,21 @@ describe("install claude-code on Windows", () => {
   });
 
   it("makes the Taskville folder with its access list before anything goes into it", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const check = windows();
     expect((await tv(sb, [...claude, "--yes"], check.run)).code).toBe(0);
     expect(check.made).toEqual([sb.tv]);
   });
 
   it("says nothing to change the second time", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     const again = await tv(sb, [...claude, "--yes"]);
     expect(again.stdout).toContain("Already installed");
   });
 
   it("installs into the user's folder that USERPROFILE names, never HOME's", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const other = tempDir();
     const result = await cli(["install", "claude-code", "--scope", "user", "--yes"], {
       env: { USERPROFILE: sb.home, HOME: other.path, TASKVILLE_HOME: sb.tv },
@@ -241,7 +241,7 @@ describe("install claude-code on Windows", () => {
   });
 
   it("refuses --otel, whose helper is a shell script", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const result = await tv(sb, [...claude, "--yes", "--otel"]);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("--otel is not available on Windows yet");
@@ -253,7 +253,7 @@ describe("install claude-code on Windows", () => {
     ["the Node program", () => (path) => path === NODE],
     ["the folder of the Node program", () => (path) => path === dirname(NODE)],
   ])("writes nothing when another account may change %s", async (_name, open) => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const result = await tv(sb, [...claude, "--yes"], windows(open(sb)).run);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(EVERYONE);
@@ -261,7 +261,7 @@ describe("install claude-code on Windows", () => {
   });
 
   it("refuses a Node whose folder can be made anew beside it", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     // Adding folders, and nothing else, to the folder that holds the Node program's folder.
     const check = windows((path) => path === dirname(dirname(NODE)), { mask: 0x4 });
     const result = await tv(sb, [...claude, "--yes"], check.run);
@@ -316,7 +316,7 @@ describe("install claude-code on Windows", () => {
       (box) => ({ command: NODE, args: ownWords(box).map((w) => (w === box.tv ? `${w}/` : w)) }),
     ],
   ])("leaves a hook with %s alone", async (_name, mine) => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const handler = { type: "command", ...mine(sb) };
     write(sb.projectSettings, JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }));
 
@@ -327,7 +327,7 @@ describe("install claude-code on Windows", () => {
   });
 
   it("takes a hook that another Node runs for its own", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const handler = { type: "command", command: "/opt/node-24/bin/node", args: ownWords(sb) };
     write(sb.projectSettings, JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }));
     expect((await tv(sb, [...claude, "--yes"])).code).toBe(0);
@@ -337,7 +337,7 @@ describe("install claude-code on Windows", () => {
   it.each(["claude-code", "codex"] as const)(
     "leaves a %s settings file with its own access list, and writes no copy of it",
     async (tool) => {
-      sb = sandbox();
+      sb = sandbox(undefined, realTempDir);
       const path = settingsOf(sb, tool);
       write(path, "{}\n");
       const check = windows(() => false, { own: (file) => file === path });
@@ -352,7 +352,7 @@ describe("install claude-code on Windows", () => {
   it.each(["claude-code", "codex"] as const)(
     "does not rewrite such a %s file to uninstall either",
     async (tool) => {
-      sb = sandbox();
+      sb = sandbox(undefined, realTempDir);
       const path = settingsOf(sb, tool);
       write(path, '{ "model": "opus" }\n');
       const scope = ["--scope", "project", "--yes"];
@@ -369,7 +369,7 @@ describe("install claude-code on Windows", () => {
   it.each(["claude-code", "codex"] as const)(
     "leaves a %s settings file with a deny of its own, and writes no copy of it",
     async (tool) => {
-      sb = sandbox();
+      sb = sandbox(undefined, realTempDir);
       const path = settingsOf(sb, tool);
       write(path, "{}\n");
       const entries = (file: string) =>
@@ -394,7 +394,7 @@ describe("install claude-code on Windows", () => {
     ["with other rights", INHERITED, `A;1179785;16;${ME}`],
     ["with a condition, which is not read", `X;1;16;${ME}`, `X;1;16;${ME}`],
   ])("leaves a settings file %s, and writes no copy of it", async (_what, old, next) => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     write(sb.projectSettings, "{}\n");
     const entries = (file: string) => (file === sb.projectSettings ? old : next);
     const result = await tv(sb, [...claude, "--yes"], windows(() => false, { entries }).run);
@@ -406,7 +406,7 @@ describe("install claude-code on Windows", () => {
   });
 
   it("rewrites a file whose list a new one has entry for entry", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     write(sb.projectSettings, "{}\n");
     const entries = () => `${DENY},${INHERITED},${EXTRA}`;
     const result = await tv(sb, [...claude, "--yes"], windows(() => false, { entries }).run);
@@ -421,7 +421,7 @@ describe("install claude-code on Windows", () => {
   it.each(["claude-code", "codex"] as const)(
     "makes no file and removes none before the yes, installing for %s",
     async (tool) => {
-      sb = sandbox();
+      sb = sandbox(undefined, realTempDir);
       const path = settingsOf(sb, tool);
       const args = ["install", tool, "--scope", "project"];
       const no = async () => false;
@@ -445,7 +445,7 @@ describe("install claude-code on Windows", () => {
   );
 
   it("says of a file that is not UTF-8 what writes such files on Windows", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     write(sb.projectSettings, "");
     writeFileSync(sb.projectSettings, Buffer.from('{ "model": "caf\u00e9" }\n', "latin1"));
     const result = await tv(sb, [...claude, "--yes"]);
@@ -455,7 +455,7 @@ describe("install claude-code on Windows", () => {
   });
 
   it("writes nothing into a Taskville folder that others may open", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     mkdirSync(sb.tv, { recursive: true, mode: 0o700 });
     const result = await tv(sb, [...claude, "--yes"], windows((path) => path === sb.tv).run);
     expect(result.code).toBe(1);
@@ -469,7 +469,7 @@ describe("uninstall on Windows gives the old file back byte for byte", () => {
     '{\r\n  "model": "opus",\r\n  "hooks": {\r\n    "Stop": [{ "hooks": [{ "type": "command", "command": "echo Grüße ✓" }] }]\r\n  }\r\n}\r\n';
 
   it.each(["claude-code", "codex"] as const)("%s, with CRLF line ends kept", async (tool) => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const path = settingsOf(sb, tool);
     write(path, before);
     const scope = ["--scope", "project", "--yes"];
@@ -483,7 +483,7 @@ describe("uninstall on Windows gives the old file back byte for byte", () => {
   });
 
   it.each(["claude-code", "codex"] as const)("%s, when install made the file", async (tool) => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const scope = ["--scope", "project", "--yes"];
     await tv(sb, ["install", tool, ...scope]);
     await tv(sb, ["uninstall", tool, ...scope]);
@@ -491,7 +491,7 @@ describe("uninstall on Windows gives the old file back byte for byte", () => {
   });
 
   it("removes only Taskville's entries once the file was changed since", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     const changed = json(sb.projectSettings);
     changed.model = "sonnet";
@@ -506,7 +506,7 @@ describe("install codex on Windows", () => {
     `& ${[NODE, script(box), "codex", ...words].map(powershellQuote).join(" ")}`;
 
   it("writes commands for the PowerShell that Codex runs hooks with", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const result = await tv(sb, [...codex, "--yes"]);
     expect(result.code, result.stderr).toBe(0);
     const hooks = hooksOf(settingsOf(sb, "codex"));
@@ -533,7 +533,7 @@ describe("install codex on Windows", () => {
   });
 
   it("leaves a command that runs a wrapper of the user's own", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const words = ["/opt/wrap", script(sb), "codex", "tool", sb.tv, URL_DEFAULT, ME];
     const mine = { type: "command", command: `& ${words.map(powershellQuote).join(" ")}` };
     const path = settingsOf(sb, "codex");
@@ -544,7 +544,7 @@ describe("install codex on Windows", () => {
   });
 
   it("leaves a command with a relative program and home", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const words = [NODE, "./hooks/taskville-hook.mjs", "codex", "tool", ".", URL_DEFAULT, ME];
     const mine = { type: "command", command: `& ${words.map(powershellQuote).join(" ")}` };
     const path = settingsOf(sb, "codex");
@@ -590,7 +590,7 @@ describe("doctor on Windows", () => {
   };
 
   it("finds the hooks and the hook program, and does not ask for curl", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     const checks = await doctor(sb);
     expect([checks.hooks?.status, checks.shim?.status, checks.curl?.status]).toEqual([
@@ -601,13 +601,13 @@ describe("doctor on Windows", () => {
   });
 
   it("fails the hooks that are not there", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const checks = await doctor(sb);
     expect([checks.hooks?.status, checks.shim?.status]).toEqual(["fail", "fail"]);
   });
 
   it("fails the hooks whose Node is gone", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     // As JSON writes a path, which on Windows doubles each backslash.
     const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
@@ -629,7 +629,7 @@ describe("doctor on Windows", () => {
     ["a share", "\\\\server\\share\\node.exe"],
     ["a device path", "\\\\?\\C:\\node.exe"],
   ])("fails a program on %s without looking it up", async (_what, program) => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     project(sb, program);
     const checks = await doctor(sb);
     expect(checks.hooks?.status).toBe("fail");
@@ -637,7 +637,7 @@ describe("doctor on Windows", () => {
   });
 
   it("fails a program that a link leads to on a share", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const link = join(sb.project, "bin");
     // Said to be a folder, so that Windows makes the link without asking the share.
     symlinkSync("//server/share", link, "dir");
@@ -646,14 +646,14 @@ describe("doctor on Windows", () => {
   });
 
   it("fails a program on a mapped drive", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     project(sb, "Z:\\node.exe");
     const checks = await doctor(sb, windows(() => false, { drive: "Network" }).run);
     expect(checks.hooks?.message).toContain("not looked up");
   });
 
   it("names each program that is gone, with the settings that run it", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, ["install", "claude-code", "--scope", "user", "--yes"]);
     await tv(sb, [...claude, "--yes"]);
     // The user's hooks are fine: the project's still have to be looked at.
@@ -672,7 +672,7 @@ describe("doctor on Windows", () => {
   });
 
   it("says that the hooks send nothing from a folder others may open", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     const checks = await doctor(sb, windows((path) => path === sb.tv).run);
     expect(checks.shim?.status).toBe("fail");
@@ -682,20 +682,20 @@ describe("doctor on Windows", () => {
   it.each(["http://localhost:4807", "http://127.0.0.1:4807/", "http://localhost:4807/"])(
     "takes %s for the engine that the hooks name",
     async (url) => {
-      sb = sandbox();
+      sb = sandbox(undefined, realTempDir);
       await tv(sb, [...claude, "--yes"]);
       expect((await doctor(sb, windows().run, url)).hooks?.status).toBe("ok");
     },
   );
 
   it("takes another port for another engine", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     expect((await doctor(sb, windows().run, "http://localhost:4808")).hooks?.status).toBe("fail");
   });
 
   it("fails a folder where the program should be", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     const program = join(sb.root, "node.exe");
     mkdirSync(program);
     project(sb, program);
@@ -705,7 +705,7 @@ describe("doctor on Windows", () => {
   });
 
   it("fails a folder where the hook program should be", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     rmSync(script(sb));
     mkdirSync(script(sb));
@@ -734,7 +734,7 @@ describe("doctor on Windows", () => {
       "which is not on a local drive, so it was not looked up",
     ],
   ])("fails the hooks whose context filter %s", async (_what, spoil, why) => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     const filter = join(sb.tv, "hooks", "context-filter.mjs");
     spoil(filter);
@@ -744,7 +744,7 @@ describe("doctor on Windows", () => {
   });
 
   it("fails without the hook program", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     await tv(sb, [...claude, "--yes"]);
     rmSync(script(sb));
     expect((await doctor(sb)).shim?.status).toBe("fail");
@@ -764,7 +764,7 @@ describe("init on Windows", () => {
   });
 
   const repository = () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     expect(spawnSync("git", ["init", "-q"], { cwd: sb.project }).status).toBe(0);
     return sb;
   };
@@ -916,7 +916,7 @@ describe.runIf(process.platform === "win32")("install on a real Windows", () => 
     });
 
   it("installs nothing from a home that other accounts may change", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     mkdirSync(sb.tv);
     execFileSync(icacls, [sb.tv, "/grant", `*${EVERYONE}:(OI)(CI)(M)`]);
     const refused = await real([...claude, "--yes"]);
@@ -927,7 +927,7 @@ describe.runIf(process.platform === "win32")("install on a real Windows", () => 
   });
 
   it("rewrites a file that has its folder's list, and leaves one with an entry of its own", async () => {
-    sb = sandbox();
+    sb = sandbox(undefined, realTempDir);
     write(sb.projectSettings, "{}\n");
     const first = await real([...claude, "--yes"]);
     expect(first.code, first.stderr).toBe(0);

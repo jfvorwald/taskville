@@ -27,8 +27,8 @@ export interface Sandbox {
   remove(): void;
 }
 
-export function sandbox(prefix = "taskville-install-"): Sandbox {
-  const dir = tempDir(prefix);
+export function sandbox(prefix = "taskville-install-", make = tempDir): Sandbox {
+  const dir = make(prefix);
   const home = join(dir.path, "home");
   const project = join(dir.path, "project");
   mkdirSync(home);

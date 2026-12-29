@@ -48,7 +48,11 @@ async function refused(server: Awaited<ReturnType<typeof tlsListener>>, trust: R
   expect(await client.put('{"synthetic":true}')).toBeUndefined();
   expect(await client.goodbye()).toBeUndefined();
   // Both came, and both are gone, with whatever they sent.
-  await vi.waitFor(() => expect([server.seen.connections, server.seen.open]).toEqual([2, 0]), WAIT);
+  await vi.waitFor(() => {
+    const { connections, open, refused: why } = server.seen;
+    // Once, on GitHub, eight came. Should it happen again, this says who they were.
+    expect([connections, open], `turned away: ${why.join(", ")}`).toEqual([2, 0]);
+  }, WAIT);
   expect(server.seen.bytes).toBe("");
 }
 
