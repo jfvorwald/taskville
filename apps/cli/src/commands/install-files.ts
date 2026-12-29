@@ -18,6 +18,11 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import {
+  macListProblem,
+  type ReadAcl,
+  readMacList,
+} from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 
 // File handling for `taskville install claude-code` (#29): reading settings without following
@@ -242,13 +247,14 @@ const STICKY = 0o1000;
  * engine's rule (`ensurePrivateDir` in apps/engine/src/config/home.ts: no symlink, a directory,
  * owned by this user) plus no group or other write. The engine tightens a loose mode with chmod;
  * the installer only refuses, because a refusal must change nothing. That, and the parent check
- * below, is why this mirrors the engine's check rather than importing it: the engine's function
- * creates, chmods and throws `HomeError`, and is not exported.
+ * below, is why this mirrors the engine's check rather than calling it: the engine's function
+ * creates, chmods and throws `HomeError`. Both ask `macListProblem` about a macOS access list.
  */
 export function privateDirProblem(
   path: string,
   stat: StatLike,
   uid: number | undefined,
+  view: Pick<ParentView, "acl"> = realView,
 ): string | undefined {
   if (stat.isSymbolicLink()) return `${path} is a symlink; refusing to use it`;
   if (!stat.isDirectory()) return `${path} is not a directory`;
@@ -256,7 +262,7 @@ export function privateDirProblem(
   if ((stat.mode & GROUP_OTHER_WRITE) !== 0) {
     return `${path} is writable by group or other (mode ${(stat.mode & 0o777).toString(8)}); run chmod 700 ${path} first`;
   }
-  return undefined;
+  return macListProblem(path, view.acl);
 }
 
 export interface ParentView {
@@ -266,6 +272,8 @@ export interface ParentView {
   read?(path: string): string | undefined;
   /** What `ls -ld` prints of a path, which says whether it has an access list. */
   list?(path: string): string | undefined;
+  /** What `ls -lde` prints of a path, on macOS only. A view without it reads no list. */
+  acl?: ReadAcl | undefined;
 }
 
 /** `ls -ld` of the system, whose mode ends in a mark where there is an access list. */
@@ -301,6 +309,7 @@ const realView: ParentView = {
     }
   },
   list: listPath,
+  acl: readMacList,
 };
 
 /**
@@ -351,8 +360,8 @@ export interface TrustedGroups {
 }
 
 /**
- * Why another account may write what `stat` describes: by its mode, or by an access list beside the
- * account's own group.
+ * Why another account may write what `stat` describes: by its mode, or by a Linux access list
+ * beside the account's own group. A macOS access list is not in the mode (`macListProblem`).
  */
 function openTo(
   path: string,
@@ -402,7 +411,9 @@ export function parentDirProblem(
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
     const sticky = (stat.mode & STICKY) !== 0;
     const open = sticky && allowSticky ? undefined : openTo(dir, stat, groups, view);
-    if (open === undefined) return undefined;
+    if (open === undefined) {
+      return macListProblem(dir, view.acl, { admins: groups.admins !== undefined });
+    }
     if (open === "list") {
       return `${dir} may have an access list that lets another account write to it, and so replace ${path}; ${closeList(dir)}`;
     }
@@ -479,6 +490,8 @@ export function programProblem(
     if (open !== undefined) {
       return `${resolved} is writable by other accounts; run chmod go-w ${resolved} first`;
     }
+    const listed = macListProblem(resolved, view.acl, { admins: groups.admins !== undefined });
+    if (listed !== undefined) return listed;
     accessSync(resolved, run ? constants.X_OK : constants.R_OK);
     return undefined;
   } catch {
@@ -488,10 +501,13 @@ export function programProblem(
 }
 
 /** Verify the executable and its path before the installer gives them to context hooks. */
-export function checkHookRuntime(path: string): void {
-  if (programProblem(path) === undefined) return;
+export function checkHookRuntime(path: string, view?: ParentView): void {
+  const why = programProblem(path, { view });
+  if (why === undefined) return;
+  // A macOS access list shows in no plain listing, so it is named, with its command.
+  const list = why.includes("; run chmod -N ") ? ` ${why}.` : "";
   fail(
-    "The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.",
+    `The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.${list}`,
   );
 }
 
@@ -499,15 +515,20 @@ export function checkHookRuntime(path: string): void {
  * A private directory: created 0700 if missing (`create`); a symlink, a non-directory, another
  * owner or group/other write is refused, as is a parent others can write. Never changes a mode.
  */
-function privateDir(path: string, create: boolean, checkParents: boolean): void {
+function privateDir(
+  path: string,
+  create: boolean,
+  checkParents: boolean,
+  view: ParentView = realView,
+): void {
   const stat = lstatOrUndefined(path);
   const problem =
     stat === undefined
       ? checkParents
-        ? parentDirProblem(path)
+        ? parentDirProblem(path, view)
         : undefined
-      : (privateDirProblem(path, stat, process.getuid?.()) ??
-        (checkParents ? parentDirProblem(path) : undefined));
+      : (privateDirProblem(path, stat, process.getuid?.(), view) ??
+        (checkParents ? parentDirProblem(path, view) : undefined));
   if (problem !== undefined) fail(problem);
   if (stat === undefined && create) mkdirSync(path, { recursive: true, mode: 0o700 });
 }
@@ -520,16 +541,21 @@ export function checkShim(
   home: string,
   name: string,
   source: string,
+  view: ParentView = realView,
 ): { path: string; changes: boolean } {
-  privateDir(home, false, true);
+  privateDir(home, false, true, view);
   const hooks = join(home, "hooks");
-  privateDir(hooks, false, false);
+  privateDir(hooks, false, false, view);
   const path = join(hooks, name);
   const stat = lstatOrUndefined(path);
   if (stat?.isSymbolicLink()) fail(`${path} is a symlink; refusing to replace it`);
   if (stat !== undefined && !stat.isFile()) fail(`${path} is not a regular file`);
   const current = stat === undefined ? undefined : readBytes(path);
-  const changes = !current?.bytes?.equals(Buffer.from(source)) || current.mode !== 0o755;
+  // A shim that a macOS access list opens is copied anew, as one whose mode is loose is.
+  const changes =
+    !current?.bytes?.equals(Buffer.from(source)) ||
+    current.mode !== 0o755 ||
+    macListProblem(path, view.acl) !== undefined;
   return { path, changes };
 }
 

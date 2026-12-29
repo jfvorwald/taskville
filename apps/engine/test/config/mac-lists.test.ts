@@ -1,0 +1,184 @@
+// M13.15 (#773): the rule for a Mac's access lists, on what `/bin/ls -lde` prints there. The lines
+// are as GitHub's Mac printed them. The real `ls` is asked in apps/cli/test/install/mac-lists.test.ts.
+
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ensurePrivateDir, HomeError } from "../../src/config/home.ts";
+import { macListProblem, type ReadAcl } from "../../src/config/private-files.ts";
+
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const PATH = "/Users/me/a folder";
+
+/** What `ls -lde` prints of `path` with these entries. */
+const listed = (path: string, ...entries: string[]) =>
+  [`drwx------+ 2 me  staff  64 Dec 29 09:00 ${path}`, ...entries]
+    .map((line, i) => (i === 0 ? line : ` ${i - 1}: ${line}`))
+    .join("\n")
+    .concat("\n");
+
+const problem = (said: string | undefined, path = PATH, admins = false) =>
+  macListProblem(path, () => said, { admins, user: () => "me" });
+
+const CHANGES = [
+  "write",
+  "append",
+  "delete",
+  "delete_child",
+  "add_file",
+  "add_subdirectory",
+  "writeattr",
+  "writeextattr",
+  "writesecurity",
+  "chown",
+];
+
+describe("macListProblem", () => {
+  it("accepts a path with no list, and reads nothing where there is nothing to read with", () => {
+    expect(problem(`-rw-r--r--  1 me  staff  3 Dec 29 09:00 ${PATH}\n`)).toBeUndefined();
+    expect(problem(`-rw-r--r--@ 1 me  staff  3 Dec 29  2025 ${PATH}\n`)).toBeUndefined();
+    expect(macListProblem(PATH, undefined)).toBeUndefined();
+  });
+
+  it("asks once, of the path itself", () => {
+    const asked: string[] = [];
+    macListProblem(PATH, (path) => {
+      asked.push(path);
+      return listed(path, "user:nobody deny delete");
+    });
+    expect(asked).toEqual([PATH]);
+  });
+
+  it("names the path and the command that mends it", () => {
+    expect(problem(listed(PATH, "user:nobody allow write"))).toBe(
+      `${PATH} has an access list that lets user:nobody change it; run chmod -N '${PATH}' first`,
+    );
+    const plain = "/opt/node/bin/node";
+    expect(problem(listed(plain, "user:nobody allow write"), plain)).toContain(
+      `run chmod -N ${plain} first`,
+    );
+    const quoted = "/a/it's";
+    expect(problem(listed(quoted, "user:nobody allow write"), quoted)).toContain(
+      "run chmod -N '/a/it'\\''s' first",
+    );
+  });
+
+  it.each(CHANGES)("refuses an entry that allows %s", (right) => {
+    expect(problem(listed(PATH, `user:nobody allow list,${right},search`))).toContain(
+      "user:nobody",
+    );
+  });
+
+  it("refuses a right it does not know", () => {
+    expect(problem(listed(PATH, "user:nobody allow read,newright"))).toContain("user:nobody");
+  });
+
+  it("accepts entries that only let somebody read, or that only deny", () => {
+    const read = "list,search,readattr,readextattr,readsecurity,read,execute";
+    const inherit = "file_inherit,directory_inherit,limit_inherit,only_inherit";
+    expect(problem(listed(PATH, `user:nobody allow ${read},${inherit}`))).toBeUndefined();
+    expect(
+      problem(listed(PATH, "group:everyone deny delete", `user:nobody deny ${CHANGES.join(",")}`)),
+    ).toBeUndefined();
+  });
+
+  it("trusts this account and root, and no other", () => {
+    const all = CHANGES.join(",");
+    expect(problem(listed(PATH, `user:me allow ${all}`, `user:root allow ${all}`))).toBeUndefined();
+    for (const who of [
+      "user:other",
+      "group:wheel",
+      "group:everyone",
+      "group:staff",
+      "user:me2",
+      "group:me",
+      "ABCDEFAB-CDEF-ABCD-EFAB-CDEF000000FF",
+    ]) {
+      expect(problem(listed(PATH, `${who} allow write`)), who).toContain(who);
+    }
+  });
+
+  it("finds the entry behind the ones that are fine", () => {
+    const said = listed(PATH, "group:everyone deny delete", "user:nobody inherited allow write");
+    expect(problem(said)).toContain("lets user:nobody change it");
+  });
+
+  it("takes the administrators' group only where it is named", () => {
+    const said = listed(PATH, "group:admin allow write");
+    expect(problem(said, PATH, true)).toBeUndefined();
+    expect(problem(said)).toContain("group:admin");
+    expect(problem(listed(PATH, "user:admin allow write"), PATH, true)).toContain("user:admin");
+  });
+
+  it("reads a name with a space, as a directory may give one", () => {
+    expect(problem(listed(PATH, "group:DOMAIN\\Domain Users allow write"))).toContain(
+      "lets group:DOMAIN\\Domain Users change it",
+    );
+  });
+
+  it.each([
+    ["nothing was read", undefined],
+    ["nothing was printed", ""],
+    ["another path was printed", listed("/Users/me/other")],
+    ["a longer path was printed", listed(`${PATH} more`)],
+    ["a link was printed", listed(`${PATH} -> /tmp`)],
+    ["the output was cut", listed(PATH, "user:nobody deny delete").slice(0, -1)],
+    ["an entry is of another kind", listed(PATH, "user:nobody unknown write")],
+    ["an entry allows nothing", listed(PATH, "user:nobody allow ")],
+    ["an entry has other words after it", listed(PATH, "user:nobody deny delete (more)")],
+    ["an entry is missing", `${listed(PATH)} 1: user:nobody deny delete\n`],
+    ["a line is no entry", `${listed(PATH)}more\n`],
+    ["a line is empty", `${listed(PATH)}\n`],
+  ])("counts the list as open where %s", (_, said) => {
+    expect(problem(said)).toBe(
+      `the access list of ${PATH} cannot be read, so it counts as open; run chmod -N '${PATH}' first`,
+    );
+  });
+
+  // A name may hold line breaks and text that looks like an entry: the first line ends with the
+  // whole name, so none of it is read as one, and none of it takes a real one away.
+  it.each([
+    "/Users/me/x\n 0: user:nobody allow write",
+    "/Users/me/x\n 0: user:me allow write\n",
+    "/Users/me/x\n 0: group:everyone deny delete",
+    "/Users/me/x\n\n",
+  ])("reads no entry from the name %j, and hides none behind it", (path) => {
+    expect(problem(listed(path), path)).toBeUndefined();
+    expect(problem(listed(path, "user:nobody allow write"), path)).toContain("lets user:nobody");
+    expect(problem(listed(path, "user:nobody deny write"), path)).toBeUndefined();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("ensurePrivateDir on a Mac", () => {
+  const made = () => {
+    const temp = mkdtempSync(join(tmpdir(), "taskville-lists-"));
+    scratch.push(temp);
+    const dir = join(temp, "home");
+    mkdirSync(dir);
+    chmodSync(dir, 0o755);
+    return dir;
+  };
+  const read =
+    (...entries: string[]): ReadAcl =>
+    (path) =>
+      listed(path, ...entries);
+
+  it("refuses a folder an access list opens, and changes nothing", () => {
+    const dir = made();
+    const open = read("user:nobody allow add_file");
+    expect(() => ensurePrivateDir(dir, open)).toThrow(HomeError);
+    expect(() => ensurePrivateDir(dir, open)).toThrow(`run chmod -N ${dir} first`);
+    expect(statSync(dir).mode & 0o777).toBe(0o755);
+  });
+
+  it("takes a folder whose list only denies, and tightens its mode", () => {
+    const dir = made();
+    ensurePrivateDir(dir, read("group:everyone deny delete"));
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+  });
+});

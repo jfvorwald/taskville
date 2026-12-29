@@ -159,7 +159,7 @@ export function homeProblem(home: string, view?: ParentView): string | undefined
   try {
     const uid = process.getuid?.();
     return (
-      privateDirProblem(home, lstatSync(home), uid) ??
+      privateDirProblem(home, lstatSync(home), uid, view) ??
       parentDirProblem(home, view, uid, true, { own: ownGroup(view) })
     );
   } catch (error) {

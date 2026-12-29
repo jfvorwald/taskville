@@ -1,8 +1,8 @@
 // The check that the files of a Taskville home are private on Windows (decision #710, D2): only
 // this account, the system and administrators may open the Taskville folder and what is in it.
 // Taskville sets this when it creates the folder and checks it at every start, and does not start
-// when anybody else may open it. Elsewhere each file's owner and mode are checked where it is
-// opened, and nothing here does anything.
+// when anybody else may open it. On Linux and macOS owners and modes are checked where a file or
+// folder is used; for the access lists that macOS has beside the mode, see the end of this file.
 //
 // Windows has no modes, so the access lists are read with the Windows PowerShell that comes with
 // Windows, without a native module. Accounts are named by their SIDs, which are the same in every
@@ -19,8 +19,9 @@
 // fine. Not checked: what is added while Taskville runs (the next start or `watch` command sees
 // it). Backup Operators can read past any access list.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { userInfo } from "node:os";
 import { basename, dirname, join, parse, resolve, sep, win32 } from "node:path";
 
 /** Runs a script and returns what it printed, or undefined when it could not be run to its end. */
@@ -836,4 +837,81 @@ export function programCheck(
   return account === undefined
     ? { me: report.me }
     : no(`another account (${account || "not named"}) may change it`);
+}
+
+// On macOS an access list is separate from the mode: a file that reads 0644 can be writable for an
+// account that its owner let in by name (M13.15, #773). `ls -lde` prints the line of the file and
+// then one line for each entry. Linux shows such a list as the group's bits, which the mode checks
+// read, and Windows is checked above. Every check of this kind asks here.
+
+/** What `ls -lde` prints of a path, or undefined where it cannot be had. */
+export type ReadAcl = (path: string) => string | undefined;
+
+/** The `ls` of macOS, in an empty environment; no reader on another system. */
+export const readMacList: ReadAcl | undefined =
+  process.platform !== "darwin"
+    ? undefined
+    : (path) => {
+        try {
+          return execFileSync("/bin/ls", ["-lde", "--", path], {
+            env: { LC_ALL: "C" },
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 5_000,
+          });
+        } catch {
+          return undefined;
+        }
+      };
+
+/** What an entry may allow and still change nothing. Any other word, a new one too, may change. */
+const MAC_HARMLESS = new Set([
+  "read",
+  "list",
+  "execute",
+  "search",
+  "readattr",
+  "readextattr",
+  "readsecurity",
+  "file_inherit",
+  "directory_inherit",
+  "limit_inherit",
+  "only_inherit",
+]);
+
+/** ` <n>: <who>[ inherited] allow|deny <right>,<right>` */
+const MAC_ENTRY = /^ (\d+): (.+) (allow|deny) ([a-z_]+(?:,[a-z_]+)*)$/;
+
+/**
+ * Why the access list of `path` lets an account other than this one and root change it, with the
+ * command that takes the list away; undefined where it does not, and where `read` is undefined, as
+ * off macOS. `admins` lets the group `admin` in, where the caller takes it for the mode too. A list
+ * that cannot be read, or a line that is not understood, counts as open.
+ */
+export function macListProblem(
+  path: string,
+  read: ReadAcl | undefined,
+  { admins = false, user = () => userInfo().username } = {},
+): string | undefined {
+  if (read === undefined) return undefined;
+  const word = /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+  const mend = `run chmod -N ${word} first`;
+  const unread = `the access list of ${path} cannot be read, so it counts as open; ${mend}`;
+  const said = read(path);
+  // The first line ends with the name, whole: a name with line breaks, or with text that looks
+  // like an entry, is passed over as one piece, and the entries start after it.
+  const at = said?.indexOf(` ${path}\n`) ?? -1;
+  if (said === undefined || at < 0 || said.slice(0, at).includes("\n")) return unread;
+  const lines = said.slice(at + path.length + 2).split("\n");
+  if (lines.pop() !== "") return unread;
+  for (const [index, line] of lines.entries()) {
+    const [, number, name = "", kind, rights = ""] = MAC_ENTRY.exec(line) ?? [];
+    if (number !== String(index)) return unread;
+    if (kind === "deny" || rights.split(",").every((right) => MAC_HARMLESS.has(right))) continue;
+    const who = name.replace(/ inherited$/, "");
+    if (who === `user:${user()}` || who === "user:root") continue;
+    if (admins && who === "group:admin") continue;
+    return `${path} has an access list that lets ${who} change it; ${mend}`;
+  }
+  return undefined;
 }
