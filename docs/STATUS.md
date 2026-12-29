@@ -91,15 +91,17 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#776](https://github.com/jfvorwald/taskville/pull/776) merged [M13.05](tasks/M13.05.md) at 0122e6ec: a person picks a folder in the app, sees everything that would be written, and says yes or no. Its tests passed on GitHub's Ubuntu and Mac.
 
+[#777](https://github.com/jfvorwald/taskville/pull/777) merged [M13.10](tasks/M13.10.md) at 6610edbe: every command sends the token only to the engine that this home records, once that engine has proven itself, on the same connection and past no proxy (decision #612). An engine from an older Taskville has to be started anew once; the command says so.
+
 @@MERGED@@Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
 @@ROWS@@| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | The last four points of its review |
-| `m13/tray` ([#716](https://github.com/jfvorwald/taskville/issues/716)) | The small window, the tray, notifications and opening at login | Its last checks and the review |
+| `m13/tray` ([#716](https://github.com/jfvorwald/taskville/issues/716)) | The small window, the tray, notifications and opening at login | The four points of its review |
 | `m13/builds` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | Unsigned test builds that start without Node or a checkout. On GitHub's Ubuntu and Mac the built app started, paired, showed the city and sent a Deny. Nothing is published | The points of its two reviews; Windows |
 | `m13/app-windows` ([#717](https://github.com/jfvorwald/taskville/issues/717)) | The app on Windows, tested on GitHub's Windows machine | Being built |
-| `m11/hung-engine` ([#778](https://github.com/jfvorwald/taskville/issues/778)) | The page says when a connected engine no longer answers | Being built |
+| `m11/hung-engine` ([#778](https://github.com/jfvorwald/taskville/issues/778), #781) | The page says when a connected engine no longer answers: a real one that hung was noticed after 42 s | GitHub's checks |
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows; [#773](https://github.com/jfvorwald/taskville/issues/773), access lists on a Mac, to be done before any release; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 

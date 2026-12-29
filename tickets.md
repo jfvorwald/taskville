@@ -59,7 +59,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.51 | [Each browser test file has its own storage](https://github.com/jfvorwald/taskville/issues/752) | done | lead | none | 86d670dd | 30 of 30 runs of the group that had failed 11 of 30, and all GitHub checks. Merged #753 at 46dd7318 |
 | M11.52 | [A line reads against any wall and ground](https://github.com/jfvorwald/taskville/issues/757) | done | lead | M11.50 | 97f0c8b0 | All eight GitHub checks; the worst case is 3.07 to 1. Merged #758 at 4c26b7ed |
 | M11.53 | [The camera's test waits for the camera](https://github.com/jfvorwald/taskville/issues/771) | done | lead | none | 81bb866e | Its old form fails here with the numbers of GitHub's failure once frames are slow. Merged #772 at 2929af1b |
-| M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | open | builder | none | 0122e6ec | On `m11/hung-engine`, being built |
+| M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | open | builder | none | 0122e6ec | A real engine that hangs is noticed after 42 s. #781 |
 
 ## Watch-only live view, local half (M12)
 
@@ -95,7 +95,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | open | lead, builder | M13.02, M13.03 | 0122e6ec | Merged #741, #746 and #768 (caf92e91). @@M1307@@The app on Windows is on `m13/app-windows` |
 | M13.08 | [Test builds, the proof per system and the paper for G11](https://github.com/jfvorwald/taskville/issues/718) | open | builder, lead | M13.03, 05, 06 | 0122e6ec | Test builds on `m13/builds`: proven on GitHub's Ubuntu and Mac, in review. Windows and the paper are left |
 | M13.09 | [Ctrl-C ends the engine while a page is open](https://github.com/jfvorwald/taskville/issues/720) | done | lead | none | 71edb449 | `pnpm check` 11,076 workspace tests; exit 0 in 0.55 s. Merged #723 at c4959f72 |
-| M13.10 | [Every command sends its token only to the recorded engine](https://github.com/jfvorwald/taskville/issues/738) | @@M1310@@ |
+| M13.10 | [Every command sends its token only to the recorded engine](https://github.com/jfvorwald/taskville/issues/738) | done | builder, lead | M13.04 | 0122e6ec | All ten GitHub checks (12,441 workspace tests), three panels and a security review. Merged #777 at 6610edbe |
 | M13.11 | [Long folder names on Windows are taken for secrets](https://github.com/jfvorwald/taskville/issues/754) | closed, not planned | builder | M13.03 | 1950528a | Built and measured: it lets more secrets through and helps few names |
 | M13.12 | [Sharing comes back by itself on Windows](https://github.com/jfvorwald/taskville/issues/759) | open | - | M12.10, M13.02, M13.03 | - | See the ticket |
 | M13.13 | [A stopping engine proves itself for whoever takes its port](https://github.com/jfvorwald/taskville/issues/765) | done | lead | none | 187c8dc4 | All eight GitHub checks. Merged #766 at 731379b3 |
