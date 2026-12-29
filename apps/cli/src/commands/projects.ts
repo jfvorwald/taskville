@@ -8,6 +8,13 @@ import { CliError, EXIT } from "../errors.ts";
 const ADD = "taskville project add --name <name> [--id <id>] [--root <dir>]...";
 const LIST = "taskville project list";
 
+/** On Windows: what is said of a folder that no session's could be matched against. */
+export const NOT_MATCHABLE =
+  "cannot be matched against the folder of a session; name a folder on a drive or a network share, without a name ending in a dot or a space";
+
+/** Whether `path` names a drive or a share and a folder there, so needs no folder to start from. */
+export const isWholeOnWindows = (path: string): boolean => /^(?:[A-Za-z]:|[\\/])[\\/]/.test(path);
+
 export async function project(io: Io, args: string[]): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === "add") return add(io, rest);
@@ -42,16 +49,13 @@ function rootsFrom(io: Io, typed: readonly string[]): string[] {
     const full = (windows ? win32 : posix).resolve(io.cwd, root);
     // One typed whole is also judged as typed: resolving takes `..` away, which Windows does not
     // do behind `\\?\`.
-    const whole = /^(?:[A-Za-z]:|[\\/])[\\/]/.test(root);
+    const whole = isWholeOnWindows(root);
     if (
       windows &&
       !(isMatchablePath(full, "win32") && (!whole || isMatchablePath(root, "win32")))
     ) {
       // The argument is not repeated: a folder's name may be a secret.
-      throw new CliError(
-        EXIT.failure,
-        `--root number ${index + 1} cannot be matched against the folder of a session; name a folder on a drive or a network share, without a name ending in a dot or a space`,
-      );
+      throw new CliError(EXIT.failure, `--root number ${index + 1} ${NOT_MATCHABLE}`);
     }
     return full;
   });

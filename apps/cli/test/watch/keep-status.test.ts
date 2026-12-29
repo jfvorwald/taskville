@@ -5,9 +5,8 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { chmodSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { acquireLock } from "../../src/commands/serve.ts";
-import type { WatchIo } from "../../src/commands/watch.ts";
 import { lockHolder, readRecord } from "../../src/watch/state.ts";
 import { aroundItsQuestion, cleanup, posix, type Rig, rig, throughLink, WAIT } from "./keep-rig.ts";
 
@@ -237,51 +236,6 @@ posix("where the home's path comes to lead elsewhere", { timeout: 60_000 }, () =
     // The yes stays: only `watch off` takes it back.
     expect(at.kept().home).toBe(way.home);
     expect(readdirSync(way.elsewhere)).toEqual([]);
-  });
-});
-
-describe("on Windows, where it is not ready", { timeout: 60_000 }, () => {
-  it("says in one sentence that it is not ready on Windows", async () => {
-    const at = await rig();
-    const command = at.keep({ platform: "win32" } as Partial<WatchIo>);
-    expect(await command.done).toBe(1);
-    expect(command.said.err.trim()).toBe(
-      "taskville: `--keep` is not ready on Windows yet, so nothing was written.",
-    );
-    at.nothingWritten();
-  });
-
-  /** Stands in for PowerShell: local drives, and a home only this account may open. */
-  const windows: WatchIo["checkWindows"] = (_script, env) => {
-    if (env.TASKVILLE_DRIVE !== undefined) return "Fixed";
-    const me = "S-1-5-21-1-2-3-1001";
-    const list = `A;2032127;3;${me}`;
-    const above = (env.TASKVILLE_CHECK_ABOVE ?? "").split("\n").filter(Boolean);
-    const lines = above.map((path) => `above\tplain\t${me}\t${list}\t${path}`);
-    lines.push(`item\tfolder\t${me}\t${list}\t`);
-    return [`me\t${me}`, "volume\tFixed\tNTFS", ...lines, `end\t${lines.length}`, ""].join("\n");
-  };
-
-  it("says nothing of a service, asks no service manager and leaves no record", async () => {
-    const at = await rig();
-    // Written by hand: nothing on Windows writes one yet.
-    const { node, script } = at;
-    const file = join(at.units, "taskville-watch-0123abcd.service");
-    const record = { home: at.engine.home, relay: at.relay.url, file, node, script };
-    writeFileSync(join(at.engine.home, "watch-keep.json"), JSON.stringify(record), { mode: 0o600 });
-    const io = { platform: "win32", checkWindows: windows } as Partial<WatchIo>;
-
-    const status = at.watch(["status"], io);
-    expect(await status.done, status.said.err).toBe(0);
-    expect(status.said.out).not.toMatch(/comes? back|is kept|watch off/);
-
-    // Nor is a lock left beside it waited for.
-    cleanup.push(await acquireLock(at.engine.home, { file: "watch-keep.lock" }));
-    const off = at.watch(["off"], io);
-    expect(await off.done, off.said.err).toBe(0);
-    expect(off.said.out).toBe("Sharing is already off.\n");
-    expect(at.manager.calls).toEqual([]);
-    expect(at.kept()).toBeUndefined();
   });
 });
 

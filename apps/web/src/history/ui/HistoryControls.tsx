@@ -12,6 +12,7 @@ import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
 import type { ReplayRate } from "../state/store.ts";
 import { BackToLive } from "./back-to-live.tsx";
+import { CLOCK } from "./clock.ts";
 import { useHistoryOffered, useHistoryPresentation } from "./HistoryProvider.tsx";
 import { HistoryTimeline } from "./HistoryTimeline.tsx";
 import styles from "./history.module.css";
@@ -33,7 +34,9 @@ export function HistoryControls({ surface }: { surface: Surface }) {
       ? ` · ${choiceName(history.timeline, history.timelines, withholds(surface, privacy))}`
       : "";
   const chipText =
-    history.time === null ? "" : `HISTORY · ${new Date(history.time).toLocaleString()}${archive}`;
+    history.time === null
+      ? ""
+      : `HISTORY · ${new Date(history.time).toLocaleString(undefined, CLOCK)}${archive}`;
   // Under the desktop size the row shares its width with the way back: a moment of today is said
   // by its time of day alone. Another day keeps its date.
   const small = useSize() !== "desktop";
@@ -41,7 +44,7 @@ export function HistoryControls({ surface }: { surface: Surface }) {
     history.time !== null && new Date(history.time).toDateString() === new Date().toDateString();
   const chipShown =
     small && today && history.time !== null
-      ? `HISTORY · ${new Date(history.time).toLocaleTimeString()}${archive}`
+      ? `HISTORY · ${new Date(history.time).toLocaleTimeString(undefined, CLOCK)}${archive}`
       : chipText;
   // The list under the city ends where the recording's controls begin.
   const controls = useRef<HTMLDivElement>(null);
@@ -127,6 +130,10 @@ export function HistoryControls({ surface }: { surface: Surface }) {
       {slot === null ? bar : createPortal(bar, slot)}
       {history.mode === "history" && range && history.time !== null ? (
         <div className={styles.timeline} ref={controls}>
+          {/* A recording answers nothing, so no prompt is held for this window (M11.58). */}
+          <p className={styles.answers}>
+            While History is open, requests are answered in the terminal.
+          </p>
           <label htmlFor="history-time">Timeline time</label>
           <input
             id="history-time"
@@ -135,13 +142,13 @@ export function HistoryControls({ surface }: { surface: Surface }) {
             max={range.last}
             step={1}
             value={history.sequence ?? range.first}
-            aria-valuetext={new Date(history.time).toLocaleString()}
+            aria-valuetext={new Date(history.time).toLocaleString(undefined, CLOCK)}
             onChange={(event) => history.seek(Number(event.currentTarget.value))}
           />
           {/* The slider says this itself; shown where the choice of recording takes its room above. */}
           {history.timelines.some((choice) => choice.kind === "archive") ? (
             <span className={styles.now} data-history-now="" aria-hidden="true">
-              {new Date(history.time).toLocaleString()}
+              {new Date(history.time).toLocaleString(undefined, CLOCK)}
             </span>
           ) : null}
           <HistoryTimeline surface={surface} />

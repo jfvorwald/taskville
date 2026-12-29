@@ -22,7 +22,8 @@ import styles from "./miniature.module.css";
 import "../../styles/tokens.css";
 
 // M11.45: while a project is not live, nobody knows whether its agents still wait, so the wait on
-// its cards stops at the last time it was known. All data is synthetic.
+// its cards stops. M11.58 (#789): it stops at what was shown when the loss was noticed, and never
+// runs back to the last word of a silent engine. All data is synthetic.
 
 vi.mock("../../audio/backend.ts", () => ({
   createWebAudioBackend: () => ({
@@ -136,12 +137,13 @@ async function lose(engine: FakeCityEngine) {
     1_000_000,
   );
   engine.heartbeat();
-  const heard = Date.now();
   // Long enough that the loss and the last contact are clearly two times.
   await later(4_000);
+  const shown = waits("p");
+  const lost = Date.now();
   engine.drop();
   await vi.waitFor(() => expect(sentenceAge()).not.toBeNaN(), WAIT);
-  return { heard, state };
+  return { lost, shown, state };
 }
 
 const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -164,19 +166,18 @@ afterEach(async () => {
 it.each([
   ["beside the city", 1440, 900],
   ["in the list under it", 390, 844],
-])("stops a wait at the last contact while the engine is offline, %s", async (_n, w, h) => {
+])("stops a wait where it was while the engine is offline, %s", async (_n, w, h) => {
   await page.viewport(w, h);
   const { engine, opened } = await city();
-  const { heard, state } = await lose(engine);
-  const known = Math.floor((heard - opened) / 1000);
+  const { lost, shown, state } = await lose(engine);
+  const known = Math.floor((lost - opened) / 1000);
+  // Not one second of what was shown is taken back.
+  expect(waits("p")).toBeGreaterThanOrEqual(shown);
   await vi.waitFor(() => expect(Math.abs(waits("p") - known)).toBeLessThanOrEqual(1), WAIT);
   const stopped = waits("p");
   await later(2_500);
   expect(waits("p")).toBe(stopped);
   expect(waits("q")).toBe(stopped);
-  // With the age of the picture, it comes to how long ago the request was made.
-  const sum = stopped + sentenceAge();
-  expect(Math.abs(sum - (Date.now() - opened) / 1000)).toBeLessThanOrEqual(2);
   // The name a screen reader is given is what is seen: it says the same number.
   expect(card("p")?.hasAttribute("aria-label")).toBe(false);
 
@@ -224,7 +225,7 @@ it("stops the wait of one project that is behind, and no other", async () => {
 
 // The review of the branch (job 750): the engine is heard while a recording is shown and no card of
 // the live city is, so the time is the city's to keep, not the cards'.
-it("stops at the last contact when that came while History was shown", async () => {
+it("stops at the loss when that came while History was shown", async () => {
   await page.viewport(1440, 900);
   const { engine, opened } = await city();
   await page.getByRole("button", { name: "History", exact: true }).click();
@@ -238,14 +239,14 @@ it("stops at the last contact when that came while History was shown", async () 
     1_000_000,
   );
   engine.heartbeat();
-  const heard = Date.now();
   await later(4_000);
+  const lost = Date.now();
   engine.drop();
   await later(3_000);
   await back.click();
   await vi.waitFor(() => expect(card("p")).not.toBeNull(), WAIT);
   await vi.waitFor(() => expect(sentenceAge()).not.toBeNaN(), WAIT);
-  const known = Math.floor((heard - opened) / 1000);
+  const known = Math.floor((lost - opened) / 1000);
   await vi.waitFor(() => expect(Math.abs(waits("p") - known)).toBeLessThanOrEqual(1), WAIT);
   expect(waits("q")).toBe(waits("p"));
 });

@@ -22,7 +22,7 @@ const states = () =>
 
 describe("a pending permission request with no identifiable running call", () => {
   const SINCE = "2026-11-08T12:00:00Z";
-  function pending(tool: string | undefined, guess = false) {
+  function pending(tool: string | undefined, guess = false, restarted = false) {
     const store = seedStore();
     const state = store.getState().state;
     if (!state) throw new Error("seed state absent");
@@ -54,6 +54,7 @@ describe("a pending permission request with no identifiable running call", () =>
           late: false,
           mergedRequestIds: [],
           ...(guess ? { heuristic: true as const } : {}),
+          ...(restarted ? { restartedAt: SINCE } : {}),
         },
       },
     });
@@ -117,6 +118,22 @@ describe("a pending permission request with no identifiable running call", () =>
     ]);
     expect(all.at(-1)?.sentence).toBe("Needs you");
     expect(all.filter((s) => s.state === "running")).toHaveLength(0);
+  });
+
+  // M11.58 (#789): kept over a restart of the engine it may have been answered since. That is a
+  // guess about the wait, not about who asks, so strict attribution does not set it aside.
+  it("says a request kept over a restart is only possibly waiting, under strict too", async () => {
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    act(() => getSettingsStore().set("strictAttribution", true));
+    await render(constrained([done("nm-h")], pending("Bash", false, true), 1200));
+    await paint();
+    const waiting = () =>
+      page
+        .getByText(/needs you/i)
+        .elements()
+        .map((el) => el.textContent);
+    await expect.poll(() => waiting().length).toBeGreaterThan(0);
+    for (const said of waiting()) expect(said).toMatch(/^Possibly needs you/);
   });
 
   // Breaks if the feed states a guess as a fact, or shows one that strict attribution sets aside

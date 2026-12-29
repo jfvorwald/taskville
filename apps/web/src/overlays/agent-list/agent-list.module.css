@@ -20,9 +20,14 @@
   padding: 4px;
 }
 
+/*
+ * The name and what it asks share a line where both fit; otherwise what it asks takes its own
+ * (M11.59). Neither one ever leaves the row: a path without a space wraps.
+ */
 .row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   gap: 2px 16px;
   padding: 6px 10px;
   border-radius: calc(var(--tv-radius) - 2px);
@@ -42,6 +47,13 @@
   box-shadow: inset 3px 0 0 var(--tv-accent);
 }
 
+.name,
+.status {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .row[data-urgent="true"] .name {
   font-weight: 600;
 }
@@ -51,9 +63,9 @@
   font-size: 0.75rem;
 }
 
+/* Beside the name it ends at the right; on a line of its own it begins at the left (M11.62). */
 .status {
   color: var(--tv-text-muted);
-  justify-self: end;
 }
 
 .empty {
@@ -199,7 +211,7 @@
 
 /* M11.18: the project, with its mark, and where a request can be answered. */
 .where {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 0 8px;

@@ -133,7 +133,8 @@ describe("sound, title and notifications", () => {
       "Project alpha needs you",
       "Project beta needs you",
     ]);
-    expect(document.title).toBe("(2) Taskville");
+    // Two requests in each project: every open one is counted (M11.59).
+    expect(document.title).toBe("(4) Taskville");
 
     const nothingNew = () => {
       expect(audio.cues).toEqual(["chime", "chime"]);
@@ -150,7 +151,7 @@ describe("sound, title and notifications", () => {
     await row(/beta lead/).click();
     nothingNew();
     await reconnected(harness);
-    expect(document.title).toBe("(2) Taskville");
+    expect(document.title).toBe("(4) Taskville");
     nothingNew();
 
     // In History a new live request still chimes, once.

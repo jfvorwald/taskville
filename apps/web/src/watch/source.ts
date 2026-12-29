@@ -95,7 +95,7 @@ export function viewSource({
       const lost = link.state === "lost";
       const since = lost ? link.since : undefined;
       for (const projectId of store.getState().projects.keys()) {
-        if (lost) store.getState().setProjectConnection(projectId, "stale", undefined, since);
+        if (lost) store.getState().setProjectConnection(projectId, "stale");
       }
       const connection = lost ? "stale" : "connecting";
       store.getState().setStream({ mode: "city", connection, contactAt: since });

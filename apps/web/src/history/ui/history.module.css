@@ -36,6 +36,11 @@
   min-width: 0;
 }
 
+.answers {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .speed {
   display: flex;
   align-items: center;
@@ -75,6 +80,13 @@
 .days {
   justify-content: space-between;
   color: var(--tv-text-muted);
+}
+
+/* The strip under the days says what it is, without a line of its own (M11.59). */
+.days::after {
+  content: "Events recorded";
+  margin-inline-start: auto;
+  white-space: nowrap;
 }
 
 .density {

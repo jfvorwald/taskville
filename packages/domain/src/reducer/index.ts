@@ -40,7 +40,7 @@ export {
   type Retired,
 } from "./retention.ts";
 
-export const REDUCER_VERSION = 31;
+export const REDUCER_VERSION = 33;
 
 export interface ProjectMeta {
   readonly projectId: string;

@@ -623,16 +623,17 @@ describe("reconnect, restart, repeats and failures", () => {
     expectCleared(h, requestId);
   });
 
-  it("leaves restart expiry to win over a boundary after the restart", async () => {
+  it("keeps the wait over a restart, until a boundary after it", async () => {
     const first = boot();
     const requestId = await released(first);
     first.bridge.close();
     first.engine.close();
 
     const h = boot();
-    expect(stateOf(h, requestId)).toBe("expired");
+    expect(stateOf(h, requestId)).toBe("open");
     await send(claudeSource(h), claudeHook("Stop"));
-    expect(stateOf(h, requestId)).toBe("expired");
+    // The reducer ends it: the bridge of this start knows nothing of the hold, and records nothing.
+    expect(stateOf(h, requestId)).toBe("answered_elsewhere");
     expect(resolutions(h, requestId)).toEqual([]);
   });
 

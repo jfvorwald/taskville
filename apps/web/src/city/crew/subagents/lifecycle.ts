@@ -7,6 +7,8 @@ export const WALK_OUT_MS = 2500;
 export const RETURN_MS = 2500;
 export const HAND_OVER_MS = 800;
 export const FADE_MS = 700;
+/** How long a helper has had no card before the city's sign stands for it (M11.62). */
+export const SIGN_AFTER_MS = 500;
 
 export type SubagentPhase =
   | "absent"

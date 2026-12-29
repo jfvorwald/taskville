@@ -96,6 +96,7 @@ const activity = (agentId: string, name: string) => ({
 interface World {
   agents?: Record<string, unknown>;
   activity?: Record<string, unknown>;
+  requests?: Record<string, unknown>;
   toolCalls?: Record<string, unknown>;
   attention?: Attention[];
   teams?: Record<string, unknown>;
@@ -112,6 +113,7 @@ function makeStore(world: World = {}): DataStore {
       teams: world.teams ?? {},
       activity: world.activity ?? { s1: activity("s1", "testing"), L: activity("L", "idle") },
       toolCalls: world.toolCalls ?? {},
+      ...(world.requests === undefined ? {} : { requests: world.requests }),
     } as unknown as NonNullable<ReturnType<typeof store.getState>["state"]>,
   });
   return store;
@@ -317,6 +319,16 @@ describe("AgentPanel heuristic labels", () => {
 
   it("qualifies a heuristic needs-you record as a guess", async () => {
     const store = makeStore({ attention: [needsYou(true)] });
+    await render(<AgentPanel {...props("s1")} store={store} />);
+    await expect.element(text("agent-panel-status")).toHaveTextContent("Possibly needs you");
+  });
+
+  // M11.58 (#789): kept over a restart of the engine, nothing says whether it still waits.
+  it("qualifies the need of a request kept over a restart", async () => {
+    const store = makeStore({
+      attention: [needsYou(false)],
+      requests: { r1: { restartedAt: iso(-1_000) } },
+    });
     await render(<AgentPanel {...props("s1")} store={store} />);
     await expect.element(text("agent-panel-status")).toHaveTextContent("Possibly needs you");
   });

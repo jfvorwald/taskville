@@ -7,6 +7,7 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -15,9 +16,14 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import {
+  macListProblem,
+  type ReadAcl,
+  readMacList,
+} from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 
 // File handling for `taskville install claude-code` (#29): reading settings without following
@@ -136,31 +142,36 @@ export function readState(path: string, windows = false): FileState {
 }
 
 /**
- * Writes `text` to `path` atomically: a new file in the same directory, flushed, then renamed
- * over the old one. `mode` is the old file's (0600 for a new file).
+ * Makes `path` with `text`, flushed. Whatever is there already stays, and this fails (EEXIST). What
+ * a failed write leaves is the caller's to remove: by its name, it might be another's by then.
  */
-export function writeAtomic(path: string, text: string, mode: number | undefined): void {
-  const dir = dirname(path);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const temp = join(dir, `.${basename(path)}.taskville-${randomUUID()}.tmp`);
+function writeNew(path: string, text: string | Buffer, mode: number | undefined): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const fd = openSync(
-    temp,
+    path,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
     0o600,
   );
   try {
-    writeSync(fd, text);
+    writeFileSync(fd, text);
     // fchmod after creation so the umask cannot narrow or widen the kept mode.
     fchmodSync(fd, mode ?? 0o600);
     fsyncSync(fd);
+  } finally {
     closeSync(fd);
+  }
+}
+
+/**
+ * Writes `text` to `path` atomically: a new file in the same directory, flushed, then renamed
+ * over the old one. `mode` is the old file's (0600 for a new file).
+ */
+export function writeAtomic(path: string, text: string | Buffer, mode: number | undefined): void {
+  const temp = join(dirname(path), `.${basename(path)}.taskville-${randomUUID()}.tmp`);
+  try {
+    writeNew(temp, text, mode);
     renameSync(temp, path);
   } catch (error) {
-    try {
-      closeSync(fd);
-    } catch {
-      // already closed
-    }
     rmSync(temp, { force: true });
     throw error;
   }
@@ -177,44 +188,89 @@ export function removeFile(path: string): void {
 /** The backup of the settings file as it was before the first install, kept next to it. */
 export const backupPath = (settingsPath: string) => `${settingsPath}.taskville-backup`;
 
-/**
- * Creates the backup if there is none. An empty backup means "the file did not exist": install
- * refuses an empty settings file (not valid JSON), so a real original is never empty.
- */
-export function writeBackupOnce(settingsPath: string, original: FileState): void {
-  const path = backupPath(settingsPath);
-  if (lstatOrUndefined(path) !== undefined) return;
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  let fd: number;
-  try {
-    fd = openSync(
-      path,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o600,
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
-    throw error;
-  }
-  try {
-    // The bytes that were read, never text decoded from them.
-    writeSync(fd, original.bytes ?? Buffer.alloc(0));
-    fsyncSync(fd);
-    fchmodSync(fd, original.mode ?? 0o600);
-  } finally {
-    closeSync(fd);
-  }
+/** A settings file and the backup beside it, as they were when the preview was made of them. */
+export interface SettingsState extends FileState {
+  backup: Buffer | undefined;
 }
 
-/** What `writeBackupOnce` would do, for the preview: a line, or none when a backup is there. */
-export function backupPreview(settingsPath: string, original: FileState): string[] {
+/** The bytes of the backup, undefined for none. Anything but a regular file is someone else's. */
+export function backupBytes(settingsPath: string): Buffer | undefined {
   const path = backupPath(settingsPath);
-  if (lstatOrUndefined(path) !== undefined) return [];
+  const stat = lstatOrUndefined(path);
+  if (stat === undefined) return undefined;
+  if (!stat.isFile()) fail(`${path} is not a regular file; move it away and run the command again`);
+  return readBytes(path).bytes;
+}
+
+/** Whether a file still holds what was read of it; undefined is no file. */
+export const sameBytes = (before: Buffer | undefined, now: Buffer | undefined): boolean =>
+  now === undefined ? before === undefined : before?.equals(now) === true;
+
+/** What the backup of this file holds. An empty one notes that there was none. */
+const asBackup = (original: SettingsState): Buffer => original.bytes ?? Buffer.alloc(0);
+
+/**
+ * What `writeBackup` will do, for the preview. Another backup that is there is not replaced: the
+ * file has changed since an install that was stopped, or somebody else put it there, as a
+ * repository can, which would then hold a copy of these settings.
+ */
+export function backupPreview(settingsPath: string, original: SettingsState): string[] {
+  const path = backupPath(settingsPath);
+  const { backup } = original;
+  if (backup !== undefined) {
+    if (sameBytes(backup, asBackup(original))) return [`Backup: ${path} holds the file as it is`];
+    fail(
+      `the backup ${path} is there and is not of the settings file as it is now, so nothing was written; look at it, move it away and run the command again`,
+    );
+  }
   return [
     original.text === undefined
       ? `Backup: note in ${path} that there was no file`
       : `Backup: keep the file as it is in ${path}`,
   ];
+}
+
+/**
+ * Keeps the file as it is, or notes that there is none with an empty backup: install refuses an
+ * empty settings file (not valid JSON), so a real original is never empty. One that holds the same
+ * is there already where an install was stopped behind it.
+ */
+export function writeBackup(settingsPath: string, original: SettingsState): void {
+  if (original.backup !== undefined) return;
+  const path = backupPath(settingsPath);
+  try {
+    // The bytes that were read, never text decoded from them.
+    writeNew(path, asBackup(original), original.mode);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      fail(`the backup ${path} changed while waiting; the hooks were not written, run it again`);
+    throw error;
+  }
+}
+
+/**
+ * Removes the backup that was `read` and says what is left there, if anything is. It is moved aside
+ * before it is looked at, and put back without replacing, so that one which another program writes
+ * meanwhile is never lost.
+ */
+export function removeBackup(settingsPath: string, read: Buffer | undefined): string | undefined {
+  const path = backupPath(settingsPath);
+  const stat = lstatOrUndefined(path);
+  if (stat === undefined) return undefined;
+  if (read === undefined || !stat.isFile()) return path;
+  const aside = `${path}.${randomUUID()}`;
+  renameSync(path, aside);
+  if (sameBytes(read, readBytes(aside).bytes)) {
+    rmSync(aside);
+    return undefined;
+  }
+  try {
+    linkSync(aside, path);
+    rmSync(aside);
+    return path;
+  } catch {
+    return aside;
+  }
 }
 
 /** The backup's contents, or undefined when there is none (or it is not a regular file). */
@@ -242,13 +298,16 @@ const STICKY = 0o1000;
  * engine's rule (`ensurePrivateDir` in apps/engine/src/config/home.ts: no symlink, a directory,
  * owned by this user) plus no group or other write. The engine tightens a loose mode with chmod;
  * the installer only refuses, because a refusal must change nothing. That, and the parent check
- * below, is why this mirrors the engine's check rather than importing it: the engine's function
- * creates, chmods and throws `HomeError`, and is not exported.
+ * below, is why this mirrors the engine's check rather than calling it: the engine's function
+ * creates, chmods and throws `HomeError`. Both ask `macListProblem` about a macOS access list.
+ * `shut` is for the home, which nobody else has any business in; what is in it is behind it.
  */
 export function privateDirProblem(
   path: string,
   stat: StatLike,
   uid: number | undefined,
+  view: Pick<ParentView, "acl"> = realView,
+  shut = true,
 ): string | undefined {
   if (stat.isSymbolicLink()) return `${path} is a symlink; refusing to use it`;
   if (!stat.isDirectory()) return `${path} is not a directory`;
@@ -256,7 +315,7 @@ export function privateDirProblem(
   if ((stat.mode & GROUP_OTHER_WRITE) !== 0) {
     return `${path} is writable by group or other (mode ${(stat.mode & 0o777).toString(8)}); run chmod 700 ${path} first`;
   }
-  return undefined;
+  return macListProblem(path, view.acl, { shut });
 }
 
 export interface ParentView {
@@ -266,6 +325,8 @@ export interface ParentView {
   read?(path: string): string | undefined;
   /** What `ls -ld` prints of a path, which says whether it has an access list. */
   list?(path: string): string | undefined;
+  /** What `ls -lde` prints of a path, on macOS only. A view without it reads no list. */
+  acl?: ReadAcl | undefined;
 }
 
 /** `ls -ld` of the system, whose mode ends in a mark where there is an access list. */
@@ -301,6 +362,7 @@ const realView: ParentView = {
     }
   },
   list: listPath,
+  acl: readMacList,
 };
 
 /**
@@ -351,8 +413,8 @@ export interface TrustedGroups {
 }
 
 /**
- * Why another account may write what `stat` describes: by its mode, or by an access list beside the
- * account's own group.
+ * Why another account may write what `stat` describes: by its mode, or by a Linux access list
+ * beside the account's own group. A macOS access list is not in the mode (`macListProblem`).
  */
 function openTo(
   path: string,
@@ -402,7 +464,9 @@ export function parentDirProblem(
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
     const sticky = (stat.mode & STICKY) !== 0;
     const open = sticky && allowSticky ? undefined : openTo(dir, stat, groups, view);
-    if (open === undefined) return undefined;
+    if (open === undefined) {
+      return macListProblem(dir, view.acl, { admins: groups.admins !== undefined });
+    }
     if (open === "list") {
       return `${dir} may have an access list that lets another account write to it, and so replace ${path}; ${closeList(dir)}`;
     }
@@ -479,6 +543,8 @@ export function programProblem(
     if (open !== undefined) {
       return `${resolved} is writable by other accounts; run chmod go-w ${resolved} first`;
     }
+    const listed = macListProblem(resolved, view.acl, { admins: groups.admins !== undefined });
+    if (listed !== undefined) return listed;
     accessSync(resolved, run ? constants.X_OK : constants.R_OK);
     return undefined;
   } catch {
@@ -488,10 +554,13 @@ export function programProblem(
 }
 
 /** Verify the executable and its path before the installer gives them to context hooks. */
-export function checkHookRuntime(path: string): void {
-  if (programProblem(path) === undefined) return;
+export function checkHookRuntime(path: string, view?: ParentView): void {
+  const why = programProblem(path, { view });
+  if (why === undefined) return;
+  // A macOS access list shows in no plain listing, so it is named, with its command.
+  const list = why.includes("; run chmod -N ") ? ` ${why}.` : "";
   fail(
-    "The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.",
+    `The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.${list}`,
   );
 }
 
@@ -499,17 +568,25 @@ export function checkHookRuntime(path: string): void {
  * A private directory: created 0700 if missing (`create`); a symlink, a non-directory, another
  * owner or group/other write is refused, as is a parent others can write. Never changes a mode.
  */
-function privateDir(path: string, create: boolean, checkParents: boolean): void {
+function privateDir(
+  path: string,
+  create: boolean,
+  // The home: its parents are checked too, and it is shut to everyone else.
+  isHome: boolean,
+  view: ParentView = realView,
+): void {
   const stat = lstatOrUndefined(path);
   const problem =
-    stat === undefined
-      ? checkParents
-        ? parentDirProblem(path)
-        : undefined
-      : (privateDirProblem(path, stat, process.getuid?.()) ??
-        (checkParents ? parentDirProblem(path) : undefined));
+    (stat === undefined
+      ? undefined
+      : privateDirProblem(path, stat, process.getuid?.(), view, isHome)) ??
+    (isHome ? parentDirProblem(path, view) : undefined);
   if (problem !== undefined) fail(problem);
-  if (stat === undefined && create) mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (stat !== undefined || !create) return;
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  // A Mac hands the list of the folder above down to it.
+  const handed = macListProblem(path, view.acl, { shut: isHome });
+  if (handed !== undefined) fail(handed);
 }
 
 /**
@@ -520,25 +597,35 @@ export function checkShim(
   home: string,
   name: string,
   source: string,
+  view: ParentView = realView,
 ): { path: string; changes: boolean } {
-  privateDir(home, false, true);
+  privateDir(home, false, true, view);
   const hooks = join(home, "hooks");
-  privateDir(hooks, false, false);
+  privateDir(hooks, false, false, view);
   const path = join(hooks, name);
   const stat = lstatOrUndefined(path);
   if (stat?.isSymbolicLink()) fail(`${path} is a symlink; refusing to replace it`);
   if (stat !== undefined && !stat.isFile()) fail(`${path} is not a regular file`);
   const current = stat === undefined ? undefined : readBytes(path);
-  const changes = !current?.bytes?.equals(Buffer.from(source)) || current.mode !== 0o755;
+  // A shim that a macOS access list opens is copied anew, as one whose mode is loose is.
+  const changes =
+    !current?.bytes?.equals(Buffer.from(source)) ||
+    current.mode !== 0o755 ||
+    macListProblem(path, view.acl) !== undefined;
   return { path, changes };
 }
 
 /** Copies the shim into `<home>/hooks` (0700) as a 0755 file, atomically. */
-export function installShim(home: string, name: string, source: string): string {
-  privateDir(home, true, true);
+export function installShim(
+  home: string,
+  name: string,
+  source: string,
+  view: ParentView = realView,
+): string {
+  privateDir(home, true, true, view);
   const hooks = join(home, "hooks");
-  privateDir(hooks, true, false);
-  const { path } = checkShim(home, name, source);
+  privateDir(hooks, true, false, view);
+  const { path } = checkShim(home, name, source, view);
   writeAtomic(path, source, 0o755);
   return path;
 }

@@ -46,7 +46,8 @@ function labelName(v: AgentView): string {
 function labelStatus(v: AgentView): string {
   const a = v.attention;
   if (a === undefined) return activityWords(v.activity, v.activityHeuristic === true);
-  if (a.level === "needs_you") return a.heuristic === true ? "Possibly needs you" : "Needs you";
+  if (a.level === "needs_you")
+    return a.heuristic === true || a.waitUncertain === true ? "Possibly needs you" : "Needs you";
   if (a.level === "waiting") return "Waiting";
   if (a.kind === "silent") return quietWords(a);
   const detail = shownName(a.detail, 200);

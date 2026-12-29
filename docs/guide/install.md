@@ -50,6 +50,8 @@ taskville install claude-code --scope project
 taskville install claude-code --scope user
 ```
 
+At project scope the hooks are written to `.claude/settings.local.json` in the project. At user scope they are written to `settings.json` in `~/.claude`, or in the folder that `CLAUDE_CONFIG_DIR` names. `taskville install codex` writes `.codex/hooks.json` in the project, or `hooks.json` in `~/.codex` or in the folder that `CODEX_HOME` names. Uninstall looks in the same place, so run it with the same value of the variable.
+
 ### Let the browser answer prompts
 
 Telemetry works as soon as the hooks are in. To answer Claude Code's permission prompts from the browser, Claude Code also needs the bridge token, passed for that launch only:

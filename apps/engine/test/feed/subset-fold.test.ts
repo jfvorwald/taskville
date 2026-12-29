@@ -315,8 +315,10 @@ describe("the subset fold equals the full fold: agentless retention events (robo
       ev("agent.finished", "c8-old", "c8-s"),
     ]);
     // The engine's start rule appends `request.expired` from `taskville:engine`, with no agentId.
+    // It closes the request where the computer was started since it was asked (M11.58).
     const expired = expireOpenRequests(h.engine.storage, domainReducer, {
       now: () => new Date(at()),
+      restartedSince: () => true,
     });
     expect(expired).toEqual([{ projectId: "c8", requestId: "c8-req" }]);
     ingestAll(h, "c8", "c8-b", [

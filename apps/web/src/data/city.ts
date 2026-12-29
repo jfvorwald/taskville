@@ -58,8 +58,6 @@ export interface CityState extends CitySnapshot {
     projectId: string,
     connection: ProjectView["connection"],
     error?: SyncError,
-    /** When the engine was last heard, where it has gone silent. */
-    heardAt?: number,
   ): void;
   /** Reduces the project's next event. Throws if the project has no state. */
   applyEvent(projectId: string, event: StoredEnvelope, info: { live: boolean }): void;
@@ -295,18 +293,14 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
 
       setRecent: (projectId, recent) => change(projectId, (view) => ({ ...view, recent })),
 
-      setProjectConnection: (projectId, connection, error, heardAt) =>
+      setProjectConnection: (projectId, connection, error) =>
         change(projectId, (view) => {
           const { knownAt: held, ...rest } = view;
-          // Leaving live it is known as of now, and already behind as of when it was, but never
-          // later than a silent engine was last heard.
+          // Leaving live it is known as of now, and already behind as of when it was. Not as of
+          // when a silent engine was last heard: its cards counted on since, and a wait that was
+          // shown is never taken back (M11.58).
           const left = view.connection === "live" ? now() : held;
-          const knownAt =
-            connection === "live"
-              ? undefined
-              : heardAt === undefined
-                ? left
-                : Math.min(left ?? heardAt, heardAt);
+          const knownAt = connection === "live" ? undefined : left;
           const unchanged = view.connection === connection && view.error === (error ?? null);
           if (unchanged && held === knownAt) return view;
           const next = {

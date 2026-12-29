@@ -7,6 +7,7 @@ import {
   REQUEST_DECISIONS,
   REQUEST_KINDS,
   REQUEST_RESOLUTIONS,
+  REQUEST_STILL_WAITS,
   sourceEnumValueSchema,
   sourceValueSchema,
   TASK_STATUSES,
@@ -104,7 +105,11 @@ const commonPayloadSchemas = {
     /** Which way the user answered, when the engine learned it from a terminal answer (#116). */
     decision: z.enum(REQUEST_DECISIONS).optional(),
   }),
-  "request.expired": z.strictObject({ requestId: idSchema }),
+  "request.expired": z.strictObject({
+    requestId: idSchema,
+    /** The hold ended and the request still waits, to be answered in the terminal (M11.58). */
+    stillWaits: z.enum(REQUEST_STILL_WAITS).optional(),
+  }),
   "command.requested": z.strictObject({
     commandId: idSchema,
     commandType: z.enum(COMMAND_TYPES),

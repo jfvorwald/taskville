@@ -208,7 +208,7 @@ describe("timeout and no viewer", () => {
 });
 
 describe("engine restart", () => {
-  it("expires a still-open bridge request at the next start, without the bridge recording anything on shutdown", async () => {
+  it("ends the hold of a still-open bridge request at the next start, without the bridge recording anything on shutdown", async () => {
     const first = boot();
     first.connectViewer();
     const pending = postPermission(first.app, permissionHook());
@@ -216,7 +216,7 @@ describe("engine restart", () => {
     const headBefore = first.engine.storage.head("demo");
 
     // Shutdown releases the held response but writes no outcome: a missing outcome is what
-    // the engine start rule turns into `request.expired`.
+    // the engine start rule turns into `request.expired`. The request itself waits on (M11.58).
     first.bridge.close();
     await pending;
     expect(first.engine.storage.head("demo")).toBe(headBefore);
@@ -228,8 +228,13 @@ describe("engine restart", () => {
     const engine: Engine = second.engine;
     try {
       expect(engine.expired).toEqual([{ projectId: "demo", requestId }]);
-      expect(projectState(engine).requests[requestId]?.state).toBe("expired");
-      expect(eventsOf(engine, "request.expired")).toHaveLength(1);
+      expect(projectState(engine).requests[requestId]).toMatchObject({
+        state: "open",
+        answerable: false,
+      });
+      expect(eventsOf(engine, "request.expired")).toMatchObject([
+        { payload: { requestId, stillWaits: "possibly" } },
+      ]);
     } finally {
       engine.close();
     }

@@ -138,16 +138,19 @@ function attributedCounts(store: DataStore): OverlaySelectors["counts"] {
   return {
     subscribe(listener) {
       const offStore = recorded.subscribe(listener);
+      // A second request of one who already asks changes no recorded count.
+      const offRecords = store.subscribe(listener);
       const offSettings = settings.subscribe(listener);
       return () => {
         offStore();
+        offRecords();
         offSettings();
       };
     },
     getSnapshot() {
-      const { active, needsYou: all } = recorded.getSnapshot();
+      const { active } = recorded.getSnapshot();
       const strict = settings.getSnapshot().strictAttribution;
-      const needsYou = strict ? needingYou(store.getState().attention, true) : all;
+      const needsYou = needingYou(store.getState().attention, strict);
       if (active !== value.active || needsYou !== value.needsYou) value = { active, needsYou };
       return value;
     },

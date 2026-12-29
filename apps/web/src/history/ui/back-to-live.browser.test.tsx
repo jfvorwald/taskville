@@ -152,7 +152,7 @@ describe("Back to live in the real history controls", () => {
     await recorded();
     update(project("other", "live-b"));
     await count(2);
-    // Multiple requests for one agent count once; trouble is not needs-you.
+    // Each request of one agent is a decision (M11.59); trouble is not needs-you.
     frame({
       event: "attention",
       data: {
@@ -160,9 +160,9 @@ describe("Back to live in the real history controls", () => {
         attention: [needsYou("live-b", "one"), needsYou("live-b", "two"), trouble("quiet")],
       },
     });
-    await count(2);
+    await count(3);
     update(project(PROJECT));
-    await count(1);
+    await count(2);
     update(project("other"));
     await clear();
     await recorded();

@@ -1232,15 +1232,15 @@ it.each([
 ])("shows the card's number on each robot that asks, %s", async (_name, width, height) => {
   const { engine } = askers(3);
   await appOn(engine, "p", { width, height });
-  // The last of them has two requests, and shows the older one's number.
-  const expected = { "asker-1": "1", "asker-2": "2", "asker-3": "3" };
+  // The last of them has two requests: the older one's number, and how many (M11.59).
+  const expected = { "asker-1": "1", "asker-2": "2", "asker-3": "3×2" };
   await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
 });
 
 it("keeps the number on its robot when the city is turned", async () => {
   const { engine } = askers(2);
   await appOn(engine, "p", { width: 1440, height: 900 });
-  const expected = { "asker-1": "1", "asker-2": "2" };
+  const expected = { "asker-1": "1", "asker-2": "2×2" };
   await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
   const places = () => marks().map((m) => Math.round(m.getBoundingClientRect().left));
   const before = places();

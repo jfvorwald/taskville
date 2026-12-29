@@ -166,8 +166,8 @@ function follow(
       controller.abort();
       return exited;
     },
-    until: (count: number) =>
-      vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(count)),
+    until: (count: number, timeout = 4_000) =>
+      vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(count), { timeout }),
   };
 }
 
@@ -504,14 +504,15 @@ describe("taskville events follow --all", () => {
         ["--json"],
         { drained: () => full },
       );
-      await run_.until(1);
+      // A busy computer takes seconds to write that much.
+      await run_.until(1, 15_000);
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       // 100 MB were written; the sockets and one bounded buffer hold a small part of it.
       expect(run_.engine.unsent()).toBeGreaterThan(80_000_000);
       interrupt(new DOMException("stopped", "AbortError"));
       expect(await run_.exited).toBe(0);
     },
-    20_000,
+    30_000,
   );
 
   it("waits for a full stream to drain, until it closes or SIGINT", async () => {
