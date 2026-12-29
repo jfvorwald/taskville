@@ -26,7 +26,7 @@ function covered(a: Stander, b: Stander, poses = STANDING): number {
 }
 
 describe("room for drawn helpers", () => {
-  it("turns the visible helpers clear of another session standing by", { timeout: 60_000 }, () => {
+  it("turns the visible helpers clear of another session standing by", { timeout: 120_000 }, () => {
     const covering: string[] = [];
     for (const slot of CITY_LAYOUT.slots) {
       const spots = new CrewFormation().at(slot, 1, 3).map(({ angle, radius }) => ({

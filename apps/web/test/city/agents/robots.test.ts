@@ -990,8 +990,8 @@ describe("the room around the head", () => {
         }
       }
     }
-    // Every place from eight sides, one by one: 30 s was not always enough on a busy runner.
-  }, 120_000);
+    // Every place from eight sides, one by one: 78 s on GitHub's Intel Macs.
+  }, 240_000);
 
   it.each(KINDS)("keeps the crew pills of a $kind at scale $scale off its signals", (shown) => {
     const { kind, scale } = shown;

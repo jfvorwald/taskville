@@ -456,8 +456,8 @@ describe("the last leg of a walk", () => {
       expect(near).toEqual([]);
       expect(taken).toBeGreaterThan(400);
     },
-    // Some thousands of walks each: seconds alone, and past 5 s on a busy computer.
-    30_000,
+    // Some thousands of walks each: seconds alone, and 19 s on GitHub's Intel Macs.
+    90_000,
   );
 
   it("plans a walk for someone who does not move at all", () => {

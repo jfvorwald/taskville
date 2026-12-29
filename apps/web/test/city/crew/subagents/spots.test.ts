@@ -1147,7 +1147,8 @@ describe("helpers coming home to one door", () => {
       }
       expect(failures.length, failures.join("\n")).toBe(0);
     },
-    60_000,
+    // Up to 78 s on GitHub's Intel Macs.
+    240_000,
   );
 
   // The first twelve places of every line, and one more in each arm behind the last of them.
@@ -1179,7 +1180,7 @@ describe("helpers coming home to one door", () => {
       }
     }
     expect(failures.length, failures.join("\n")).toBe(0);
-  }, 60_000);
+  }, 120_000);
 });
 
 describe("markerSpot", () => {
