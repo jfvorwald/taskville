@@ -51,13 +51,14 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.43 | [Path colors, a straight last leg, and an offline city that looks offline](https://github.com/jfvorwald/taskville/issues/677) | done | builder | none | 0f01573f | `pnpm check` 10,370 workspace and 2,174 browser tests. Merged #680 at ab94e5af |
 | M11.44 | [A card's line never runs through another robot](https://github.com/jfvorwald/taskville/issues/682) | done | builder | none | 387926bf | `pnpm check` 11,073 workspace and 2,285 of 2,287 browser tests, the other two repaired. Merged #722 at 9c5dfedb |
 | M11.45 | [The last small faults of the final pictures](https://github.com/jfvorwald/taskville/issues/683) | done | builder | none | f94ccb1d | `pnpm check` 10,835 workspace and 2,191 browser tests. Merged #698 at 52518110 |
-| M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | open | lead | none | e01ee70d | The tool is repaired. The written part comes last in M11 |
+| M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | done | lead | none | fd734d83 | [Retrospective](docs/retros/M11.md) of 50 tickets. Merged #767 at 56193517 |
 | M11.47 | [A big crowd does not stop the page](https://github.com/jfvorwald/taskville/issues/704) | done | builder | M11.44 | 52d10b31 (what main became with #682) | `pnpm check` 11,212 workspace and 2,289 browser tests. Merged #730 at f16e52da |
 | M11.48 | [A building's name never covers a helper](https://github.com/jfvorwald/taskville/issues/705) | done | builder | none | 5f259c0a | `pnpm check` 11,050 workspace tests, names lay over helpers 98 times before, never now. Merged #721 at 2be95131 |
 | M11.49 | [The new city costs no more work than it has to](https://github.com/jfvorwald/taskville/issues/742) | done | builder | none | f16e52da | `pnpm check` 11,307 workspace tests and all GitHub checks. 2.07 times the old work moving, 1.6 times still: the target is not reached, decision #750. Merged #748 at f98d33e8 |
 | M11.50 | [Cards sit near their robot, and a long name keeps one row](https://github.com/jfvorwald/taskville/issues/745) | done | builder, lead | none | 46dd7318 | All eight GitHub checks and 230 browser tests of cards and lists. Merged #756 at 97f0c8b0 |
 | M11.51 | [Each browser test file has its own storage](https://github.com/jfvorwald/taskville/issues/752) | done | lead | none | 86d670dd | 30 of 30 runs of the group that had failed 11 of 30, and all GitHub checks. Merged #753 at 46dd7318 |
 | M11.52 | [A line reads against any wall and ground](https://github.com/jfvorwald/taskville/issues/757) | done | lead | M11.50 | 97f0c8b0 | All eight GitHub checks; the worst case is 3.07 to 1. Merged #758 at 4c26b7ed |
+| M11.53 | [The camera's test waits for the camera](https://github.com/jfvorwald/taskville/issues/771) | open | lead | none | 81bb866e | Its old form fails here with the numbers of GitHub's failure once frames are slow. #772 |
 
 ## Watch-only live view, local half (M12)
 
@@ -96,4 +97,6 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.10 | [Every command sends its token only to the recorded engine](https://github.com/jfvorwald/taskville/issues/738) | open | lead | M13.04 | - | Decision #612, accepted on 28 December |
 | M13.11 | [Long folder names on Windows are taken for secrets](https://github.com/jfvorwald/taskville/issues/754) | open | - | M13.03 | - | See the ticket |
 | M13.12 | [Sharing comes back by itself on Windows](https://github.com/jfvorwald/taskville/issues/759) | open | - | M12.10, M13.02, M13.03 | - | See the ticket |
-| M13.13 | [A stopping engine proves itself for whoever takes its port](https://github.com/jfvorwald/taskville/issues/765) | open | lead | none | 187c8dc4 | Fixed in #766, whose review found nothing; waits for its checks |
+| M13.13 | [A stopping engine proves itself for whoever takes its port](https://github.com/jfvorwald/taskville/issues/765) | done | lead | none | 187c8dc4 | All eight GitHub checks. Merged #766 at 731379b3 |
+| M13.14 | [The filter's speed test compares two sizes](https://github.com/jfvorwald/taskville/issues/769) | done | lead | none | 731379b3 | A quadratic stand-in fails all seven cases. Merged #770 at 81bb866e |
+| M13.15 | [On a Mac an access list can open a file to another account](https://github.com/jfvorwald/taskville/issues/773) | open | - | M12.10, M13.02 | - | See the ticket |

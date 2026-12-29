@@ -85,11 +85,12 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#764](https://github.com/jfvorwald/taskville/pull/764) merged [M11.20](tasks/M11.20.md) at fd734d83: the final proof of the living miniature, with the new cards and lines. The real page passed 46 of 46, and two more fresh viewers read everything right. On a graphics card it runs at 60 frames a second while agents move and 20 at rest, like the old app, and computes 2.11 times as much while moving and 1.50 times at rest (#750). What needs a real session, a phone or a second screen was not tried.
 
+[#766](https://github.com/jfvorwald/taskville/pull/766) merged [M13.13](tasks/M13.13.md) at 731379b3: an engine that is stopping no longer proves itself for whoever takes its port. [#767](https://github.com/jfvorwald/taskville/pull/767) merged the [retrospective of M11](retros/M11.md) at 56193517. Two tests that failed on a slow machine were repaired: the speed of the prompt filter is now a comparison ([#770](https://github.com/jfvorwald/taskville/pull/770), 81bb866e), and the camera's test waits for the camera ([#772](https://github.com/jfvorwald/taskville/pull/772)).
+
 Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m13/proof-ends` ([#765](https://github.com/jfvorwald/taskville/issues/765), #766) | An engine that is stopping no longer proves itself for whoever takes its port. Found by the review of the Windows hooks | GitHub's checks |
 | `m13/windows-private-files`, `m13/windows-hooks` ([#712](https://github.com/jfvorwald/taskville/issues/712), [#713](https://github.com/jfvorwald/taskville/issues/713)) | The engine, the command line and the hooks on Windows. 11,384 tests passed on GitHub's Windows machine; nothing ran on a Windows desktop | #766, and one small point of the last security review |
 | `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Six points of its third review |
 | `m13/connect` ([#715](https://github.com/jfvorwald/taskville/issues/715)) | Connect a project in the app: the whole change on screen, then a yes or a no | Being built |
