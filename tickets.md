@@ -54,6 +54,8 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | open | lead | none | e01ee70d | The tool is repaired. The written part comes last in M11 |
 | M11.47 | [A big crowd does not stop the page](https://github.com/jfvorwald/taskville/issues/704) | done | builder | M11.44 | 52d10b31 (what main became with #682) | `pnpm check` 11,212 workspace and 2,289 browser tests. Merged #730 at f16e52da |
 | M11.48 | [A building's name never covers a helper](https://github.com/jfvorwald/taskville/issues/705) | done | builder | none | 5f259c0a | `pnpm check` 11,050 workspace tests, names lay over helpers 98 times before, never now. Merged #721 at 2be95131 |
+| M11.49 | [The new city costs no more work than it has to](https://github.com/jfvorwald/taskville/issues/742) | open | builder | none | f16e52da | On `m11/speed`. Target: at most 1.1 times today's work standing still and 1.3 times moving |
+| M11.50 | [Cards sit near their robot, and a long name keeps one row](https://github.com/jfvorwald/taskville/issues/745) | planned | lead | M11.49 | - | Three small faults of the final pictures |
 
 ## Watch-only live view, local half (M12)
 
