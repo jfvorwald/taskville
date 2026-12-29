@@ -1,0 +1,158 @@
+// `pnpm desktop:prove <folder>`: shows on a built folder that it starts with nothing installed,
+// does what the app is for, and keeps its switches closed (docs/tasks/M13.08.md). Everything it
+// sends is made up, and it works on copies in a folder of its own.
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import type { Page } from "playwright";
+import type { Manifest } from "./pack/build.ts";
+import { listing } from "./pack/listing.ts";
+import { decodePng, encodePng, resize } from "./pack/png.ts";
+import { closed, startAndQuit } from "./proof/closed.ts";
+import { driven, homes } from "./proof/driven.ts";
+import { layoutOf, MAC, ok, part, processes, say, variant } from "./proof/kit.ts";
+
+const USAGE =
+  "pnpm desktop:prove <folder> [--pictures <dir>] [--print-pictures] [--sandbox-helper-with-sudo] [--keep]";
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    pictures: { type: "string" },
+    "print-pictures": { type: "boolean" },
+    "sandbox-helper-with-sudo": { type: "boolean" },
+    keep: { type: "boolean" },
+  },
+});
+
+/** Unpacks the archive as a person would, and compares it with what the build said it packed. */
+function unpack(folder: string, work: string): string {
+  const manifest = JSON.parse(readFileSync(`${folder}.manifest.json`, "utf8")) as Manifest;
+  const archive = `${folder}${MAC ? ".zip" : ".tar.gz"}`;
+  part(`Build ${manifest.id}: ${manifest.name}, commit ${manifest.commit.slice(0, 8)}`);
+  if (manifest.dirty) say("    built from a tree with changes that are not committed");
+  const bytes = manifest.files.reduce((sum, file) => sum + (file.size ?? 0), 0);
+  const megabytes = (size: number) => `${(size / 1e6).toFixed(1)} MB`;
+  say(
+    `    Electron ${manifest.electron}, Node ${manifest.node}; folder ${megabytes(bytes)}, archive ${megabytes(statSync(archive).size)}`,
+  );
+  const into = join(work, "unpacked");
+  mkdirSync(into, { mode: 0o755 });
+  // The least careful umask there is: what keeps others out has to come with the archive.
+  const before = process.umask(0);
+  try {
+    if (MAC) execFileSync("ditto", ["-x", "-k", archive, into]);
+    else execFileSync("tar", ["-xzf", archive, "-C", into]);
+  } finally {
+    process.umask(before);
+  }
+  const root = MAC ? into : join(into, manifest.name);
+  if (MAC) chmodSync(into, 0o755);
+  const found = listing(root);
+  ok(
+    `unpacked with umask 000, the archive holds the ${manifest.files.length} entries of the manifest, byte for byte and mode for mode`,
+    JSON.stringify(found) === JSON.stringify(manifest.files),
+  );
+  ok(
+    "nothing inside can be changed by group or others",
+    found.every((entry) => entry.mode === undefined || (entry.mode & 0o022) === 0),
+  );
+  return root;
+}
+
+/** Since Ubuntu 23.10 the sandbox needs the helper to belong to root. */
+function sandbox(root: string): void {
+  const setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+  if (MAC || !existsSync(setting) || readFileSync(setting, "utf8").trim() !== "1") return;
+  part("This system lets no ordinary program make a sandbox");
+  const refused = spawnSync(join(root, "Taskville"), [], { encoding: "utf8", timeout: 20_000 });
+  say(`    started as unpacked, Taskville says: ${refused.stderr.trim()}`);
+  ok("and does not start", refused.status === 1);
+  if (values["sandbox-helper-with-sudo"] !== true) {
+    throw new Error("Run those two commands on the helper, or pass --sandbox-helper-with-sudo");
+  }
+  const helper = join(root, "chrome-sandbox");
+  execFileSync("sudo", ["-n", "chown", "root:root", helper]);
+  execFileSync("sudo", ["-n", "chmod", "4755", helper]);
+  const { mode, uid } = statSync(helper);
+  ok("the two commands give root's helper, mode 4755", uid === 0 && (mode & 0o7777) === 0o4755);
+  ok("which group and others still cannot change", (mode & 0o022) === 0);
+}
+
+async function main(): Promise<void> {
+  const [given] = positionals;
+  if (given === undefined || positionals.length > 1) throw new Error(USAGE);
+  if (process.platform !== "linux" && !MAC) {
+    throw new Error("The proof runs on Linux and macOS. The engine does not run on Windows yet.");
+  }
+  const from = process.env.INIT_CWD ?? process.cwd();
+  const folder = resolve(from, given);
+  const pictureDir = resolve(from, values.pictures ?? `${folder}.proof`);
+  mkdirSync(pictureDir, { recursive: true });
+  // A folder of one's own all the way up: `init` refuses a program that others can reach and change.
+  mkdirSync(join(homedir(), ".cache"), { recursive: true });
+  const work = mkdtempSync(join(homedir(), ".cache", "taskville-prove-"));
+  const picture = async (page: Page, name: string) => {
+    const png = await page.screenshot();
+    writeFileSync(join(pictureDir, `${name}.png`), png);
+    say(`    picture: ${join(basename(pictureDir), `${name}.png`)} (${png.length} bytes)`);
+    if (values["print-pictures"] === true) {
+      const whole = decodePng(png);
+      const width = 480;
+      const small = encodePng(
+        resize(whole, width, Math.round((whole.height * width) / whole.width)),
+      );
+      say(`PICTURE ${name} BEGIN`);
+      for (const line of small.toString("base64").match(/.{1,4000}/g) ?? []) say(line);
+      say(`PICTURE ${name} END`);
+    }
+  };
+  say(
+    "Made up in this proof: the project, both sessions, their tool calls and their requests. The\n" +
+      "Claude Code and Codex programs are not run; what they would call is run.",
+  );
+  try {
+    const root = unpack(folder, work);
+    sandbox(root);
+    const build = layoutOf(root);
+    await startAndQuit(build, work);
+    part("A copy that a driver can attach to");
+    const open = variant(build, join(work, "driven"), {
+      fuses: { runAsNode: true, nodeOptions: true, nodeCliInspect: true },
+      guard: false,
+    });
+    const hashes = new Map(listing(build.root).map((entry) => [entry.path, entry.sha256]));
+    const changed = listing(open.root)
+      .filter((entry) => entry.sha256 !== hashes.get(entry.path))
+      .map((entry) => entry.path);
+    say(`    differs from the build in: ${changed.join(", ")}`);
+    say("    (the three fuses back on, and the file that refuses switches empty)");
+    const who = await driven(open, work, picture);
+    await homes(open, work, who);
+    await closed(build, work);
+    part("Done");
+  } finally {
+    for (const pid of processes(work)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Gone already.
+      }
+    }
+    if (values.keep === true) say(`kept: ${work}`);
+    else rmSync(work, { recursive: true, force: true });
+  }
+}
+
+await main();
