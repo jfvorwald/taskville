@@ -7,13 +7,15 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  mkdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { run } from "../../src/main.ts";
@@ -26,6 +28,7 @@ import {
   type WatchRecord,
   writeRecord,
 } from "../../src/watch/state.ts";
+import { tempDir } from "../helpers.ts";
 import {
   between,
   machinePass,
@@ -488,6 +491,29 @@ describe("watch off", { timeout: 60_000 }, () => {
     const again = at.watch(["off"]);
     expect(await again.done).toBe(0);
     expect(again.said.out).toBe("Sharing is already off.\n");
+  });
+
+  it("ends by itself when the path it was given leads to another folder", async () => {
+    const at = await rig();
+    const dir = tempDir("taskville-way-");
+    cleanup.push(() => dir.remove());
+    const link = join(dir.path, "link");
+    symlinkSync(dirname(at.engine.home), link, "junction");
+    const io = { confirm: async () => true, stdoutIsTTY: true };
+    const running = at.watch(["on", "--relay", at.relay.url], io, join(link, "home"));
+    await at.firstState();
+
+    // As a link pointed elsewhere, at a folder that holds the same lock.
+    const copy = join(dir.path, "copy");
+    mkdirSync(join(copy, "home"), { recursive: true });
+    cpSync(join(at.engine.home, WATCH_LOCK_FILE), join(copy, "home", WATCH_LOCK_FILE));
+    rmSync(link);
+    symlinkSync(copy, link, "junction");
+
+    await vi.waitFor(() => expect(running.said.out).toContain("Sharing is off."), WAIT);
+    expect(running.said.err).toContain("no longer leads to");
+    expect(await running.done).toBe(0);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
   });
 
   it("ends it within a few seconds where the relay does not answer", async () => {

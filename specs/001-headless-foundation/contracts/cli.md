@@ -48,14 +48,89 @@ Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host
 
 ## Windows
 
-The engine does not run on Windows itself yet (inside WSL2 the rules for Linux apply). Windows
-has no file modes, so Taskville cannot check that only your account may open its token and
-settings files. `start` and `serve` make and build nothing and exit 1 with:
+On Windows itself (inside WSL2 the rules for Linux apply) only your account, the system and
+administrators may open the Taskville folder and what is in it (decision #710, D2). Windows has no
+file modes, so this takes the place of the mode checks that this contract names. Taskville sets the
+access list when it creates the folder: the folder, and every missing folder on the way to it, is
+made with that list in one call. A folder that was there is only checked, never changed. The check
+runs with the Windows PowerShell of the system folder, once per process: at every start of the
+engine (`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`, before
+it opens one; right before `start` and `serve` write the tokens it looks again. A command that looks
+up the engine in `<home>/engine.json` makes it too, before it reads the record and only where there
+is one: a home or a record that another account may open or owns, a home that is a link, and a
+record that is no plain file are refused with why, as on Linux and macOS, and nothing is sent to an
+address from it. So each such command starts PowerShell once while an engine is recorded. With
+nothing recorded, or a record longer than 65,536 bytes, which is none, nothing is checked, also
+where the folder is another account's, which Linux and macOS refuse. Where no engine is looked up, the CLI token is read without the check, as it is read
+without a mode check elsewhere.
 
-> Taskville does not run on Windows itself yet: Windows has no file modes, so it cannot check that only your account may open its token and settings files. Run it inside WSL2.
+Before any command reads from the folder, the way to it is looked at, once. Every command turns
+away there, `install`, `uninstall` and `doctor` too, with nothing looked up past it: a folder on a
+network share or a mapped drive, by its name or through a link on the way; a folder that is itself
+a link; a link on the way that leads nowhere; and a way whose drives cannot be told. The `watch`
+commands then exit 5, the others 1.
 
-With the same sentence, no rig key is stored or read, `watch on` ends at once, and a `config.json`
-is refused.
+`start` and `serve` write nothing into a folder that fails, and exit 1 with "Taskville does not
+start: ..." when:
+
+- another account may open the folder or something in it, or owns it (the message names the
+  account's SID);
+- an access entry is neither a plain allow nor a plain deny (an object or conditional entry):
+  Windows follows it, and Taskville does not read it;
+- a folder above the Taskville folder, up to the drive, belongs to an account other than this one,
+  the system, administrators or TrustedInstaller, or lets one rename or replace what is on the way
+  (delete what is below, delete, change the list, take ownership), or is still a link or a mounted
+  drive;
+- a folder or link on the path as it was given (`--home`, `TASKVILLE_HOME` or the profile) fails
+  the same test, or is a link that such an account may point elsewhere (write to it). A link there
+  that only this account, the system and administrators may replace is used;
+- the folder that holds the Taskville folder lets another account add folders: once the Taskville
+  folder was moved away, that account could make it anew, and installed hooks run what lies there.
+  Further up, adding is fine. A folder directly below the drive is refused where the drive lets
+  everybody add, as `C:\` does. Each of these three messages names the folder or link and says to
+  use a folder in your own user profile (a profile that was moved to another drive may itself be
+  refused);
+- the folder is a file;
+- the folder or something in it is a link, or a link above it leads nowhere. A link above the
+  folder is followed first: the real folder is checked and used;
+- the folder, or what a link above it leads to, is on a network share or a mapped drive, or on a
+  drive that keeps no access lists (FAT, exFAT);
+- PowerShell is missing, blocked, slower than 30 s or answers in part.
+
+Where the list is what fails, the message says to uninstall the hooks and then move the folder
+away, and Taskville makes a new one. It names no command: one that resets a list gives the
+folder's parent's rights to the tokens.
+A file copied back into the new folder takes the new folder's list, while a moved one keeps its old
+one and is refused. Do not copy the old tokens back: somebody may have read them.
+
+The `watch` commands fail with the same sentence and exit 5. `watch off` ends the sharing first: it
+removes the lock, then checks. Where only what is in the folder fails, it prints "Sharing is off."
+and the sentence, and exits 0. Four cases exit 5 and never say "off":
+
+- the way to the folder cannot be trusted or checked (the rules above for folders and links on the
+  way, the drive, and PowerShell): the lock that was removed may not be the publisher's, and the
+  message says that Taskville cannot confirm that sharing stopped;
+- the way ends in a link to nothing: the same message, and nothing is touched, because what was
+  behind it may be in use elsewhere;
+- the folder is on a network share or a mapped drive, by its name or through a link on the way,
+  or is itself a link, or its drives cannot be told: nothing there is looked at, read or removed,
+  and the message says it cannot confirm that sharing stopped;
+- the lock cannot be removed (a process is named only where the folder passes the check).
+
+A running `watch on` holds the folder it started in, and ends within about a second when the path as
+it was given no longer leads there, or now leads to a share or a network drive, or is itself a link,
+also one back to the same folder, or where that cannot be told. Where the way to that folder itself
+has, or the folder's place is taken by a link, it ends without reading or removing anything in it.
+Where the folder moved while the question was open, nothing is shared and nothing is written. Each
+drive's kind is asked once in a run.
+
+Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
+it). Backup Operators can read past any access list.
+
+`start` opens the pairing link by starting the program chosen for `http` (read from the registry)
+on the redirect page in the folder, so its arguments hold the page's path and never the code, and
+whatever opens `.html` files plays no part. Where there is no such program to start, it says so and
+prints the link.
 
 Folders follow the rules of Windows wherever two are compared (which project a session belongs
 to, `init`, `doctor`, `import`):
