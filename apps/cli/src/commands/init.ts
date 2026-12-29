@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import { slugify } from "@taskville/engine/src/config/config.ts";
 import { sameFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { CreateProjectResponse, ProjectsResponse } from "@taskville/protocol";
@@ -73,6 +73,14 @@ export async function init(io: Io, args: string[]): Promise<number> {
     throw new CliError(
       EXIT.failure,
       "This folder is not inside a Git repository; run taskville init from your project folder.",
+    );
+  }
+  // A repository's own config can name any folder as its top (`core.worktree`).
+  const below = relative(realpathSync.native(top), realpathSync.native(io.cwd));
+  if (isAbsolute(below) || below.split(sep)[0] === "..") {
+    throw new CliError(
+      EXIT.failure,
+      `Git says that this repository's folder is ${top}, which does not hold this folder (see core.worktree in .git/config), so nothing was written.`,
     );
   }
   const name = typeof values.name === "string" && values.name !== "" ? values.name : basename(top);

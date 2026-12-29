@@ -228,13 +228,13 @@ not as they were by then, the command writes no hooks, and the app shows the cha
 
 | | |
 | --- | --- |
-| Node | the command runs under this computer's Node, as from a terminal: `install` writes the path of the Node that runs it into the hooks, and Electron's own would start the app where a hook wants its program. `pnpm desktop` names the Node it runs under (`TASKVILLE_NODE`); else `node` on `PATH`. Only whole paths of `PATH` are searched, for `node` and for `git`: the picked folder may hold files of those names |
-| Only for the home's engine | the command sends the home's token there. Before it is run, and again before its yes, the city in front is of the home's store and the engine there proves itself. For an engine known by its link: one sentence that its projects are connected where it runs |
-| A no | the No button, closing the window, quitting, another folder: the run is ended while it waits, or its input ends. A run that has its yes is left to finish, also by a quit |
-| Time | a run that gives nothing for 30 s is ended and said to have taken too long |
+| Node | the command runs under this computer's Node, as from a terminal: `install` writes the path of the Node that runs it into the hooks, and Electron's own would start the app where a hook wants its program. `pnpm desktop` names the Node it runs under (`TASKVILLE_NODE`); else `node` on `PATH`. Only whole paths of `PATH` that do not lie in the picked folder are searched, for `node` and for `git`: that folder may hold files of those names. With none left, nothing is started, and the window says so |
+| Only for the home's engine | the command sends the home's token there. Before it is run, and again before its yes, the city in front is of the home's store and the engine there has proved itself since its record last named another start. For an engine known by its link: one sentence that its projects are connected where it runs |
+| A no | the No button, closing the window, quitting, another folder: the run is ended while it waits, or its input ends. A window closed while the engine is still asked starts nothing. A run that has its yes is left to finish, also by a quit |
+| Time | a preview that gives nothing for 30 s is ended and said to have taken too long. After a yes the app never ends the run, and quitting waits for its end |
 | What fails | one sentence with what to do. No pairing link is in it, and nothing of a settings file that cannot be read |
-| What is shown | controls, direction marks and characters of no width appear as `[U+202E]` and the like |
-| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own |
+| What is shown | controls, direction marks and characters of no width appear as `[U+202E]` and the like. U+FE0F after a sign that can be a picture stays |
+| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts |
 
 Only Claude Code's hooks are offered, as `init` does. Codex's are installed with `taskville install
 codex --scope project`.

@@ -1,6 +1,13 @@
 // What the window that connects a project says of what `taskville init` printed (M13.05).
+import { win32 } from "node:path";
 import { describe, expect, it } from "vitest";
-import { changedMeanwhile, hasOwnProject, visible, whyNot } from "../src/rules/connect.ts";
+import {
+  changedMeanwhile,
+  hasOwnProject,
+  searchedEnv,
+  visible,
+  whyNot,
+} from "../src/rules/connect.ts";
 
 describe("what is shown", () => {
   it("keeps lines and tabs as they are, a Windows line end too", () => {
@@ -17,6 +24,19 @@ describe("what is shown", () => {
     ["a mark above the first 65,536", "a\u{e0041}b", "a[U+E0041]b"],
   ])("shows %s as a mark", (_what, text, shown) => {
     expect(visible(text)).toBe(shown);
+  });
+
+  // Characters of no width that are no controls.
+  it.each(["034F", "115F", "17B4", "3164", "FE00", "FE0F", "FFA0", "E0100"])(
+    "shows U+%s, which takes no room, as a mark",
+    (number) => {
+      const mark = String.fromCodePoint(Number.parseInt(number, 16));
+      expect(visible(`a${mark}b`)).toBe(`a[U+${number}]b`);
+    },
+  );
+
+  it("keeps what draws the sign before it as a picture", () => {
+    expect(visible("\u26a0\ufe0f \u2714\ufe0f")).toBe("\u26a0\ufe0f \u2714\ufe0f");
   });
 });
 
@@ -112,5 +132,31 @@ describe("a home with a project of its own", () => {
   it("is taken to be one where the list says nothing", () => {
     expect(hasOwnProject("")).toBe(true);
     expect(hasOwnProject("{}")).toBe(true);
+  });
+});
+
+// Programs are started by name in the picked folder, whose files are not the person's own.
+describe("where programs are looked for", () => {
+  const env = (PATH: string) => ({ HOME: "/h", PATH });
+
+  it.each([
+    ["whole paths outside the folder", "/usr/bin:/opt/tools", "/usr/bin:/opt/tools"],
+    ["no relative path", ".:bin:../x::/usr/bin", "/usr/bin"],
+    ["nothing where only relative ones are left", ".", ""],
+    ["nothing of an empty path", "", ""],
+    ["not the folder, nor anything in it", "/r/app:/r/app/bin:/r/app/..bin:/usr/bin", "/usr/bin"],
+    [
+      "what lies beside it or above it",
+      "/r/app-2:/r:/r/app/../tools",
+      "/r/app-2:/r:/r/app/../tools",
+    ],
+  ])("searches %s", (_what, path, left) => {
+    expect(searchedEnv(env(path), "/r/app")).toEqual(left === "" ? undefined : env(left));
+  });
+
+  // Windows calls the variable `Path`, and a copy of the environment is an ordinary object.
+  it("filters the variable however its name is spelled, and leaves no second one", () => {
+    const Path = "C:\\tools;.;c:\\r\\APP\\bin;C:\\r\\app-2";
+    expect(searchedEnv({ Path }, "C:\\R\\App", win32)).toEqual({ Path: "C:\\tools;C:\\r\\app-2" });
   });
 });

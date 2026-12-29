@@ -49,6 +49,7 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
   let run: Run | undefined;
   /** The question that waits for a yes. */
   let asked: { origin: string; folder: string } | undefined;
+  /** Every write that is on its way. */
   let writing: Promise<unknown> | undefined;
 
   /** A no to whatever waits. A run that has its yes is left to finish. */
@@ -60,9 +61,17 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
 
   const failed = (say: string, pick = true): View => ({ say, failed: true, pick, close: "Close" });
 
+  // After each wait, the window that asked is looked for again: nothing is started for one that
+  // closed meanwhile.
+
   /** Runs `init` in `folder` up to its question; `say` goes above what it printed. */
-  async function preview(folder: string, say: string): Promise<View | undefined> {
+  async function preview(
+    asking: BrowserWindow,
+    folder: string,
+    say: string,
+  ): Promise<View | undefined> {
     const origin = await engine();
+    if (window !== asking) return undefined;
     if (typeof origin !== "string") return failed(origin.why, false);
     drop();
     const args = ["init", "--ask-first", "--home", home, "--url", origin];
@@ -82,34 +91,36 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
   }
 
   async function pick(): Promise<View | undefined> {
-    if (window === undefined) return undefined;
-    const chosen = await dialog.showOpenDialog(window, {
+    const asking = window;
+    if (asking === undefined) return undefined;
+    const chosen = await dialog.showOpenDialog(asking, {
       title: "Choose a project's folder",
       properties: ["openDirectory"],
     });
     const folder = chosen.canceled ? undefined : chosen.filePaths[0];
-    return folder === undefined || window === undefined ? undefined : preview(folder, PREVIEW);
+    if (folder === undefined || window !== asking) return undefined;
+    return preview(asking, folder, PREVIEW);
   }
 
   async function yes(): Promise<View | undefined> {
+    const asking = window;
     const waiting = asked;
     const command = run;
-    if (waiting === undefined || command === undefined) return undefined;
+    if (asking === undefined || waiting === undefined || command === undefined) return undefined;
     asked = undefined;
     // Looked at again: the run sends the home's token to the address it began with.
     const origin = await engine();
-    if (run !== command) return undefined;
+    if (window !== asking || run !== command) return undefined;
     if (origin !== waiting.origin) {
       drop();
       return failed(typeof origin === "string" ? NOT_PROVEN : origin.why);
     }
     const done = command.yes();
-    writing = done;
+    writing = Promise.all([writing, done]);
     const step = await done;
-    if (writing === done) writing = undefined;
     if (run !== command) return undefined;
     drop();
-    if (changedMeanwhile(step.code, step.stderr)) return preview(waiting.folder, CHANGED);
+    if (changedMeanwhile(step.code, step.stderr)) return preview(asking, waiting.folder, CHANGED);
     if (step.code !== 0) return failed(whyNot(step.code, step.stderr));
     return { say: DONE, change: visible(step.text), pick: true, close: "Close" };
   }
@@ -152,7 +163,7 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
       );
     },
     drop,
-    /** A write that is on its way. */
+    /** Ends when every write has; undefined where there was none. */
     writing: (): Promise<unknown> | undefined => writing,
   };
 }

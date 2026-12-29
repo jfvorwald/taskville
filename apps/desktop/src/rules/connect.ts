@@ -1,8 +1,38 @@
 // What the window that connects a project says of what `taskville init` printed (M13.05). The
 // command writes; the app only shows what it said and answers its question.
+import nodePath from "node:path";
 import { UNSORTED_PROJECT_ID } from "@taskville/engine/src/config/config.ts";
 
-/** Longer than a run of the command takes. Past it, it is ended. */
+/**
+ * `env` with a `PATH` of whole paths that do not lie in `folder`, for programs started there by
+ * name: its files are not the person's own. Undefined where nothing is left, since an empty `PATH`
+ * searches the working folder.
+ */
+export function searchedEnv(
+  env: NodeJS.ProcessEnv,
+  folder: string,
+  paths: typeof nodePath = nodePath,
+): NodeJS.ProcessEnv | undefined {
+  // Windows calls it `Path`, and only `process.env` itself looks past the case of a name.
+  const names = Object.keys(env).filter((name) => name.toUpperCase() === "PATH");
+  const used = names.includes("PATH") ? "PATH" : (names[0] ?? "PATH");
+  const left = (env[used] ?? "")
+    .split(paths.delimiter)
+    .filter((entry) => {
+      const away = paths.relative(folder, entry);
+      return (
+        paths.isAbsolute(entry) && (paths.isAbsolute(away) || away.split(paths.sep)[0] === "..")
+      );
+    })
+    .join(paths.delimiter);
+  if (left === "") return undefined;
+  const one = { ...env };
+  for (const name of names) delete one[name];
+  one[used] = left;
+  return one;
+}
+
+/** Longer than a preview takes. Past it, its run is ended. A write has no limit. */
 export const RUN_LIMIT_MS = 30_000;
 
 export const START =
@@ -22,13 +52,13 @@ export const NOT_PROVEN =
 /**
  * `text` as it is read: what a terminal or the page would act on instead of showing (controls,
  * direction marks, what takes no room) is shown as its number, so that no name in it can make it
- * read as something else.
+ * read as something else. U+FE0F after a sign that can be a picture stays: it only draws it so.
  */
 export const visible = (text: string): string =>
   text
     .replace(/\r\n/g, "\n")
     .replace(
-      /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+      /(?![\n\t]|(?<=\p{Extended_Pictographic})\uFE0F)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{DI}]/gu,
       (mark) =>
         `[U+${(mark.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}]`,
     );

@@ -201,10 +201,11 @@ async function offerConnect(): Promise<void> {
     const command = runTaskville(home, list);
     const step = await command.first;
     command.end();
-    if (step.code === 0 && !quitting) {
+    // Remembered only when the window comes up: a later home with no project is still offered it.
+    if (step.code === 0 && !quitting && !hasOwnProject(step.text)) {
       settings.connectOffered = true;
       remember();
-      if (!hasOwnProject(step.text)) connect?.open();
+      connect?.open();
     }
   }
   offering = false;

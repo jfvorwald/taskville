@@ -3,14 +3,16 @@
 // path of the Node that runs it into the hooks, and the app's own would start the app where a hook
 // wants its program. `--piped` gives its text and its question as lines of JSON.
 import { spawn } from "node:child_process";
-import { delimiter, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { searchPathOnly } from "@taskville/engine/src/config/programs.ts";
-import { RUN_LIMIT_MS } from "../rules/connect.ts";
+import { RUN_LIMIT_MS, searchedEnv } from "../rules/connect.ts";
 
 const CLI = fileURLToPath(new URL("../../../cli/src/main.ts", import.meta.url));
 const NO_NODE =
   "taskville: Node was not found on this computer. Start the app with pnpm desktop, or run taskville init in the folder in a terminal.\n";
+
+const NO_PATH =
+  "taskville: Nothing was run: this app's PATH names no folder by its full path outside the chosen one, so fix PATH and start the app again.\n";
 
 /** What it printed up to its question or its end. Neither `ask` nor `code`: it took too long. */
 export interface Step {
@@ -33,10 +35,13 @@ export interface Run {
 
 export function runTaskville(cwd: string, args: string[]): Run {
   // Programs are started by name in a folder somebody picked, which may hold files of those names:
-  // only whole paths of `PATH` are searched, and on Windows not the folder itself.
+  // only whole paths of `PATH` outside it are searched, and on Windows not the folder itself.
   searchPathOnly();
-  const env = { ...process.env };
-  env.PATH = env.PATH?.split(delimiter).filter(isAbsolute).join(delimiter);
+  const env = searchedEnv(process.env, cwd);
+  if (env === undefined) {
+    const none = Promise.resolve({ text: "", stderr: NO_PATH, code: 1 });
+    return { first: none, yes: () => none, answered: false, end: () => {} };
+  }
   // pnpm's own note of the folder it was run from: the command takes it for its own in a checkout.
   delete env.INIT_CWD;
   const child = spawn(env.TASKVILLE_NODE ?? "node", [CLI, "--piped", ...args], {
@@ -63,6 +68,8 @@ export function runTaskville(cwd: string, args: string[]): Run {
     new Promise<Step>((done) => {
       take = done;
       if (code !== undefined) return give({ code });
+      // A run that has its yes is writing: the app never cuts it off.
+      if (answered) return;
       limit = setTimeout(() => {
         give({});
         end();
@@ -92,8 +99,8 @@ export function runTaskville(cwd: string, args: string[]): Run {
   return {
     first: step(),
     yes() {
-      const next = step();
       answered = true;
+      const next = step();
       child.stdin.end("yes\n");
       return next;
     },
