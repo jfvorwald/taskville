@@ -32,7 +32,8 @@ and says why, where the home is not a folder of this account or is a link, and w
 `engine.json` that another account could have written (the home writable by others; the file not a
 plain file of this account, writable by others or a link). The same where the home or the record
 cannot be looked at (a folder on the way may not be searched): only what is not there is no
-record. `taskville start` says the same and exits 1. A home of this account that others can write and that holds no `engine.json` is used: the
+record; a record that is read and is not one (see cli.md) is as none. `taskville start` says the
+same and exits 1. A home of this account that others can write and that holds no `engine.json` is used: the
 engine's start tightens it to 0700. A record that others can merely read is believed. On Windows
 the owner is not checked here (M13.02).
 
@@ -102,8 +103,10 @@ address that this home's record names goes to the home's store, and only to an e
 itself; one to any other address goes to the link store, whatever held that address before. After
 every load from the link store, of a saved link as of a pasted one and whatever the page says, the
 home is looked at again: where it records the address by then, or is refused, the link is dropped
-and the app chooses an engine again. A choice that requests ask for while the app is busy with
-something else waits its turn. The
+and the app chooses an engine again. An address that a request of the link store was turned away
+from stays turned away, also if the record goes again, until the link and what the store keeps of
+it are removed. A choice that requests ask for while the app is busy with something else waits its
+turn. A home whose live engine is from before proofs takes no link at all. The
 app removes what the link store keeps of an address, and the link saved for it, when it sees the
 home record that address (when it next chooses an engine, or at the next request of a page shown
 from there, which then gives way to one that comes through the record) and before it pairs with an

@@ -1011,6 +1011,25 @@ describe("an engine from before keys", () => {
   });
 });
 
+describe("a home whose engine is from before keys", () => {
+  // Its person has to restart it: a link to some other engine is no way round that.
+  it("takes no link to another address, and sends that address nothing", async () => {
+    const home = folder("home");
+    const old = await impostor();
+    const other = await impostor();
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    other.asked.length = 0;
+    writeRecord(home, old.origin, { proof: undefined });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/Restart the engine/);
+    expect(other.asked).toEqual([]);
+    await app.close();
+    await old.close();
+    await other.close();
+  });
+});
+
 describe("a link to an engine that the home records while it loads", () => {
   it("is not saved, and the page comes through the record", async () => {
     const home = folder("home");
@@ -1802,6 +1821,51 @@ describe("an address of a link that the home comes to record", () => {
       /^home-/.test((await app.storeOf()) ?? ""),
     );
     expect(other.asked).not.toContain("/after");
+    await app.close();
+    await other.close();
+  });
+
+  // The record is gone again before the app has chosen: the address was the home's all the same.
+  it("stays dropped where the record goes before the app has chosen", async () => {
+    const home = folder("home");
+    const profile = folder("profile");
+    const other = await impostor(
+      (request, response) => {
+        const refused = request.url === "/refused";
+        response.writeHead(refused ? 401 : 200, { "content-type": "text/html" });
+        response.end(refused ? "" : quiet);
+      },
+      0,
+      true,
+    );
+    const app = await startApp({ home, port: other.port, profile });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    const page = await app.city(other.origin);
+    await page.evaluate(() => localStorage.setItem("kept", "by the link"));
+    const asks = (path: string) =>
+      page.evaluate(
+        (to) =>
+          fetch(to).then(
+            () => "answered",
+            () => "not sent",
+          ),
+        path,
+      );
+    // The choice waits behind the look at this refusal.
+    await asks("/refused");
+    writeRecord(home, other.origin);
+    expect(await asks("/recorded")).toBe("not sent");
+    rmSync(join(home, "engine.json"));
+    expect(await asks("/later")).toBe("not sent");
+    await app.ownPage("ask");
+    expect(other.asked).not.toContain("/later");
+    expect(readFileSync(join(profile, "taskville-desktop.json"), "utf8")).not.toContain(
+      other.origin,
+    );
+    // And what the page had kept is gone with the link.
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    const again = await app.city(other.origin);
+    expect(await again.evaluate(() => localStorage.getItem("kept"))).toBeNull();
     await app.close();
     await other.close();
   });

@@ -70,6 +70,8 @@ let shown: BrowserWindow | undefined;
 /** The city that `shown` or a window on its way shows. */
 let origin = "";
 let own: OwnEngine | undefined;
+/** Addresses the link store was turned away from, until what it keeps of them is gone. */
+const turnedAway = new Set<string>();
 /** The kinds of step that requests have asked for and that have not begun. */
 const waiting = new Set<string>();
 let quitting = false;
@@ -198,6 +200,7 @@ async function dropLink(at: string | undefined): Promise<void> {
     remember();
   }
   await session.fromPartition(LINK_STORE).clearStorageData({ origin: at });
+  turnedAway.delete(at);
 }
 
 /**
@@ -205,7 +208,7 @@ async function dropLink(at: string | undefined): Promise<void> {
  * the home be refused. Then the link and what it left go, and an engine is chosen again.
  */
 async function takenByHome(at: string): Promise<boolean> {
-  if (record.leaves(at)) return false;
+  if (!turnedAway.has(at) && record.leaves(at)) return false;
   await dropLink(at);
   await decide();
   return true;
@@ -266,6 +269,7 @@ const decide = (again = 0): Promise<void> => orSay(() => choose(again));
 async function choose(again: number): Promise<void> {
   await stopOwn();
   await dropLink(recorded()?.origin);
+  for (const at of turnedAway) await dropLink(at);
   const choice = await chooseEngine({
     recorded: () => liveEngine(home),
     remembered: linkFor(settings, HOME_STORE),
@@ -303,6 +307,8 @@ async function useLink(given: string): Promise<string | undefined> {
   // A home that is refused, or whose engine gives no answer, takes no link at all.
   const found = await liveEngine(home);
   if (found !== undefined && "refused" in found) return found.refused;
+  // An engine from before keys is restarted first: a link to another one is no way round that.
+  if (found?.proven === false) return OLD_ENGINE;
   /** What is said where nothing was sent to the home's address. */
   const unsent = (running: string) => (record.live(link.origin) ? running : RECORD_NOT_LIVE);
   // An address the home records is the home's: its store, and only for an engine that proves itself.
@@ -372,14 +378,13 @@ function start(): void {
   };
   /** The link store may send to whatever the home does not record, in a home that is read. */
   const linkAllows = async (at: string) => {
-    if (record.leaves(at)) return true;
-    // Recorded or refused since its link: the home decides again what is shown.
-    // Asked again while the one before it was choosing: that one may have left the store by then.
-    if (shown?.webContents.session === linkStore) {
-      once("choose", async () => {
-        if (shown?.webContents.session === linkStore) await decide();
-      });
-    }
+    if (!turnedAway.has(at) && record.leaves(at)) return true;
+    // Recorded or refused since its link: the home's, also if the record goes again. The home
+    // decides what is shown, unless a choice has seen to the address by then.
+    turnedAway.add(at);
+    once("choose", async () => {
+      if (turnedAway.size > 0) await decide();
+    });
     return false;
   };
   lockCitySession(session.fromPartition(HOME_STORE), () => origin, record.allows, refused);
