@@ -51,6 +51,12 @@ engine (`start`, `serve`), in the `watch` commands, and where `install` reads `c
 it opens one; right before `start` and `serve` write the tokens it looks again. Other commands read
 the CLI token without it, as they read it without a mode check elsewhere.
 
+Before any command reads from the folder, the way to it is looked at, once. Every command turns
+away there, `install`, `uninstall` and `doctor` too, with nothing looked up past it: a folder on a
+network share or a mapped drive, by its name or through a link on the way; a folder that is itself
+a link; a link on the way that leads nowhere; and a way whose drives cannot be told. The `watch`
+commands then exit 5, the others 1.
+
 `start` and `serve` write nothing into a folder that fails, and exit 1 with "Taskville does not
 start: ..." when:
 
@@ -93,12 +99,14 @@ and the sentence, and exits 0. Four cases exit 5 and never say "off":
   message says that Taskville cannot confirm that sharing stopped;
 - the way ends in a link to nothing: the same message, and nothing is touched, because what was
   behind it may be in use elsewhere;
-- the folder is on a network share, by its name or through a link on the way: nothing there is
-  looked at, read or removed, and the message says it cannot confirm that sharing stopped;
+- the folder is on a network share or a mapped drive, by its name or through a link on the way,
+  or is itself a link, or its drives cannot be told: nothing there is looked at, read or removed,
+  and the message says it cannot confirm that sharing stopped;
 - the lock cannot be removed (a process is named only where the folder passes the check).
 
 A running `watch on` holds the folder it started in, and ends within about a second when the path as
-it was given no longer leads there.
+it was given no longer leads there, or now leads to a share or a network drive, or where that cannot
+be told. Each drive's kind is asked once in a run.
 
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.

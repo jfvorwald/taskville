@@ -15,13 +15,13 @@ import { loadOrCreateToken } from "../../src/auth/token-file.ts";
 import { loadConfig } from "../../src/config/config.ts";
 import { ensureHome, resolveHome } from "../../src/config/home.ts";
 import {
+  enterHome,
   openPrivateHome,
   presentHomeProblem,
   privateHomeProblem,
   type RunPowerShell,
-  shareProblem,
   untrustedWay,
-  usedHome,
+  wayProblem,
 } from "../../src/config/private-files.ts";
 
 // M13.02, decision #710 (D2): on Windows only this account, the system and administrators may
@@ -50,6 +50,8 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+/** What the door says of a way that leads off this computer. */
+const away = { problem: expect.stringContaining("is on a network drive") };
 const temp = () => {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "tv-private-"));
   dirs.push(dir);
@@ -505,27 +507,22 @@ describe.runIf(process.platform !== "win32")("a link above the home, on Windows"
     expect(asked).toEqual([]);
   });
 
-  it("that names a share: nothing beyond the link is looked up", () => {
+  it("that names a share is turned away, and nothing beyond the link is looked up", () => {
     const dir = temp();
     const link = join(dir, "link");
     symlinkSync("//nas/share", link);
-    const asked: Record<string, string>[] = [];
-    const run = answering(listing({}), asked);
     // The second is the same place: Windows takes `..` out of a path before it follows a link.
     for (const home of [join(link, "home"), `${dir}/missing/../link/home`]) {
       seen.looked.length = 0;
-      for (const check of [privateHomeProblem, openPrivateHome, presentHomeProblem, untrustedWay]) {
-        const problem = check(home, { platform: "win32", run });
-        expect(problem, `${check.name} ${home}`).toContain("is on a network drive");
-      }
-      expect(shareProblem(home, "win32"), home).toContain("is on a network drive");
-      expect(usedHome(home, "win32"), home).toBe(home);
+      expect(enterHome(home, { platform: "win32" }), home).toEqual(away);
+      expect(() => resolveHome({ flag: home, env: {}, platform: "win32" })).toThrow(
+        "is on a network drive",
+      );
       expect(
         seen.looked.filter((path) => path.startsWith(`${link}/`)),
         home,
       ).toEqual([]);
     }
-    expect(asked).toEqual([]);
   });
 
   it("whose target is gone is refused", () => {
@@ -730,13 +727,40 @@ describe("a home on a share", () => {
   it.each(["\\\\server\\share\\tv", "//server/share/tv", "\\\\?\\UNC\\server\\share\\tv"])(
     "is told by its text: %s",
     (home) => {
-      expect(shareProblem(home, "win32")).toContain("is on a network drive");
-      expect(shareProblem(home, "linux")).toBeUndefined();
+      expect(enterHome(home, { platform: "win32" })).toEqual(away);
+      expect(enterHome(home, { platform: "linux" })).toEqual({ home });
+      expect(() => ensureHome(home, "win32")).toThrow("is on a network drive");
     },
   );
 
   it("is not a folder of this computer", () => {
-    expect(shareProblem(temp(), "win32")).toBeUndefined();
+    const home = temp();
+    expect(enterHome(home, { platform: "win32" })).toEqual({ home });
+  });
+
+  it("is a mapped drive, which is told without looking anything up there", () => {
+    seen.looked.length = 0;
+    expect(wayProblem("Z:\\team\\tv", () => "Network")).toContain("is on a network drive");
+    for (const kind of [undefined, "NoRootDirectory", "Unknown"]) {
+      expect(
+        wayProblem("Z:\\team\\tv", () => kind),
+        kind,
+      ).toContain("cannot check which drives");
+    }
+    expect(seen.looked).toEqual([]);
+  });
+
+  it("is not the drive Windows runs from, which nothing is asked about", () => {
+    const root = process.env.SystemRoot;
+    process.env.SystemRoot = "C:\\Windows";
+    try {
+      expect(wayProblem("c:\\tv", () => "Network")).toBeUndefined();
+      // By its long name too.
+      expect(wayProblem("\\\\?\\C:\\tv", () => "Network")).toBeUndefined();
+    } finally {
+      if (root === undefined) delete process.env.SystemRoot;
+      else process.env.SystemRoot = root;
+    }
   });
 
   // Needs the right to make a symlink, which a build machine has.
@@ -748,8 +772,7 @@ describe("a home on a share", () => {
       symlinkSync("\\\\127.0.0.1\\tv-nowhere", link, "dir");
       for (const home of [join(link, "home"), `${link.replaceAll("\\", "/")}/home`]) {
         seen.looked.length = 0;
-        expect(shareProblem(home, "win32"), home).toContain("is on a network drive");
-        expect(privateHomeProblem(home), home).toContain("is on a network drive");
+        expect(enterHome(home), home).toEqual(away);
         const beyond = seen.looked.filter((path) => /[\\/]link[\\/]home/.test(path));
         expect(beyond, home).toEqual([]);
       }

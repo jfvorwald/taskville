@@ -7,11 +7,12 @@ import { lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  deadWayProblem,
   openPrivateHome,
   presentHomeProblem,
-  shareProblem,
+  type RunPowerShell,
+  runPowerShell,
   untrustedWay,
+  wayProblem,
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
@@ -93,6 +94,9 @@ export async function watch(io: WatchIo, args: string[]): Promise<number> {
 const fail = (message: string, code: number = EXIT.failure): never => {
   throw new CliError(code as typeof EXIT.failure, message);
 };
+
+/** A home the door turns away, as a `watch` command says it. */
+const turnedAway = (why: string) => new CliError(EXIT.auth, why);
 
 /** An engine's own text on the terminal, with nothing in it that acts on the terminal. */
 const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");
@@ -178,6 +182,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
     args,
     { relay: { type: "string" }, yes: { type: "boolean" } },
     ON,
+    { refused: turnedAway },
   );
   const typed = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
   // As it is shown, kept and sent to. What is refused is refused by the publisher, unrepeated.
@@ -385,13 +390,28 @@ function folderAt(path: string): string {
   }
 }
 
+/** Asks about each drive once: the way is looked along with every beat. */
+function askingOnce(run: RunPowerShell): RunPowerShell {
+  const said = new Map<string, string | undefined>();
+  return (script, env) => {
+    const drive = env.TASKVILLE_DRIVE ?? "";
+    if (!said.has(drive)) said.set(drive, run(script, env));
+    return said.get(drive);
+  };
+}
+
 /**
  * Publishes until Ctrl-C, `watch off`, a refused key, or the path as given leading elsewhere:
  * `watch off` follows that path, and would not find the lock.
  */
 async function share(io: WatchIo, home: string, given: string, relay: string): Promise<number> {
   const held = folderAt(home);
-  const moved = () => folderAt(given) !== held;
+  const drives = askingOnce(io.checkWindows ?? runPowerShell);
+  // The way first: past a link that now leads off this computer, or where that cannot be told,
+  // nothing is looked up, and sharing ends.
+  const away = () =>
+    (io.platform ?? process.platform) === "win32" && wayProblem(given, drives) !== undefined;
+  const moved = () => away() || folderAt(given) !== held;
   let publisher: Publisher | undefined;
   const run = randomUUID();
   /** Never the state of a `watch on` that came after this one. */
@@ -492,7 +512,7 @@ async function share(io: WatchIo, home: string, given: string, relay: string): P
  * absent, which would say "off" of a publisher that passed the check and is still sending.
  */
 function failedHome(io: Io, home: string): string | undefined {
-  return presentHomeProblem(home, { platform: io.platform });
+  return presentHomeProblem(home, { platform: io.platform, run: io.checkWindows });
 }
 
 /** For a path that cannot be trusted: the lock that was looked for may not be the publisher's. */
@@ -500,15 +520,11 @@ const UNCONFIRMED =
   "Taskville cannot confirm that sharing stopped: end `taskville watch on` with Ctrl-C where it runs.";
 
 async function off(io: Io, args: string[]): Promise<number> {
-  const { context } = parseCommand(io, args, {}, OFF);
+  // Turned away, nothing in the home is read or removed, and nothing is said to be off.
+  const { context } = parseCommand(io, args, {}, OFF, {
+    refused: (why) => turnedAway(`${UNCONFIRMED}\n${why}`),
+  });
   const { home } = context;
-  // Nothing on a share is read or removed: looking at it signs in to the server it names.
-  const away = shareProblem(home, io.platform);
-  if (away !== undefined) fail(`${UNCONFIRMED}\n${away}`, EXIT.auth);
-  // Where the way to the home leads nowhere, nothing here can be turned off, and nothing is said
-  // to be.
-  const dead = deadWayProblem(home, io.platform);
-  if (dead !== undefined) fail(`${UNCONFIRMED}\n${dead}`, EXIT.auth);
   // Ending comes first: the check of the home can take half a minute on Windows. What the one
   // that is stopped left is read before anything can take its place.
   const { holder, record } = asFound(home);
@@ -535,7 +551,7 @@ async function off(io: Io, args: string[]): Promise<number> {
     );
   }
   // Where another account could have put another folder at the path, that lock proves nothing.
-  const untrusted = untrustedWay(home, { platform: io.platform });
+  const untrusted = untrustedWay(home, { platform: io.platform, run: io.checkWindows });
   if (untrusted !== undefined) fail(`${UNCONFIRMED}\n${untrusted}`, EXIT.auth);
   // Without its lock nothing is shared, whatever else the home holds.
   const refusal = failedHome(io, home);
@@ -577,7 +593,7 @@ function taking({ answer, problems }: WatchRecord): string {
 }
 
 async function status(io: Io, args: string[]): Promise<number> {
-  const { context } = parseCommand(io, args, {}, STATUS);
+  const { context } = parseCommand(io, args, {}, STATUS, { refused: turnedAway });
   const { home } = context;
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
@@ -633,7 +649,7 @@ async function status(io: Io, args: string[]): Promise<number> {
 
 /** The home, before a lock goes into it: on Windows whoever makes it gives it its access list. */
 function openHome(io: Io, home: string): void {
-  const refusal = openPrivateHome(home, { platform: io.platform });
+  const refusal = openPrivateHome(home, { platform: io.platform, run: io.checkWindows });
   if (refusal !== undefined) fail(refusal, EXIT.auth);
 }
 
@@ -667,6 +683,7 @@ async function name(io: Io, args: string[]): Promise<number> {
     args,
     { project: { type: "string" }, sessions: { type: "boolean" }, name: { type: "string" } },
     NAME,
+    { refused: turnedAway },
   );
   const { home } = context;
   // Before the token is used or a name is read.

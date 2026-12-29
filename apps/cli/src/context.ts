@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { givenHome } from "@taskville/engine/src/config/home.ts";
-import { usedHome } from "@taskville/engine/src/config/private-files.ts";
+import { enterHome, type RunPowerShell } from "@taskville/engine/src/config/private-files.ts";
 import { DEFAULT_URL, EngineClient, readToken } from "./client.ts";
 import { CliError, EXIT } from "./errors.ts";
 
@@ -32,6 +32,8 @@ export interface Io {
   openUrl?: ((url: string) => Promise<void>) | undefined;
   /** The OS platform; absent is `process.platform`. macOS opens the http link, others a redirect page (M7.19). */
   platform?: string | undefined;
+  /** Runs the PowerShell that reads access lists on Windows; a test passes a stand-in (M13.03). */
+  checkWindows?: RunPowerShell | undefined;
   /** Schedules deleting the redirect page `start` opened after `delayMs` (M7.08); absent means a short internal timer. */
   scheduleCleanup?: ((cleanup: () => void, delayMs: number) => void) | undefined;
   /** True when the CLI runs from a source checkout, so the web client can be built (`start`). */
@@ -140,7 +142,6 @@ export interface Context {
 
 export type Values = Record<string, string | boolean | (string | boolean)[] | undefined>;
 
-/** Parses a command's own options plus the global ones; no positionals. Usage errors exit 1. */
 /** True for http://127.0.0.1:<port> or http://localhost:<port>, with no userinfo, path or query. */
 export function isLoopbackUrl(raw: string): boolean {
   try {
@@ -160,7 +161,25 @@ export function isLoopbackUrl(raw: string): boolean {
   }
 }
 
-export function parseCommand(io: Io, args: string[], options: Options, usage: string) {
+/**
+ * Parses a command's options and settles its home, which on Windows comes through the door
+ * (`private-files.ts`) before anything reads from it.
+ */
+export function parseCommand(
+  io: Io,
+  args: string[],
+  options: Options,
+  usage: string,
+  {
+    homedir,
+    refused = (why) => new CliError(EXIT.failure, why),
+  }: {
+    /** Where `~/.taskville` is, for a command that goes by `$HOME`. */
+    homedir?: string;
+    /** The error for a home the door turns away. */
+    refused?: (why: string) => CliError;
+  } = {},
+) {
   let values: Values;
   try {
     ({ values } = parseArgs({
@@ -172,8 +191,15 @@ export function parseCommand(io: Io, args: string[], options: Options, usage: st
   } catch (error) {
     throw new CliError(EXIT.failure, `${(error as Error).message}\nUsage: ${usage}`);
   }
-  const given = givenHome({ flag: values.home as string | undefined, env: io.env, cwd: io.cwd });
-  const home = usedHome(given, io.platform);
+  const given = givenHome({
+    flag: values.home as string | undefined,
+    env: io.env,
+    cwd: io.cwd,
+    ...(homedir === undefined ? {} : { homedir }),
+  });
+  const entered = enterHome(given, { platform: io.platform, run: io.checkWindows });
+  if ("problem" in entered) throw refused(entered.problem);
+  const { home } = entered;
   const explicit = (values.url as string | undefined) ?? io.env.TASKVILLE_URL;
   if (explicit !== undefined && !isLoopbackUrl(explicit)) {
     // The engine listens on loopback only; never send the CLI token anywhere else.
