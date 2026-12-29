@@ -1129,6 +1129,57 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(asides(home)).toEqual([]);
   });
 
+  it.each([
+    ["with the file that --keep wrote", true],
+    ["without it", false],
+  ])("has the task named where the record names another file, %s", async (_, there) => {
+    const { on, home, name } = await matched();
+    const kept = JSON.parse(readFileSync(on.record(home), "utf8"));
+    const file = join(home, "watch-task.xml");
+    const other = join(on.at.user.path, "other.xml");
+    writeFileSync(on.record(home), JSON.stringify({ ...kept, file: other }));
+    if (!there) rmSync(file);
+
+    const said = await off(on, home);
+
+    expect(said.code).toBe(1);
+    expect(said.out).toContain("Nothing of the system's was removed.");
+    const byHand = said.out.split("To remove it yourself:")[1] ?? "";
+    expect(byHand).toContain(`${SCHTASKS} /Delete /TN ${name} /F`);
+    expect(byHand.includes(file)).toBe(there);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(file)).toBe(there);
+
+    // With no such task there is nothing to name.
+    on.scheduler.tasks.clear();
+    rmSync(file, { force: true });
+    writeFileSync(on.record(home), JSON.stringify({ ...kept, file: other }));
+    expect((await off(on, home)).out).not.toContain("To remove it yourself:");
+  });
+
+  it("leaves the file too where the task is changed between the two looks at it", async () => {
+    const { on, home, name } = await matched();
+    const file = join(home, "watch-task.xml");
+    let looks = 0;
+
+    const said = await off(on, home, {
+      checkWindows: (script, env) => {
+        if (env.TASKVILLE_TASK === name && ++looks === 2) {
+          const task = on.scheduler.tasks.get(name) as Registered;
+          on.scheduler.tasks.set(name, { ...task, arguments: '"-e" "1"' });
+        }
+        return (on.check as NonNullable<WatchIo["checkWindows"]>)(script, env);
+      },
+    });
+
+    expect(looks).toBeGreaterThan(1);
+    expect(said.code).toBe(1);
+    expect(said.out).toContain(`/Delete /TN ${name} /F`);
+    expect(said.out).toContain(file);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(file)).toBe(true);
+  });
+
   it("has the task named, unread, where the lock cannot go and the home does not pass", async () => {
     const { on, home, name } = await matched();
     on.openFile(on.record(home));

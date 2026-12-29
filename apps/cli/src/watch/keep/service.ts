@@ -541,6 +541,8 @@ export async function takeAway(
     if (task !== "none") {
       // Only the task that was written is ended and removed.
       const ours = made && task !== undefined && isWritten(task, plan.task);
+      // One that was changed since it was last looked at is left, and the file it goes by with it.
+      if (made && task !== undefined && !ours) return [...byHand, ...removal(plan, true)];
       if (ours) for (const argv of plan.stop) await run(argv);
       if (!ours || readTask(plan.name, check) !== "none") {
         byHand.push(...plan.stop.map((argv) => shownCommand(plan, argv)));

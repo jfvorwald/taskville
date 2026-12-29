@@ -1305,18 +1305,16 @@ async function takeKept(
     if (kept === undefined) return EXIT.ok;
     // The yes is taken back; no file is touched that could not be told to be ours.
     const why = planFor(io, home, kept) as string;
-    const own = keptHere(io, home, undefined);
+    // On Windows a task may be there without its file.
+    const own = onWindows(io) ? unreadTask(io, home) : keptHere(io, home, undefined);
     const also =
       own === undefined
         ? ""
-        : ` A service under this home's own name is there too; see that it is yours, then remove it:\n  ${removal(
-            own.plan,
-            own.plan.task !== undefined,
-          )
-            .map(visible)
-            .join("\n  ")}`;
+        : own.plan.task !== undefined
+          ? leftTask(own, readsTask(io, own.plan))
+          : `A service under this home's own name is there too; see that it is yours, then remove it:\n  ${removal(own.plan).map(visible).join("\n  ")}`;
     io.stdout(
-      `It no longer comes back by itself. ${visible(why)} Nothing of the system's was removed.${also}\n`,
+      `It no longer comes back by itself. ${visible(why)} Nothing of the system's was removed.${also ? ` ${also}` : ""}\n`,
     );
     return EXIT.failure;
   }
