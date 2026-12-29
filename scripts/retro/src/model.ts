@@ -76,6 +76,10 @@ function pickPull(pulls: PullRecord[]): PullRecord | undefined {
   return [...pulls].sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0];
 }
 
+/** `lane:web-city` -> `web-city`: the lane of a ticket whose board was not read. */
+const laneLabel = (labels: readonly string[]): string | null =>
+  labels.find((label) => label.startsWith("lane:"))?.slice("lane:".length) ?? null;
+
 const FAILED = new Set(["failure", "timed_out"]);
 
 export function buildModel(snapshot: Snapshot, now: Date): RetroModel {
@@ -91,13 +95,13 @@ export function buildModel(snapshot: Snapshot, now: Date): RetroModel {
     const key = ticketKeyOf(issue.title);
     if (key === null) continue;
     const pull = pickPull(pullsByKey.get(key) ?? []);
-    const board = snapshot.board[String(issue.number)] ?? {};
+    const board = snapshot.board?.[String(issue.number)] ?? {};
     const size = SIZES.find((s) => s === board.size) ?? null;
     tickets.push({
       key,
       number: issue.number,
       title: issue.title,
-      lane: board.lane ?? null,
+      lane: board.lane ?? (snapshot.board === undefined ? laneLabel(issue.labels) : null),
       size,
       state:
         issue.state === "open" ? "open" : issue.stateReason === "not_planned" ? "dropped" : "done",
