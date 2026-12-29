@@ -22,7 +22,7 @@ The macOS part has not been run on a Mac yet. In WSL2, systemd has to be turned 
 
 The service runs while nobody watches. So no other account may be able to change Node, Taskville or the service's own folders. `--keep` refuses when another account can write to them. It prints the `chmod` command for the first one it finds. Run it and try again.
 
-Your own group does not count as another account when nobody else is in it. That is the normal case on Ubuntu, so a fresh checkout works as it is. A shared group, such as `staff` on a Mac, is refused.
+Your own group does not count as another account when nobody else is in it. That is the normal case on Ubuntu, so a fresh checkout works as it is. A shared group, such as `staff` on a Mac, is refused. So is a file or folder with an access list that may let another account write to it. `setfacl -b <path>` takes the list away.
 
 ## After a restart
 
@@ -43,7 +43,7 @@ taskville watch off
 
 `off` removes a service file only when it is exactly what `--keep` wrote for this home. It leaves any other file, and prints the commands that remove it. This happens when you changed the file, or moved or deleted the Taskville home.
 
-To share with another relay, run `taskville watch off` first.
+`--keep` works only where nothing is kept yet. To keep it again, for another relay or after a change, run `taskville watch off` first. If a service file is left over, `--keep` refuses and prints the commands that remove it.
 
 ## When it will not come back
 
@@ -51,6 +51,6 @@ To share with another relay, run `taskville watch off` first.
 
 An update can leave the old Node or Taskville in place. Sharing then comes back with the old one, and `status` says so.
 
-A refused key ends it for good. Make a new key at the relay, remove the old `watch-key` file from your Taskville home and turn it on again.
+A refused key ends it for good. Run `taskville watch off`. Make a new key at the relay, remove the old `watch-key` file from your Taskville home and turn it on again with `--keep`.
 
 On Linux, `journalctl --user -u <name of the service>` shows what the service said.
