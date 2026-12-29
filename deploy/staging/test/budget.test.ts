@@ -16,6 +16,9 @@ const SCRUB_MULTIPLE = 30;
 
 const FIRST_SAMPLES = 3;
 
+/** Windows counts CPU time in steps of 15.6 ms: a request that costs nothing can show one. */
+const STEP_MS = process.platform === "win32" ? 16 : 0;
+
 type Instance = { staging: Staging; session: string };
 
 /** A fresh module graph: the demo is built at module load (not request time), outside the timings. */
@@ -76,8 +79,8 @@ describe("request path cost", () => {
     const baseline = Math.max(median(baselines), 0.05);
     const scrubs = samples.map(median);
     const worst = Math.max(...scrubs);
-    const firstBound = Math.max(FIRST_FLOOR_MS, FIRST_MULTIPLE * baseline);
-    const scrubBound = Math.max(SCRUB_FLOOR_MS, SCRUB_MULTIPLE * baseline);
+    const firstBound = Math.max(FIRST_FLOOR_MS, FIRST_MULTIPLE * baseline) + STEP_MS;
+    const scrubBound = Math.max(SCRUB_FLOOR_MS, SCRUB_MULTIPLE * baseline) + STEP_MS;
     console.info(
       `budget (cpu): baseline ${baseline.toFixed(2)} ms; first snapshot ${firstMs.toFixed(1)} ms (bound ${firstBound.toFixed(1)}); scrubs ${scrubs.map((m) => m.toFixed(1)).join(", ")} ms (bound ${scrubBound.toFixed(1)}); events ${head}`,
     );

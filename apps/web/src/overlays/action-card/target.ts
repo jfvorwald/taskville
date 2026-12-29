@@ -18,6 +18,9 @@ export interface RequestLike {
   answerable: boolean;
   state: string;
   heuristic?: boolean | undefined;
+  restartedAt?: string | undefined;
+  holdEndedAt?: string | undefined;
+  resolvedAt?: string | undefined;
   agentId?: string | undefined;
   openedAt?: string | undefined;
   /** Observations of this request that the engine folded into it. */
@@ -45,7 +48,24 @@ export interface CardTarget {
   stale?: boolean;
   /** True when the source guessed which agent the request belongs to. */
   heuristic?: boolean;
+  /** Kept over a restart of the engine: nothing says whether it still waits (M11.58). */
+  restarted?: true;
+  /** The bridge held it, and no longer does. */
+  holdEnded?: true;
+  /** Ended by inference after a restart: how it was answered is not known (M11.58). */
+  answerUnknown?: true;
 }
+
+/** What a restart of the engine, or the end of a hold, has made of a request. */
+export const waitFlags = (request: RequestLike | undefined) => ({
+  ...(request?.restartedAt === undefined ? {} : { restarted: true as const }),
+  ...(request?.holdEndedAt === undefined ? {} : { holdEnded: true as const }),
+  ...(request?.restartedAt !== undefined &&
+  request.state === "answered_elsewhere" &&
+  request.resolvedAt === undefined
+    ? { answerUnknown: true as const }
+    : {}),
+});
 
 /** The one request a live card may look up, open or answer. */
 export interface LiveTarget {
@@ -142,6 +162,7 @@ function closedTarget(
     requestState: request.state,
     stale: true,
     ...(request.heuristic === true ? { heuristic: true } : {}),
+    ...waitFlags(request),
   };
 }
 
@@ -204,6 +225,7 @@ export function cardTarget(args: {
     answerable: request?.answerable === true,
     requestState: request?.state ?? "open",
     ...(request?.heuristic === true || record.heuristic ? { heuristic: true } : {}),
+    ...waitFlags(request),
   };
 }
 
@@ -269,8 +291,10 @@ export function useCardTarget(
     const facts = Object.entries(found).filter(
       ([, value]) => value !== undefined && !Number.isNaN(value),
     );
+    // Said by the record as it is now: an outcome recorded since makes it known again.
+    const { answerUnknown: _was, ...before } = held;
     return guessedNow(
-      { ...held, ...(Object.fromEntries(facts) as Partial<CardTarget>) },
+      { ...before, ...(Object.fromEntries(facts) as Partial<CardTarget>) },
       requests ?? {},
     );
   }

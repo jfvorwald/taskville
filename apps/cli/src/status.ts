@@ -112,24 +112,40 @@ export function reasonText(reason: StoredReason | undefined): string {
   return `${reason.text}${markers}`;
 }
 
+const keptOverRestart = (record: Attention, state: ProjectState): boolean =>
+  record.level === "needs_you" && state.requests[record.requestId ?? ""]?.restartedAt !== undefined;
+
 function attentionText(record: Attention, state: ProjectState): string {
   const reason = reasonText(record.reason);
   if (record.level === "waiting") return "waiting";
   if (record.level === "needs_you") {
     const request = record.requestId === undefined ? undefined : state.requests[record.requestId];
     const what = [record.kind, request?.toolName].filter(Boolean).join(" ");
-    const label = record.heuristic ? "needs you (heuristic)" : "needs you";
+    // Kept over a restart of the engine, nothing says whether it still waits (M11.58).
+    const label = keptOverRestart(record, state)
+      ? "possibly needs you"
+      : record.heuristic
+        ? "needs you (heuristic)"
+        : "needs you";
     return `${label}: ${what}${reason === "" ? "" : ` - ${reason}`}`;
   }
   if (record.heuristic) return `trouble (heuristic): ${reason === "" ? record.kind : reason}`;
   return `trouble: ${record.kind}${reason === "" ? "" : ` - ${reason}`}`;
 }
 
-function highest(records: Attention[], agentId: string): Attention | undefined {
+/** The most urgent, then the oldest; of two needs, a certain one before a kept one. */
+function highest(
+  state: ProjectState,
+  records: Attention[],
+  agentId: string,
+): Attention | undefined {
   return records
     .filter((r) => r.agentId === agentId)
     .sort(
-      (a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || compareTimestamps(a.since, b.since),
+      (a, b) =>
+        LEVEL_RANK[a.level] - LEVEL_RANK[b.level] ||
+        Number(keptOverRestart(a, state)) - Number(keptOverRestart(b, state)) ||
+        compareTimestamps(a.since, b.since),
     )[0];
 }
 
@@ -147,7 +163,7 @@ function line(agent: Agent, state: ProjectState, attention: Attention[]): string
   if (agent.heuristic !== undefined) {
     parts.push(`maybe ${agent.heuristic.displayName} (${agent.heuristic.kind}, heuristic)`);
   }
-  const record = highest(attention, agent.id);
+  const record = highest(state, attention, agent.id);
   if (record !== undefined) parts.push(attentionText(record, state));
   return parts.join(" · ");
 }

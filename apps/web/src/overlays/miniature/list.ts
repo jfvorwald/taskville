@@ -1,4 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from "react";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import { type LabelStore, movementLabels } from "../../city/movement/labels.ts";
 import type { Surface, ViewerContext } from "../../data/capabilities.ts";
 import { UNTIMED } from "../../data/citySource.ts";
@@ -6,6 +7,7 @@ import type { DataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
+import { shownRequest } from "../action-card/shown.ts";
 import { named } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { type Card, createCardModel } from "./model.ts";
@@ -91,3 +93,10 @@ export const waited = (card: Card, at: number): string | undefined =>
   card.request === undefined || (card.request.openedAt === UNTIMED && card.request.timed !== true)
     ? undefined
     : formatWaiting(knownUntil(card.request.knownAt, at) - Date.parse(card.request.openedAt));
+
+/** The request whose card is marked: the panel's own, and until there is one, the one asked for. */
+export function useMarked(selectedId: string | null): string | undefined {
+  const asked = useSyncExternalStore(selectionStore.subscribe, selectionStore.getRequest);
+  const shown = useSyncExternalStore(shownRequest.subscribe, shownRequest.get);
+  return shown !== null && shown.selectedId === selectedId ? shown.requestId : asked;
+}

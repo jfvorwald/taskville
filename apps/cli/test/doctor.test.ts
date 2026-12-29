@@ -359,7 +359,7 @@ describe("taskville doctor output shape", () => {
     const engineAt = rows.findIndex((l) => l.startsWith("fail engine:"));
     expect(engineAt).toBeGreaterThanOrEqual(0);
     expect(rows[engineAt]).not.toContain("fix:");
-    expect(rows[engineAt + 1]).toBe("      fix: taskville start");
+    expect(rows[engineAt + 1]).toBe("      fix: taskville start with the same --home");
     if (!WINDOWS) {
       const curlAt = rows.findIndex((l) => l.startsWith("fail curl:"));
       expect(rows[curlAt]).not.toContain("fix:");

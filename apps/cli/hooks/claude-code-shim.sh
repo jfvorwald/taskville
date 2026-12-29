@@ -398,7 +398,16 @@ if [ ! -e "$home" ] && [ ! -h "$home" ]; then mkdir -p "$home" 2>/dev/null; fi
 if [ -h "$home" ] || [ ! -d "$home" ]; then bail; fi
 private_dir "$home" || bail
 spool=$home/spool
-if [ ! -e "$spool" ] && [ ! -h "$spool" ]; then mkdir "$spool" 2>/dev/null; fi
+if [ ! -e "$spool" ] && [ ! -h "$spool" ]; then
+  # A Mac hands the access list of a folder down to what is made in it, whatever
+  # the mode says, so a new home can let another account read. Nothing goes into
+  # one that lets anybody in, whichever hook made it. The engine says what to run.
+  if [ -d /System/Library ]; then
+    list=$(LC_ALL=C /bin/ls -lde "$home" 2>/dev/null) || bail
+    case $list in *': '*' allow '*) bail ;; esac
+  fi
+  mkdir "$spool" 2>/dev/null
+fi
 if [ -h "$spool" ] || [ ! -d "$spool" ] || [ ! -w "$spool" ]; then bail; fi
 private_dir "$spool" || bail
 

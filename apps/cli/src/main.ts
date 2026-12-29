@@ -12,8 +12,8 @@ import { doctor } from "./commands/doctor.ts";
 import { events } from "./commands/events.ts";
 import { importCommand } from "./commands/import.ts";
 import { init } from "./commands/init.ts";
-import { install, uninstall } from "./commands/install.ts";
-import { installCodex, uninstallCodex } from "./commands/install-codex.ts";
+import { INSTALL_USAGE, install, UNINSTALL_USAGE, uninstall } from "./commands/install.ts";
+import * as codex from "./commands/install-codex.ts";
 import { project } from "./commands/projects.ts";
 import { requests } from "./commands/requests.ts";
 import { serve } from "./commands/serve.ts";
@@ -87,6 +87,38 @@ Commands:
 Global options: --home <dir>, --url <base>, --json
 `;
 
+/** What the system starts, and nobody has to type: told to who asks for it by name. */
+const STARTED = `  watch run [--home <dir>]                    What \`watch on --keep\` has the system start: shares what is kept`;
+
+/** The two tools take options of their own, which the one line of USAGE for both leaves out. */
+const TOOLS = [INSTALL_USAGE, UNINSTALL_USAGE, codex.INSTALL_USAGE, codex.UNINSTALL_USAGE].map(
+  (usage) => usage.replace("taskville", " "),
+);
+
+const isHelp = (arg: string | undefined): boolean => arg === "--help" || arg === "-h";
+
+/**
+ * The lines of USAGE about `name`: those about its subcommand `sub` where it has lines of its own,
+ * and all of them otherwise.
+ */
+function commandUsage(name: string, sub: string | undefined): string {
+  const [head, commands = "", globals] = USAGE.split(/\n\n(?:Commands:\n)?/);
+  const isOwn = (block: string) => block.startsWith(`  ${name} `);
+  const own = commands.split(/\n(?= {2}\S)/).filter(isOwn);
+  // A block's first line names what it is about, as in `watch off | watch status`.
+  const about = new RegExp(`(?:^ {2}|\\| )${name} \\[?([a-z][a-z|-]*)`, "g");
+  const named = [...own, STARTED]
+    .filter(isOwn)
+    .filter((block) =>
+      [...(block.split("\n")[0] as string).matchAll(about)].some((found) =>
+        (found[1] as string).split("|").includes(sub ?? ""),
+      ),
+    );
+  const tool = TOOLS.filter((line) => line.startsWith(`  ${name} ${sub} `));
+  const shown = [tool, named, own].find((blocks) => blocks.length > 0) ?? [];
+  return `${head}\n\n${shown.join("\n")}\n\n${globals}`;
+}
+
 const COMMANDS: Record<string, (io: Io, args: string[]) => Promise<number>> = {
   start,
   serve,
@@ -98,8 +130,9 @@ const COMMANDS: Record<string, (io: Io, args: string[]) => Promise<number>> = {
   unpair,
   watch,
   demo,
-  install: (io, args) => (args[0] === "codex" ? installCodex(io, args) : install(io, args)),
-  uninstall: (io, args) => (args[0] === "codex" ? uninstallCodex(io, args) : uninstall(io, args)),
+  install: (io, args) => (args[0] === "codex" ? codex.installCodex(io, args) : install(io, args)),
+  uninstall: (io, args) =>
+    args[0] === "codex" ? codex.uninstallCodex(io, args) : uninstall(io, args),
   init,
   doctor,
 };
@@ -153,10 +186,17 @@ async function runCommand(argv: string[], io: WatchIo): Promise<number> {
   const args = [...rest.slice(0, insertAt), ...leading, ...rest.slice(insertAt)];
   const command = name === undefined ? undefined : COMMANDS[name];
   if (command === undefined || !Object.hasOwn(COMMANDS, name ?? "")) {
-    io.stderr(
-      name === undefined || name === "--help" ? USAGE : `Unknown command "${name}"\n${USAGE}`,
-    );
-    return name === "--help" ? EXIT.ok : EXIT.failure;
+    if (isHelp(name)) {
+      io.stdout(USAGE);
+      return EXIT.ok;
+    }
+    io.stderr(name === undefined ? USAGE : `Unknown command "${name}"\n${USAGE}`);
+    return EXIT.failure;
+  }
+  // Asked for help, a command does nothing: nothing is read, asked or started.
+  if (rest.some(isHelp)) {
+    io.stdout(commandUsage(name as string, rest[0]));
+    return EXIT.ok;
   }
   try {
     return await command(io, args);

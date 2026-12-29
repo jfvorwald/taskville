@@ -165,6 +165,20 @@ describe("the relay a key was given for", () => {
     expect(readRigKey(home.path, at("https://relay.example:443"))).toBe(key);
   });
 
+  // The list may have been given while the key was asked for (M13.15). A Mac's rule, on paths that a
+  // Mac can have.
+  it.skipIf(process.platform === "win32").each([
+    ["lets another account read", " 0: user:nobody allow list,search,file_inherit\n", "into it"],
+    ["cannot be read", undefined, "cannot be read"],
+  ])("is not stored in a home whose access list %s, on a Mac", (_, entries, said) => {
+    const acl = (path: string) =>
+      entries && `drwx------+ 2 me staff 64 Dec 29 10:00 ${path}\n${entries}`;
+    const why = refusal(() => storeRigKey(home.path, rigKey(), NEAR, { acl }));
+    expect(why).toContain(said);
+    expect(why).toContain(`chmod -N ${home.path}`);
+    expect(readdirSync(home.path)).toEqual([]);
+  });
+
   it("is replaced, with its key, only where that is asked for", () => {
     const [first, second] = [rigKey(), rigKey()];
     storeRigKey(home.path, first, at("http://[::1]:4790"));

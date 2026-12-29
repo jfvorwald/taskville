@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
@@ -6,6 +7,8 @@ import { initialState } from "../../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
+import { drawer } from "../agent-list/drawer.ts";
+import { stopWriting } from "../header/keys.ts";
 import { OverlayRoot } from "../index.tsx";
 
 // M4.07, lesson L-127 (a prop default that falls back hides missing wiring): the card works with
@@ -157,5 +160,68 @@ describe("OverlayRoot wiring: action card", () => {
     await vi.waitFor(() => expect(card()).not.toBeNull());
     selectionStore.select(null);
     await vi.waitFor(() => expect(card()).toBeNull());
+  });
+});
+
+// M11.59 (#790): the card does not move from under a note.
+describe("OverlayRoot wiring: a note being written", () => {
+  const field = () =>
+    document.querySelector<HTMLTextAreaElement>('[data-testid="action-card"] textarea');
+
+  afterEach(() => {
+    stopWriting();
+    drawer.set(false);
+  });
+
+  async function writing() {
+    await mountSeeded();
+    selectionStore.select("a1");
+    await vi.waitFor(() => expect(field()).not.toBeNull());
+    // The app's store keeps a note over a reset, from one test to the next too.
+    await userEvent.clear(field() as HTMLTextAreaElement);
+    await userEvent.click(field() as HTMLTextAreaElement);
+    await userEvent.keyboard("wait");
+  }
+
+  /** The first request ends and the same agent asks again. */
+  function nextRequest() {
+    const { state, attention } = dataStore.getState();
+    const first = state?.requests["req-1"] as object;
+    dataStore.setState({
+      attention: attention.map((record) => ({ ...record, requestId: "req-2" })),
+      state: {
+        ...(state as NonNullable<typeof state>),
+        requests: {
+          "req-1": { ...first, state: "answered_elsewhere" },
+          "req-2": { ...first, id: "req-2" },
+        } as never,
+      },
+    });
+  }
+
+  it("stays on its request while the next one arrives, which gets no note of it", async () => {
+    await writing();
+    nextRequest();
+    await vi.waitFor(() => expect(card()?.textContent).toContain("Your note was not sent."));
+    expect(field()?.value).toBe("wait");
+    selectionStore.select("a1", "req-2");
+    await vi.waitFor(() => expect(card()?.getAttribute("data-state")).toBe("open"));
+    await vi.waitFor(() => expect(field()?.value ?? "").toBe(""));
+    expect(card()?.textContent).not.toContain("not sent.");
+  });
+
+  it("stays up when its agent is let go without the viewer doing it", async () => {
+    await writing();
+    selectionStore.select(null);
+    await new Promise((done) => setTimeout(done, 100));
+    expect(field()?.value).toBe("wait");
+    await userEvent.keyboard("l");
+    expect(drawer.getSnapshot()).toBe(false);
+    // The viewer's own way out still closes it, and gives the keys back.
+    await userEvent.click(document.body);
+    selectionStore.select(null);
+    await vi.waitFor(() => expect(card()).toBeNull());
+    await userEvent.keyboard("l");
+    await vi.waitFor(() => expect(drawer.getSnapshot()).toBe(true));
   });
 });

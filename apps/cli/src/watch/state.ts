@@ -6,7 +6,7 @@
 //
 // Removing the lock therefore turns sharing off (`watch off`). The state's freshness is its
 // modification time, so that a process number that another program got after a `kill -9` keeps
-// nothing on.
+// nothing on. That time goes by this computer's clock, which can be set back or forward.
 
 import {
   closeSync,
@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { relayAddress } from "./address.ts";
@@ -29,6 +30,9 @@ export const WATCH_LOCK_FILE = "watch.lock";
 export const WATCH_STATE_FILE = "watch-state.json";
 /** A state that has not been touched for this long is taken for no publisher's. */
 export const STALE_MS = 10_000;
+
+/** How long `status` waits to see a state renewed, which a running publisher does every second. */
+const RENEWAL_MS = 3_000;
 
 /** A state holds one encoded state of 64 KiB at most, escaped once more, and little else. */
 const MAX_STATE_BYTES = 256 * 1024;
@@ -71,6 +75,13 @@ const RUN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const isInstant = (value: unknown): value is string =>
   typeof value === "string" && INSTANT.test(value);
 
+/** A file that is there and could not be opened or read. */
+export interface Unread {
+  code: string | undefined;
+  path: string;
+}
+type Failed = (unread: Unread) => void;
+
 /**
  * A plain file's text and age, under the checks the key file is read with: this user's, closed to
  * others and no link. Undefined otherwise.
@@ -81,6 +92,8 @@ export function readPlain(
   platform: string = process.platform,
   /** Without the check of the home, for `asFound` alone. */
   unchecked = false,
+  /** Told why the file could not be opened or read, where that is not its being absent. */
+  failed?: Failed,
 ): { text: string; at: number } | undefined {
   let fd: number;
   try {
@@ -88,7 +101,9 @@ export function readPlain(
     if (!lstatSync(path).isFile()) return undefined;
     const noFollow = constants.O_NOFOLLOW ?? 0;
     fd = openSync(path, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
-  } catch {
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "ENOENT") failed?.({ code, path });
     return undefined;
   }
   try {
@@ -102,7 +117,9 @@ export function readPlain(
       return undefined;
     }
     return { text: readFileSync(fd, "utf8"), at: stats.mtimeMs };
-  } catch {
+  } catch (error) {
+    // An open file's own error names no path.
+    failed?.({ code: (error as NodeJS.ErrnoException).code, path });
     return undefined;
   } finally {
     closeSync(fd);
@@ -149,8 +166,11 @@ function parseRecord(text: string): WatchRecord | undefined {
 }
 
 /** The state file, and when it was last touched. */
-export function readRecord(home: string): (WatchRecord & { at: number }) | undefined {
-  const file = readPlain(join(home, WATCH_STATE_FILE), MAX_STATE_BYTES);
+export function readRecord(
+  home: string,
+  failed?: Failed,
+): (WatchRecord & { at: number }) | undefined {
+  const file = readPlain(join(home, WATCH_STATE_FILE), MAX_STATE_BYTES, undefined, false, failed);
   const record = file === undefined ? undefined : parseRecord(file.text);
   return record === undefined ? undefined : { ...record, at: (file as { at: number }).at };
 }
@@ -178,8 +198,8 @@ export function removeRecord(home: string): void {
 }
 
 /** The process number in the publisher's lock. */
-export function lockHolder(home: string): number | undefined {
-  const text = readPlain(join(home, WATCH_LOCK_FILE), 32)?.text.trim();
+export function lockHolder(home: string, failed?: Failed): number | undefined {
+  const text = readPlain(join(home, WATCH_LOCK_FILE), 32, undefined, false, failed)?.text.trim();
   return text !== undefined && /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
 }
 
@@ -218,11 +238,54 @@ export function asFound(home: string): {
   };
 }
 
+/** Whether a state is dated further ahead of the clock than one that was just renewed can be. */
+export const isAhead = (at: number, now: number = Date.now()): boolean => at - now >= STALE_MS;
+
+/** The state whose process holds the lock and runs, however old the state looks. */
+function holding(home: string, failed?: Failed): (WatchRecord & { at: number }) | undefined {
+  const holder = lockHolder(home, failed);
+  // Without a live one nothing is shared, whatever the state says or whether it can be read.
+  if (holder === undefined || !ownProcessAlive(holder)) return undefined;
+  const record = readRecord(home, failed);
+  return record?.pid === holder ? record : undefined;
+}
+
 /** The publisher that is sharing now, or undefined. */
 export function sharing(home: string, now: number = Date.now()): WatchRecord | undefined {
-  const record = readRecord(home);
+  const record = holding(home);
   if (record === undefined || !isFresh(record.at, now)) return undefined;
-  if (lockHolder(home) !== record.pid || !ownProcessAlive(record.pid)) return undefined;
   const { at: _, ...rest } = record;
   return rest;
+}
+
+/**
+ * What `watch status` can say. A state that looks old, or ahead of the clock, is no proof either
+ * way while a live process holds it: its next beat is waited for, which no setting of the clock
+ * keeps away. Once waited for, a beat is a state that changed, its time included, not one that the
+ * clock has caught up with. `on` is undefined where none came, and where the lock or its live
+ * holder's state is there and could not be read, which `unread` then tells.
+ */
+export async function lookForSharing(
+  home: string,
+  signal?: AbortSignal,
+): Promise<{
+  on: boolean | undefined;
+  record: (WatchRecord & { at: number }) | undefined;
+  unread?: Unread;
+}> {
+  const deadline = performance.now() + RENEWAL_MS;
+  let first: string | undefined;
+  for (;;) {
+    let unread: Unread | undefined;
+    const record = holding(home, (error) => {
+      unread = error;
+    });
+    if (unread !== undefined) return { on: undefined, record: undefined, unread };
+    if (record === undefined) return { on: false, record: readRecord(home) };
+    const seen = JSON.stringify(record);
+    if (first === undefined ? isFresh(record.at) : seen !== first) return { on: true, record };
+    first ??= seen;
+    if (signal?.aborted || performance.now() >= deadline) return { on: undefined, record };
+    await sleep(100, undefined, { signal }).catch(() => {});
+  }
 }

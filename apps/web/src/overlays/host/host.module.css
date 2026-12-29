@@ -44,6 +44,11 @@
   pointer-events: none;
 }
 
+/* The review card's column grows with the screen, as its words do (M11.59). */
+.sidebar[data-overlays~="action-card"] {
+  width: min(calc(360 * var(--tv-u, 1px)), calc(100% - 32px));
+}
+
 /* The agent panel is wider (440 px plus its own 16 px margins); other sidebars keep 360 px. */
 .sidebar[data-overlays~="agent-panel"] {
   width: min(472px, calc(100% - 32px));

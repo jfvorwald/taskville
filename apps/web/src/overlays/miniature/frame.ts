@@ -14,8 +14,13 @@ export interface Measured {
   chrome?: Rect[];
   screen?: Rect[];
   sizes?: Map<string, Pick<LayoutCard, "width" | "height">> | undefined;
-  /** The widest and the tallest number, and the numbers they were read of. */
-  mark?: { readonly of: string; readonly width: number; readonly height: number } | undefined;
+  /** Each number's size, by whose it is, and the numbers they were read of. */
+  mark?:
+    | {
+        readonly of: string;
+        readonly each: ReadonlyMap<string, { readonly width: number; readonly height: number }>;
+      }
+    | undefined;
 }
 
 /** Changes of the camera or the view: the buildings are only measured again for one of those. */

@@ -18,7 +18,7 @@ export function Marks({
   /** Told of each number, so that one that changes its size is measured again. */
   watch: RefCallback<HTMLElement>;
 }) {
-  return asking.map(({ agentId, number }) => (
+  return asking.map(({ agentId, number, many }) => (
     <span
       key={agentId}
       ref={watch}
@@ -29,6 +29,7 @@ export function Marks({
       data-mark={agentId}
     >
       {number}
+      {many !== undefined && <span className={styles.askMany}>{`×${many}`}</span>}
     </span>
   ));
 }
@@ -45,15 +46,19 @@ export function writeMarks(
   held: Measured,
 ): ReturnType<typeof markPlaces> {
   const drawn = [...layer.querySelectorAll<HTMLElement>("[data-mark]")];
-  const of = drawn.map((mark) => mark.textContent).join();
+  const of = JSON.stringify(drawn.map((mark) => [mark.dataset.mark, mark.textContent]));
   if (held.mark?.of !== of) {
     held.mark = {
       of,
-      width: Math.max(0, ...drawn.map((mark) => mark.offsetWidth)),
-      height: Math.max(0, ...drawn.map((mark) => mark.offsetHeight)),
+      each: new Map(
+        drawn.map((mark) => [
+          mark.dataset.mark as string,
+          { width: mark.offsetWidth, height: mark.offsetHeight },
+        ]),
+      ),
     };
   }
-  const places = markPlaces(people, asking, held.mark, view);
+  const places = markPlaces(people, asking, held.mark.each, view);
   for (const mark of drawn) {
     const at = places.get(mark.dataset.mark as string);
     mark.style.visibility = at === undefined ? "hidden" : "visible";

@@ -1,7 +1,9 @@
 # Contract: `taskville` CLI (feature 001 subset)
 
 Global options: `--home <dir>` (default `$TASKVILLE_HOME` or `~/.taskville`),
-`--url <base>`, `--json` (machine output). The URL is resolved in order: `--url`,
+`--url <base>`, `--json` (machine output). `--help` or `-h` after a command or subcommand
+prints its usage on stdout and exits 0, whatever else is given, and nothing is read, asked or
+started. The URL is resolved in order: `--url`,
 `$TASKVILLE_URL`, the `url` in `<home>/engine.json` (M7.08) when it is an `http:` URL on
 exactly `127.0.0.1` or `localhost` with an explicit port and no userinfo, and its `pid` is
 alive (`process.kill(pid, 0)`; EPERM counts as alive; the pid must be a positive integer up to 2147483647, since 0 and negatives signal whole process groups), then `http://127.0.0.1:4807`. A missing,
@@ -43,7 +45,7 @@ which `doctor` shows with its own fix. Every request goes straight to 127.0.0.1,
 
 | Command | Behavior | Exit codes |
 | --- | --- | --- |
-| `taskville start [--port N] [--no-open] [--verbose]` | M7.08. The engine in the foreground for a person at a terminal; same engine as `serve --headless`. Builds the web client once (one "Building..." line) when it is missing and the CLI runs from a source checkout, and otherwise fails with one sentence mentioning the web client. Opens the one-time pairing URL in the default browser when stdout is a terminal (not with `--no-open`; the link is printed if the browser cannot be opened). Console output is a short banner (URL, home, how to pair again, Ctrl-C) and plain-sentence warnings; JSON log lines go to `<home>/logs/engine.log` (file 0600, folder 0700), and `--verbose` also prints them to stderr. If `<home>/engine.json` names a live engine (M13.04: its pid may be signalled, or on Windows exists, on Linux has not ended unreaped, and the engine at the URL proves it holds the record's `proof` ([desktop.md](desktop.md#the-proof)); an engine whose record has none, from before M13.04, is taken by `/health` there refusing a caller with no credential with `401` and `error.code` `unauthorized`; no redirect is followed; `localhost` is read as `127.0.0.1`), prints its URL and "press p" for a new link and exits without starting another. Where the recorded process runs and `/health` gives no answer within 2 s, asked twice, it says that the engine recorded in that file does not answer, to try again, and to end the process of that number if it stays so and is Taskville's engine; no engine starts (exit 1, `serve` too); any other answer that is not the engine's counts as not live. On Linux and macOS a home that is not this account's own folder or is a link, and an `engine.json` that another account could have written (the home writable by others; the file not this account's own plain file, writable by others or a link), are refused with why, as is a home or record that cannot be looked at for another reason than not being there; no engine starts (exit 1, `serve` too). A home of this account that others can write and that holds no `engine.json` is used, and tightened to 0700. A port in use fails with one sentence naming the port and `--port` | 0 on clean shutdown or when an engine is already running, 1 on startup failure |
+| `taskville start [--port N] [--no-open] [--verbose]` | M7.08. The engine in the foreground for a person at a terminal; same engine as `serve --headless`. Builds the web client once (one "Building..." line) when it is missing and the CLI runs from a source checkout, and otherwise fails with one sentence mentioning the web client. Opens the one-time pairing URL in the default browser when stdout is a terminal (not with `--no-open`; the link is printed if the browser cannot be opened). Console output is a short banner (URL, home, how to pair again, Ctrl-C) and plain-sentence warnings; JSON log lines go to `<home>/logs/engine.log` (file 0600, folder 0700), and `--verbose` also prints them to stderr. If `<home>/engine.json` names a live engine (M13.04: its pid may be signalled, or on Windows exists, on Linux has not ended unreaped, and the engine at the URL proves it holds the record's `proof` ([desktop.md](desktop.md#the-proof)); an engine whose record has none, from before M13.04, is taken by `/health` there refusing a caller with no credential with `401` and `error.code` `unauthorized`; no redirect is followed; `localhost` is read as `127.0.0.1`), prints its URL and "press p" for a new link and exits without starting another. Where the recorded process runs and `/health` gives no answer within 2 s, asked twice, it says that the engine recorded in that file does not answer, to try again, and to end the process of that number if it stays so and is Taskville's engine; no engine starts (exit 1, `serve` too); any other answer that is not the engine's counts as not live. On Linux and macOS a home that is not this account's own folder or is a link, and an `engine.json` that another account could have written (the home writable by others; the file not this account's own plain file, writable by others or a link), are refused with why, as is a home or record that cannot be looked at for another reason than not being there; no engine starts (exit 1, `serve` too). A home of this account that others can write and that holds no `engine.json` is used, and tightened to 0700. A port in use fails with one sentence naming the port and `--port`. A `taskville.db` or `evidence.db` that is damaged or of a newer Taskville fails with a message that names the file and what to do; every table of `taskville.db` is read once before listening. A Taskville folder that cannot be made or used fails with one sentence: the path, why, and what to do; `watch on` and `watch name` say the same, and `watch status` says that it cannot tell (exit 1) where looking for `watch.lock` fails for any reason but its not being there | 0 on clean shutdown or when an engine is already running, 1 on startup failure |
 | `taskville serve --headless [--port N] [--verbose]` | Runs the engine in the foreground on `127.0.0.1` (any other host is refused); creates home, DB, token, the built-in Unsorted project on first run; rebuilds stale projections before listening; prints the one-time browser pairing URL `http://127.0.0.1:<port>/#pair=<code>` and that it is valid for 10 minutes. Without a terminal on stdout, JSON log lines go to stderr; on a terminal it is quiet like `start` (log file, `--verbose`). Writes `<home>/engine.json` (one line, `{url, pid, startedAt, keyListener, proof}`, 0600; `proof` is this start's key, 32 random bytes in base64url, never logged or printed) once listening and removes it on clean shutdown, as `start` does. Reports a live engine instead of starting a second one | 0 on clean shutdown (SIGINT/SIGTERM), 1 on startup failure |
 | `taskville project add --name <name> [--id <id>] [--root <dir>]...` | Adds a project (FR-011) through `POST /v1/projects`; `--root` repeats; relative roots are resolved to absolute paths | 0 ok, 2 project exists, 3 unreachable, 5 auth failure |
 | `taskville project list` | One line per project: id, name, roots, head; Unsorted is always listed | 0 ok, 3 unreachable, 5 auth failure |
@@ -58,10 +60,10 @@ which `doctor` shows with its own fix. Every request goes straight to 127.0.0.1,
 | `taskville watch run` | M12.10. What the service of `watch on --keep` starts, not a command for people: the publisher alone, under the yes kept in the home. Below | 0 ended, 1 nothing is kept for this home, it was moved, or another account could replace it or what it would run, 5 the key is missing, for another relay or refused |
 | `taskville watch name [(--project <id> \| --sessions) --name <name>]` | M12.05. Lists the names the others see, or sets one for a project or for the main sessions | 0 ok, 1 a name that may not be sent, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville unpair` | Revokes every paired browser session (`POST /v1/pairing/revoke`) and prints the count | 0 ok, 3 unreachable, 5 auth failure |
-| `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. A settings file that is not UTF-8 text is refused, here and by `uninstall`, and the backup is written from the bytes that were read. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
+| `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. A settings file that is not UTF-8 text is refused, here and by `uninstall`, and the backup is written from the bytes that were read. An install into a file that holds nothing of Taskville's takes a new backup, and stops before the question where another `.taskville-backup` is there; one over Taskville's own entries keeps the first one's. With `--otel` it stops, too, at a value of the file's own under a name that `--otel` writes. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
 | `taskville uninstall claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | Removes only the hook entries install wrote, recognized by their exact command. Restores the original byte for byte from `<settings>.taskville-backup` when nothing else changed since install, and otherwise rewrites the file without Taskville's entries. Leaves the shim copy in place | 0 ok or not installed, 1 refused or declined |
 | `taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later. Where there is no `git` to run, it says so. Where the folder it is run in is not in the top-level git names (`core.worktree`), it writes nothing and exits 1. `--ask-first` (M13.05): the new project is part of what is shown and asked for, and a no, or nobody to ask, writes nothing at all and exits 1 (with `--yes` it shows everything first and then writes) | 0 ok, 1 not a Git repository or, with `--ask-first`, declined, 3 unreachable or 5 auth failure (points at `taskville start`) |
-| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL; `localhost` and 127.0.0.1, and a last slash, are the same address. A project's `.claude` or `settings.local.json` that is a link is not read, and the line says so. The `engine` check asks `/health` by the rule above; where nothing was sent, its line says why | 0 no check failed, 1 any failed |
+| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL; `localhost` and 127.0.0.1, and a last slash, are the same address. A project's `.claude` or `settings.local.json` that is a link is not read, and the line says so. The `engine` check asks `/health` by the rule above; where nothing was sent, its line says why. With no engine recorded and no address given, it also says where `taskville.db` or `evidence.db` is damaged or of a newer Taskville, with what to do, as `status` then does; the files are only read (SQLite `immutable`: no lock, no journal file, no wait), and of a file with a journal beside it only its header and version are judged. An engine whose `/health` answers `db: "error"` is said to be unable to read its database | 0 no check failed, 1 any failed |
 | `taskville demo [start] [--project <id>] [--seed <n>] [--pace <pace>] [--speed <x>] [--duration <sim-time>]` | Runs the seeded producer against the engine; `--speed` multiplies the virtual clock. `--project` defaults to `unsorted`; `--seed` defaults to a random safe integer, printed as `Demo seed <n>` (batches carry sourceId `demo:<seed>`, so the printed seed reproduces the run). `demo` alone or with only options runs `demo start`; an unknown subcommand exits 1 | 0 when duration ends or SIGINT, 2 unknown project, 3 unreachable |
 | `taskville demo run --seed <n> --duration <sim-time> --offline [--pace <pace>]` | Runs the scenario through the reducer in-process without an engine and prints the final `stateHash` (determinism check) | 0 |
 
@@ -124,10 +126,12 @@ folder's parent's rights to the tokens.
 A file copied back into the new folder takes the new folder's list, while a moved one keeps its old
 one and is refused. Do not copy the old tokens back: somebody may have read them.
 
-The `watch` commands, `watch run` among them, fail with the same sentence and exit 5; `watch on
---keep`, where the way passes, says instead that it is not ready on Windows yet, and exits 1. `watch
-off` ends the sharing first: it removes the lock, then checks. Where only what is in the folder
-fails, it prints "Sharing is off." and the sentence, and exits 0. Four cases exit 5 and never say
+The `watch` commands, `watch run` among them, fail with the same sentence and exit 5 (the task's
+`watch run --detach` checks only the way; the publisher it starts checks all of it). `watch off`
+ends the sharing first: it sets the record aside ("Keeping it across a restart") and removes the
+lock, then checks. Where only what is in the
+folder fails, it prints "Sharing is off." and the sentence, and exits 0; where sharing was kept it
+names the task and the command that removes it, and leaves it. Four cases exit 5 and never say
 "off":
 
 - the way to the folder cannot be trusted or checked (the rules above for folders and links on the
@@ -200,8 +204,8 @@ to, `init`, `doctor`, `import`):
   folder." The name is not repeated.
 
 The self-hosted relay (`relay add | cancel | list | serve`) is not offered on Windows yet: there it
-says so in one sentence and exits 1. `taskville watch` publishes from Windows like anywhere;
-`--keep` is not ready there yet.
+says so in one sentence and exits 1. `taskville watch` publishes from Windows like anywhere, and
+keeps sharing there with a task of the Windows scheduler ("Keeping it across a restart").
 
 ## `watch`
 
@@ -317,6 +321,15 @@ engine's address answers is repeated: an error or an unreadable answer gives a f
 (a crash, `kill -9`, a refused key), `status` says off and what it last sent. `kept` is there only
 where `--keep` was agreed to.
 
+The age of a state goes by this computer's clock, which can be set back or forward. So where a live
+process holds the lock and the state, and the state looks old or is dated ahead of the clock,
+`status` waits up to 3 s for the next beat: a state that changed, its time included, not one that
+the clock catches up with meanwhile. Where one comes, sharing is on. Where none comes,
+`status` says neither on nor off: that sharing may be on, which process holds it and that
+`taskville watch off` ends it (`--json`: `"sharing": null` and a problem `not_renewed`). Where the
+state is dated ahead, one sentence says so. Of a publisher that has ended, no time later than now,
+by however little, is given as its end, and the sentence says why. `watch off` does not say "already off" where a live process held the state.
+
 ### Keeping it across a restart
 
 What runs unattended is held to more than what a person starts. `watch on --keep` takes a relay over
@@ -338,7 +351,13 @@ installer of `install` is stricter and takes no group. The refusal is one senten
 what helps. It judges Node, the program file and the folders above them: whoever may write other
 files of the checkout already runs code as you each time you run `taskville`.
 
-`--keep` is not ready on Windows: it says so in one sentence and writes nothing.
+On Windows modes say nothing, so there the access lists are judged instead (the Windows rules
+above). Node and the Taskville entry file pass the check that the hooks' programs pass: the file
+and every folder above it belong to this account, the system, administrators or Windows' installer,
+no other account may change the file or add to its folder, or rename or replace what is on the way,
+and nothing on the way is a link (both are taken by their real paths, so a version manager's link
+is followed once and the version behind it is kept). The home passes the rule of the home. The
+refusal names the path, the folder and the account; it gives no command.
 
 `watch on --keep` shows what `watch on` shows, then each file it will write, whole, with its mode,
 and each command it will then run, and asks. Without a yes it writes neither of those files and runs
@@ -355,17 +374,31 @@ for the user's own account and with no raised rights:
 | --- | --- | --- |
 | Linux | `~/.config/systemd/user/taskville-watch-<id>.service` (or under `$XDG_CONFIG_HOME`), mode 0600 | `systemctl --user daemon-reload`, `enable`, `restart` |
 | macOS | `~/Library/LaunchAgents/taskville-watch-<id>.plist`, mode 0644 | `launchctl bootstrap gui/<uid>` |
-| Windows, not yet | `<home>/watch-task.xml` | `schtasks /Create`, `/Run` |
+| Windows | `<home>\watch-task.xml` (UTF-16) and, made from it, the task `taskville-watch-<id>` | `%SystemRoot%\System32\schtasks.exe /Create /TN <name> /XML <file>` (no `/F`), `/Run /TN <name>` |
 
 `<id>` is made from the home's path, so two homes have two services. Inside WSL2 the Linux row
 counts.
 
 The file starts `<node> <taskville> watch run --home <home>` and nothing else: no environment, no
 key, no address. It is not started again when it ends (`Restart=no`, no `KeepAlive`, no restart of
-the task). Paths are escaped for the file's format. A path with a line break or another character
+the task).
+
+The Windows task starts at this account's own logon (the account by its SID), in the logon session
+(`InteractiveToken`, no stored password), with `LeastPrivilege`, with no time limit, one instance
+at a time, also on battery. It runs `watch run --detach --home <home>`: that process starts `watch
+run` without a console and ends at once, so that no console window stays open. The scheduler
+therefore shows the task as ready while the publisher runs, ending the task there does not stop it,
+and the publisher's lock is what keeps it to one. `schtasks.exe` is named by the system folder's
+full path, never looked up in `PATH` or the current folder. What the scheduler holds is read
+through its own object with the Windows PowerShell of the system folder, as
+`schtasks /Query /XML` loses letters outside the console's code page. A task is the one written
+where it is this account's, in its logon session, with no raised rights, and runs that one command
+and nothing else. `--keep` reads it back after `/Create` and fails where it is not. Paths are escaped for the file's format. A path with a line break or another character
 that cannot be seen is refused, as is a Node whose own path holds a quote, backslash, `$`, `*`,
 `?` or `[` (systemd), and a path with `%`, `$(` or a quote on Windows. A home that another account
-may write to is refused. Where the service manager does not answer, nothing is written.
+may write to is refused. Where the service manager does not answer, nothing is written. On Windows
+that holds at every look before the first write: where the scheduler cannot tell whether a task is
+there, no key is stored and nothing is written.
 
 `--keep` is for a home where nothing is kept. It refuses where `<home>/watch-keep.json` is there,
 whether or not it can be read (`watch off` comes first, also for the same relay), and where this
@@ -401,6 +434,9 @@ more, also after a restart, until `watch off` and then `watch on --keep` write i
 sharing is kept, the sentences for a refused key or a refused computer name `watch off` first and
 then `watch on --keep`.
 
+A Windows task starts when the user logs on. Inside WSL2 nothing of this paragraph or the table's
+Windows row applies: there it is Linux.
+
 A systemd user service starts when the user logs in, or at boot where lingering is on. `watch on
 --keep` says which holds here and what `loginctl enable-linger` would do; it never runs it. Under
 WSL2 it says that the service starts when WSL does.
@@ -417,6 +453,31 @@ printed as the commands that do it. Where another `--keep` or `off` is still at 
 sharing has stopped and does not come back, that what keeps it may still be installed, and to run it
 again.
 
+On Windows `off` does not remove the record at once: it renames it to
+`<home>/watch-keep.<process number>.<UUID>.off`, which nothing starts from, reads it only after the
+check of the home has seen it with its own access list, and removes it, whatever the check said. A
+record that was written while `off` waited for another command is treated the same way, and only it
+then says what is kept. A record that another account may write to therefore fails
+the check and counts for nothing. Where it cannot be renamed, it is named as one that cannot be
+removed. What an `off` that was stopped left under such a name is removed by the next `off` or `--keep`
+and never read; that of a process that still runs is left to it.
+
+On Windows the task is what brings the sharing back, so `off` asks the scheduler for it and runs
+`schtasks /Delete /TN <name> /F` only for the one the record says was written (the record holds the
+account's SID); then it removes `watch-task.xml` where that is byte for byte what was written.
+There is nothing to end first: the publisher ends once its record and lock are gone. A task of this
+name that was changed, one of a home that was moved or copied, and one that cannot be read are left
+and named with the commands that remove them: `schtasks /Delete`, and `del` (`Remove-Item
+-LiteralPath` where the path holds a bracket or a backtick); a task that was only disabled is this
+home's and is removed. Without a record, and without the file, the scheduler is not asked. The only
+file `off` deletes or prints a deletion for is this home's own `watch-task.xml`, whatever a record
+names. A recorded home is resolved only where the way to it stays on this computer's drives.
+
+Where the home, or a file in it, fails the check, `off` takes nothing from the record but that there is one: it says
+that sharing is off, prints the commands for the task under this home's own name and for this
+home's own file, resolves and prints no path the record names, and leaves both for the person to
+look at. A home that was moved has its task under its earlier name.
+
 The service file is this home's only where the record names this home, by the path it was given or
 another that leads to the same folder, and the file is byte for byte what the record says was
 written, or is gone. That is looked at when `off` has finished waiting,
@@ -428,7 +489,14 @@ copied or deleted: **`off` does not remove the service of a moved or deleted hom
 where there is a record or a file of this home's name; that service shares nothing, as its record is
 not where it looks. A link that points at nothing is removed.
 
-`status` reads files only: it says from which file the sharing comes back, or every reason why it
+On Windows `status` also asks the scheduler, where a record is kept: it names the task, and says
+where it is gone, was changed, is disabled or has no logon trigger for this account or for any that
+is on, has begun and has no end. `--keep` asks the same of the task it has just made, and takes all
+back where it would not start again. Where the scheduler
+does not answer and nothing else is wrong, it says that it cannot tell whether the sharing comes
+back (`comesBack` is then absent).
+
+Elsewhere `status` reads files only: it says from which file the sharing comes back, or every reason why it
 will not: the reasons of `watch run` above, the file gone or changed, the link that enables it not
 leading to that file, a folder of these open to other accounts, or Node or Taskville gone from where
 the record says. Where the record names another Node or Taskville than the command runs on, both
@@ -478,7 +546,9 @@ Body: an indented tree, two spaces per level (FR-012 clarification):
   (with `(heuristic)` when flagged), task, and the highest attention record:
   `needs you: <kind> <tool> - <reason>`, `trouble: <kind> - <reason>`, or
   `waiting`. Heuristic attention is labeled, for example `trouble (heuristic):
-  quiet for 12 min` or `needs you (heuristic): ...`. A guessed name and kind from a
+  quiet for 12 min` or `needs you (heuristic): ...`. A request kept over a
+  restart of the engine (`restartedAt`) is `possibly needs you: ...`, and a
+  certain need of the same agent is shown before it. A guessed name and kind from a
   heuristic registration (decision #120) is shown after the activity as
   `maybe <name> (<kind>, heuristic)`, never in place of the recorded name. Masked or truncated reasons show a `[masked]` or `[truncated]`
   marker.
@@ -498,8 +568,10 @@ stable enough to diff in tests. With `--all` it also carries `"retired": { "agen
 ## `requests` output
 
 Without `--project`, lists every project's requests. One line per request: project,
-agent, kind, tool, waiting since, `answerable: yes|no` (yes only for bridge-held
-requests, M4), and reason. Only `open` requests unless `--all`. The command reads
+agent, kind, tool, waiting since, `answerable: yes|no` (yes only while the bridge
+holds the request, M4), state, and reason. A request kept over a restart of the engine
+reads `open (possibly needs you)`, and once its agent has gone on, with no recorded
+outcome, `closed (answer unknown)`. Only `open` requests unless `--all`. The command reads
 the `requests` map from each project's snapshot; there is no separate route.
 
 With `--all`, a line `N older closed requests are in the event log` (singular `1 older

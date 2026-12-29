@@ -286,15 +286,19 @@ describe.skipIf(!TRAY_RUNS)("the tray", () => {
     expect(await spied(app)).toMatchObject(shows(0));
     expect((await spied(app)).items[0]).toBe("The engine does not answer");
 
-    // At its start an engine expires what was open: nothing of it can be answered any more.
+    // An engine that starts ends the holds, not the needs (M11.58): both agents may still wait in
+    // their terminals. What comes back the same is not told again.
     const again = await serve(home, port);
-    await tooltip(app, "Taskville");
-    expect((await spied(app)).notes).toHaveLength(2);
-    // A number that is gone counts as gone after a moment (rules/tray.ts).
+    await tooltip(app, "2 need you in Taskville");
     await new Promise((done) => setTimeout(done, 1500));
+    expect((await spied(app)).notes).toHaveLength(2);
     ask(home, origin, alpha, "session-three");
-    await tooltip(app, "1 needs you in Taskville");
-    expect((await spied(app)).notes).toHaveLength(3);
+    await tooltip(app, "3 need you in Taskville");
+    expect((await spied(app)).notes).toEqual([
+      "Somebody needs you in Taskville",
+      "2 need you in Taskville",
+      "3 need you in Taskville",
+    ]);
     await app.close();
     await again.stop();
   });

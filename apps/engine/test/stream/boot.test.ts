@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
 import {
@@ -57,7 +58,9 @@ describe("bootEngine", () => {
   });
 
   it("expires every request still open, once, when the engine starts", async () => {
-    const first = bootInProcess(dbPath());
+    // Windows names no boot, and the request's date is long before the machine came up.
+    const computer = () => ({ bootId: "boot-1", uptimeMs: 60_000 });
+    const first = bootInProcess(dbPath(), { computer });
     addProject(first.engine.storage, "demo");
     await ingest(first.app, [
       input("q1", {
@@ -70,18 +73,18 @@ describe("bootEngine", () => {
     expect(before?.state.requests["req-1"]?.state).toBe("open");
     first.engine.close();
 
-    const second = bootInProcess(dbPath());
+    const second = bootInProcess(dbPath(), { computer });
     engine = second.engine;
     expect(engine.expired).toEqual([{ projectId: "demo", requestId: "req-1" }]);
     const projection = engine.storage.projection<ProjectState>("demo");
-    expect(projection?.state.requests["req-1"]?.state).toBe("expired");
+    expect(projection?.state.requests["req-1"]?.state).toBe("open");
     expect(projection?.head).toBe(3);
     const last = [...engine.storage.events("demo", 2)][0];
     expect(last).toMatchObject({
       type: "request.expired",
       sourceId: "taskville:engine",
       ingestSequence: 3,
-      payload: { requestId: "req-1" },
+      payload: { requestId: "req-1", stillWaits: "possibly" },
     });
     expect(storedEnvelopeSchema.parse(last)).toEqual(last);
     expect(projection?.stateHash).toBe(
@@ -89,7 +92,7 @@ describe("bootEngine", () => {
     );
     engine.close();
 
-    engine = bootInProcess(dbPath()).engine;
+    engine = bootInProcess(dbPath(), { computer }).engine;
     expect(engine.expired).toEqual([]);
     expect(engine.storage.head("demo")).toBe(3);
   });
@@ -216,7 +219,9 @@ describe("bootEngine", () => {
     const originalKey = `request.expired:${reusedId}`;
     const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 12) + ms);
     const bootAt = (ms: number) => {
-      const booted = bootInProcess(dbPath(), { now: () => at(ms) });
+      // Each start is a new boot of the computer, so what was open closes and can be retired.
+      const computer = () => ({ bootId: `boot-${ms}`, uptimeMs: 1000 });
+      const booted = bootInProcess(dbPath(), { now: () => at(ms), computer });
       engine = booted.engine;
       return booted;
     };
@@ -295,6 +300,45 @@ describe("bootEngine", () => {
     expect(engine.health()).toEqual({ db: "error", walMode: false });
     engine = undefined;
   });
+
+  /** Every table the migrations create, as the database lists them. */
+  const tables = (): { name: string; rootpage: number }[] => {
+    const raw = new DatabaseSync(dbPath());
+    const rows = raw
+      .prepare("SELECT name, rootpage FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+      .all() as { name: string; rootpage: number }[];
+    raw.close();
+    return rows;
+  };
+
+  it("says for /health that a table is gone while it runs, whichever one", () => {
+    engine = bootInProcess(dbPath()).engine;
+    const names = tables().map((table) => table.name);
+    expect(names.length).toBeGreaterThan(11);
+    const raw = new DatabaseSync(dbPath());
+    for (const name of names) {
+      raw.exec(`ALTER TABLE ${name} RENAME TO scratch_gone`);
+      expect({ name, ...engine.health() }).toEqual({ name, db: "error", walMode: false });
+      raw.exec(`ALTER TABLE scratch_gone RENAME TO ${name}`);
+      expect({ name, ...engine.health() }).toEqual({ name, db: "ok", walMode: true });
+    }
+    raw.close();
+  });
+
+  // Tables that starting does not read: the engine starts, and only asking them notices.
+  it.each(["otlp_seen", "agent_events"])(
+    "says for /health that the pages of %s are damaged",
+    (name) => {
+      bootInProcess(dbPath()).engine.close();
+      const root = tables().find((table) => table.name === name)?.rootpage as number;
+      const bytes = readFileSync(dbPath());
+      const pageSize = bytes.readUInt16BE(16);
+      bytes.fill(0x5a, (root - 1) * pageSize, root * pageSize);
+      writeFileSync(dbPath(), bytes);
+      engine = bootInProcess(dbPath()).engine;
+      expect(engine.health()).toEqual({ db: "error", walMode: false });
+    },
+  );
 
   it("closes open streams and the database on close", async () => {
     const booted = bootInProcess(dbPath());

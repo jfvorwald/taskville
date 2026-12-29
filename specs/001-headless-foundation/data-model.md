@@ -25,15 +25,15 @@ ProjectState
 | --- | --- | --- |
 | Agent | `id`, `sourceId`, `sourceAgentId`, `displayName`, `role`, `kind`, `parentAgentId?`, `teamId?`, `connection`, `lastSeenAt`, `finishedAt?`, `toolCallCount`, `consecutiveToolFailures`, `lastTurn?`, `lastTurnAt?`, `lastTurnSessionId?` | Identity key is `(sourceId, sourceAgentId)`; never merged on `displayName`. `parentAgentId` only for `subagent`; `teamId` only for `lead` and `teammate`. `finishedAt` set by `agent.finished` (finished subagents are hidden by `status` unless `--all`) |
 | Team | `id`, `leadAgentId`, `memberAgentIds[]`, `startedAt`, `endedAt?` | Members are the agents whose `teamId` equals the team ID, ordered by registration |
-| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastStartAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
+| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastStartAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `livePromptAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `testRun?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `namedTelemetryPromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `holdEndedAt?`, `restartedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `namedTelemetryPromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
 | BridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `promptId?`, `closedAt?`, `retired?` | Stored by request ID in `bridgeAliases` for a folded bridge call |
 | ClosedBridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `closedAt`, `promptId?` | A wait from a retired request in `closedBridgeAliases`. It has no request ID or answer controls. |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
-| Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
+| Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic`, `waitUncertain?` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
 `reason` values in state are always the stored form `{ text, masked, truncated }`
 (FR-017): masked by the redaction module, then cut to 280 characters.
@@ -256,7 +256,13 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   `unheldEndedAt` for an unheld Claude call. A held Claude call can
   record `heldExpiredAt` when it expires. Each limits the period of
   ambiguity, excluding the endpoint. Neither can establish a match
-  after closure.
+  after closure, save for a request with `restartedAt`: closed by inference, it
+  records when in `unheldEndedAt` (the closing event's own time), and a delayed
+  notice of the same known prompt that occurred before then folds into it. For a
+  request with `restartedAt` the known prompt is the one its own hook named,
+  never one taken from a folded notice. The notices folded into it end with it,
+  however it ends, and one that joins after it ended is recorded as ended, so
+  splitting it out again never reopens a wait.
 - A request closes as `answered_elsewhere` when the next event from the same
   session arrives (`tool_call.finished`, `session.turn_ended`,
   `session.turn_failed`, `session.prompt_submitted`, `session.ended`) and the
@@ -269,8 +275,49 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   its lead's prompt. A bridge-held request is never closed by a same-session
   event (decision #116): only the engine closes it, from a matching PostToolUse or a
   closed hook (M4), `request.resolved`, or `request.expired`. `request.resolved` (engine only) closes it as
-  `answered_here` or `answered_elsewhere`; `request.expired` (engine only, emitted
-  for every open request at engine start) closes it as `expired`.
+  `answered_here` or `answered_elsewhere`; `request.expired` (engine only) ends the
+  hold, and closes the request as `expired` unless it says that the request still
+  waits (below).
+- `request.expired` and where the request still waits (M11.58). `stillWaits: "yes"`:
+  the bridge gave up a hold without an answer (the window ran out, or the
+  connection was lost). `stillWaits: "possibly"`: the engine wrote it at a start,
+  and nothing says whether the request was answered while it was away. Either way
+  the request stays `open` with `answerable: false` and keeps `openedAt`;
+  `holdEndedAt` records the end of a hold the bridge had, and `restartedAt` the
+  first start over it. One with `holdEndedAt` is otherwise treated as a held
+  request: it is closed and merged as before.
+- A request with `restartedAt` is shown as a guess ("Possibly needs you", and
+  `possibly` for a watch), though `heuristic` is not set, so strict teammate
+  attribution does not set it aside. Because it is a guess, it closes as
+  `answered_elsewhere` on the first sign that its agent went on, whichever rules
+  applied before: `tool_call.started` or `finished`, `session.started`,
+  `prompt_submitted`, `turn_ended`, `turn_failed` or `idle_prompt`,
+  `agent.finished` or `activity.ended`, of the same session and agent; and
+  `session.ended` of its session from any agent. A `late` event counts only if it
+  occurred no earlier than the request was opened. No other request is merged
+  into or with it, except a `permission_prompt` notice where both name the same
+  prompt ID; any other notice is a wait of its own. Closed that way it has no
+  `resolvedAt`, so no outcome is claimed for it: how it was answered is not
+  known. A notice folded into the
+  request and split out again later gets its `restartedAt`. On a watch page,
+  where `possibly` is all that is sent, strict attribution does set it aside.
+- The attention record of such a request has `waitUncertain: true`, apart from
+  `heuristic`, which keeps its meaning: who asks was guessed. No speech bubble is
+  made of that record, and a browser notification of it says "Possibly needs
+  you": one raised earlier is replaced, silently, and a notice counting many
+  waits as certain is closed.
+- At start the engine writes `request.expired` for every open request and folded
+  bridge alias. It omits `stillWaits`, which closes the request, for an alias, and
+  where the computer was started since the request was opened: no session outlives
+  that. It knows by the boot ID (Linux, WSL2: `/proc/sys/kernel/random/boot_id`;
+  macOS: `kern.bootsessionuuid`), which it keeps in `boot-id` in the home,
+  read only as a plain file of the engine's own account (POSIX) and written as a
+  new 0600 file renamed over the old name, so a link there is neither read
+  through nor written through. Where
+  either start cannot name its boot (Windows, or the first start with this rule),
+  the request must be older than the uptime by more than one hour. A request kept
+  over an earlier start is written again only to close it in this way. The answer
+  is in the event, so a replay never asks the computer.
 - A held response that ends unanswered leaves its request open and visible. The
   bridge marks the request released, in memory, only when it takes the response
   away itself (its monotonic hold timer, or a fall-through back to the terminal,
@@ -286,7 +333,8 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   request of that turn. A request still held, one folded into
   another record, and a session that lost a tracked request are left open. A
   boundary never stands in for another agent's: a lead's does not close its
-  helper's request. A restart forgets the mark, and startup expiry applies.
+  helper's request. A restart forgets the mark, and the rule for a request with
+  `restartedAt` applies.
 - A live Claude Code tool completion from the core mapper carries
   the tool use ID but omits the input needed to distinguish bridge requests.
   For an unheld Claude bridge call, including one folded into a different
@@ -353,6 +401,11 @@ that Claude Code or Codex reported for the session's own agent. A turn event or 
 the session clears it, unless the work started later. Work from before the session's latest turn
 event (`lastTurnEventAt`) never sets it, nor do late events, transcripts and helpers. Nothing
 infers a connection from it. The browser reports no silence while it is disconnected itself.
+
+A prompt that Claude Code or Codex reported live for the session's own agent is kept as
+`livePromptAt`. While the session is open and no later turn event follows it, the agent's
+presence is `working`, before the first call too, unless something that stands before observed
+work applies (an open request, a turn result, waiting or idle). It is not evidence for silence.
 
 A session starts again when `session.started` is newer than its recorded end (`reopenedAt`). Its
 earlier run then no longer describes the agent: its turn result and running calls go, and the
