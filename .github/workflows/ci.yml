@@ -114,4 +114,5 @@ jobs:
           electron="$(node -e 'import("./apps/desktop/scripts/electron.ts").then((m) => console.log(m.electronPath()))' | tail -1)"
           sudo chown root:root "$(dirname "$electron")/chrome-sandbox"
           sudo chmod 4755 "$(dirname "$electron")/chrome-sandbox"
-      - run: pnpm test:desktop
+      # A tray needs a screen, which the Linux runner lacks: a virtual one, from the image's own xvfb.
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} pnpm test:desktop

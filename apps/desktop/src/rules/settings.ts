@@ -10,6 +10,10 @@ export interface Settings {
   maximized?: boolean;
   /** The offer to connect a project has had its turn: it comes by itself once. */
   connectOffered?: boolean;
+  /** Where the small window was left. */
+  small?: unknown;
+  /** That closing the window keeps the app running has been said. */
+  toldAboutTray?: boolean;
 }
 
 export function loadSettings(path: string): Settings {
@@ -20,7 +24,7 @@ export function loadSettings(path: string): Settings {
   } catch {
     return {};
   }
-  const { links, window, maximized, connectOffered } = raw;
+  const { links, window, maximized, connectOffered, small, toldAboutTray } = raw;
   const kept = Object.entries(typeof links === "object" && links !== null ? links : {}).flatMap(
     ([home, origin]) =>
       typeof origin === "string" && isLoopbackUrl(origin)
@@ -32,6 +36,8 @@ export function loadSettings(path: string): Settings {
     ...(window === undefined ? {} : { window }),
     ...(maximized === true ? { maximized } : {}),
     ...(connectOffered === true ? { connectOffered } : {}),
+    ...(small === undefined ? {} : { small }),
+    ...(toldAboutTray === true ? { toldAboutTray } : {}),
   };
 }
 

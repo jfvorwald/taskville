@@ -6,6 +6,7 @@ import {
   installShim,
   parentDirProblem,
   privateDirProblem,
+  programProblem,
   type StatLike,
 } from "../../src/commands/install-files.ts";
 import { guardRealSettings, mode, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
@@ -19,9 +20,12 @@ guardRealSettings();
 let sb: Sandbox;
 afterEach(() => sb?.remove());
 
-const stat = (over: Partial<{ uid: number; mode: number; kind: "dir" | "link" | "file" }> = {}) =>
+const stat = (
+  over: Partial<{ uid: number; gid: number; mode: number; kind: "dir" | "link" | "file" }> = {},
+) =>
   ({
     uid: over.uid ?? 1000,
+    gid: over.gid ?? 1000,
     mode: over.mode ?? 0o40700,
     isDirectory: () => (over.kind ?? "dir") === "dir",
     isSymbolicLink: () => over.kind === "link",
@@ -77,6 +81,30 @@ describe.skipIf(WINDOWS)("parentDirProblem (injected stat)", () => {
     const v = view({ "/": 0o40755, "/home": 0o40755, "/home/u": 0o40700, "/tmp": 0o41777 });
     expect(problem("/home/u/.taskville", v)).toBeUndefined();
     expect(problem("/tmp/.taskville", v)).toBeUndefined();
+  });
+
+  // For a program that is run later (M13.06) a sticky folder excuses nothing, and is not called
+  // one that is not sticky.
+  it("says of a sticky folder that others can put a program there, once it is gone", () => {
+    const v = view({ "/": 0o40755, "/tmp": 0o41777, "/tmp/x": 0o40700 }, {}, { "/tmp": 0 });
+    const why = parentDirProblem("/tmp/x/run", v, ME, false);
+    expect(why).toMatch(/^\/tmp is writable by other accounts/);
+    expect(why).not.toMatch(/sticky|chmod/);
+  });
+
+  // macOS keeps /Applications writable by the group that administers the computer.
+  it("takes a folder that only the administrators' group can write, where it is named", () => {
+    const applications = (mode: number, gid: number) => ({
+      readlink: () => "",
+      lstat: (p: string) =>
+        stat(p === "/Applications" ? { mode, gid, uid: 0 } : { mode: 0o40755, uid: 0 }),
+    });
+    const why = (mode: number, gid: number, admins?: number) =>
+      parentDirProblem("/Applications/T/run", applications(mode, gid), ME, false, { admins });
+    expect(why(0o40775, 80, 80)).toBeUndefined();
+    expect(why(0o40775, 20, 80)).toMatch(/\/Applications is writable by/);
+    expect(why(0o40777, 80, 80)).toMatch(/\/Applications is writable by/);
+    expect(why(0o40775, 80)).toMatch(/\/Applications is writable by/);
   });
 
   it("refuses a parent others can write without the sticky bit", () => {
@@ -263,5 +291,18 @@ describe.skipIf(WINDOWS)("install against a home that is not private", () => {
     expect(() => checkShim(sb.tv, "s.sh", "#!/bin/sh\n")).toThrow(/group or other/);
     expect(() => installShim(sb.tv, "s.sh", "#!/bin/sh\n")).toThrow(/group or other/);
     expect(existsSync(join(sb.tv, "hooks"))).toBe(false);
+  });
+});
+
+describe.skipIf(WINDOWS)("programProblem", () => {
+  it("says why a program others could replace cannot be one that is run later", () => {
+    sb = sandbox();
+    const open = join(sb.root, "open");
+    mkdirSync(open);
+    chmodSync(open, 0o777);
+    const file = join(open, "run");
+    writeFileSync(file, "", { mode: 0o700 });
+    expect(programProblem(file)).toMatch(/is writable by other accounts/);
+    expect(programProblem("run")).toMatch(/not a full path/);
   });
 });

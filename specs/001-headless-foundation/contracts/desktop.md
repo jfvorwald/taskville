@@ -1,4 +1,4 @@
-# Contract: desktop app (M13.04)
+# Contract: desktop app (M13.04 to M13.06)
 
 A window around the page the engine serves. It is not a second interface: it adds no route, reads
 no token and hands out no pairing code.
@@ -11,9 +11,9 @@ no token and hands out no pairing code.
 | `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`. On Linux no window is put on a screen (`TASKVILLE_DESKTOP_SHOW=1` shows them); elsewhere they are shown. On Windows itself, where no engine runs, the tests that need one are skipped and the rest run against stand-in servers |
 
 A second start with the same profile brings the first window forward, says on the terminal that its
-own `--home` and `--port` are not used, and exits 0. Closing the window ends the app (M13.06 adds
-the tray); a page cannot hold it open. Ctrl-C in the terminal ends it too, and the engine it started
-removes its `engine.json`.
+own `--home` and `--port` are not used, and exits 0. Closing the window leaves the app running
+([Closing and quitting](#closing-and-quitting)). Ctrl-C in the terminal ends it, and the engine it
+started removes its `engine.json`.
 
 ## Electron
 
@@ -187,7 +187,7 @@ would be seen to name it.
 | Node in the page | no; sandboxed, context isolated | the same |
 
 The city window refuses, in either store: any other address (navigation, redirect, frame,
-request), new windows, every permission but the two below, downloads, webviews. FedCM is turned
+request), new windows, every permission but the one below, downloads, webviews. FedCM is turned
 off (`--disable-features=FedCm`): it fetches from the address a page names, unseen by the rules
 for requests.
 
@@ -196,9 +196,10 @@ way, unseen by the app's rules for requests. This Chromium honours neither the p
 forbid the first (`webrtc 'block'`) nor `disableBlinkFeatures` for either. They carry only what
 the page itself puts in them.
 
-Permissions, for the engine's own page only: notifications, and writing to the clipboard from the
-main frame just after a click or key press (the page's copy buttons). Reading the clipboard is
-refused.
+One permission, for the engine's own page only: writing to the clipboard from the main frame just
+after a click or key press (the page's copy buttons). Reading the clipboard is refused, and so are
+notifications: the app sends its own ([below](#tray-and-notifications)), and a person is told once.
+The page's own "desktop notifications" setting therefore does nothing in the app.
 
 A link of the page goes to the system only just after a click or key press, one for each press (a
 key held down is one press), and only in these forms:
@@ -234,17 +235,83 @@ not as they were by then, the command writes no hooks, and the app shows the cha
 | Time | a preview that gives nothing for 30 s is ended and said to have taken too long. After a yes the app never ends the run, and quitting waits for its end |
 | What fails | one sentence with what to do. No pairing link is in it, and nothing of a settings file that cannot be read |
 | What is shown | controls, direction marks and characters of no width appear as `[U+202E]` and the like. U+FE0F after a sign that can be a picture stays |
-| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts |
+| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts. One that is only offered and is put away before its page is there is dropped, and offered another time |
 
 Only Claude Code's hooks are offered, as `init` does. Codex's are installed with `taskville install
 codex --scope project`.
+
+## Closing and quitting
+
+Closing the window hides it and keeps the app, and an engine the app started, running (where the
+app has [a tray](#tray-and-notifications) to stay in). The first
+time, a box says so. Quit, in the menu or the tray, ends the app and that engine. Starting the app
+again, a click on the tray icon where the system has one, "Show Taskville", a click on a
+notification and the Mac's dock icon bring the window back.
+
+A desktop may show no tray, and Electron cannot tell: making the icon succeeds all the same. A
+second start is the way back there, and Ctrl-C in the terminal ends an app started from one; else
+Quit is in the window's menu (Alt).
+
+A window closed into the tray is a hidden page: no frame is asked for, so nothing is drawn, while
+its stream stays open and the count goes on. The engine holds a permission request for any paired
+stream, seen or not, so a request is held as with a hidden browser tab.
+
+## Tray and notifications
+
+The number is read from the city page's title and from nothing else: `(3) Taskville` is three, a
+plain title none, and a title that ends in ` - not connected` is an engine that is not heard from.
+Then, and on the app's own page where no engine answers, the icon has no number and the tooltip and
+the menu say "The engine does not answer". On a Mac the number is text beside a template image;
+elsewhere it is drawn into the icon (9+ above nine) and said in the tooltip. The icons are in
+`apps/desktop/src/shell/page/tray`, written by `apps/desktop/scripts/icons.ts`.
+
+The menu: Show Taskville, Small window or Full window, Connect a project..., Open at login, Quit.
+
+A notification is sent when the number grows and no window of the app is in front: "Somebody needs
+you in Taskville" or "3 need you in Taskville", with no name, command or text of an agent. A click
+shows the window. It has no button and no reply. A lost connection is no drop, and a plain title is
+one only after a second, so a page that has just loaded does not make old requests news.
+
+Nothing can be answered from the tray or a notification.
+
+Where Linux has no display (Chromium's headless platform, or neither `DISPLAY` nor
+`WAYLAND_DISPLAY`), no icon is made: GTK would end the process. With no icon there is nothing to
+stay in, so closing the window ends the app, and the engine it started, and says nothing.
+
+## The small window
+
+The same window at 480 x 360 and on top, by "Small window" (Ctrl/Cmd+Shift+M) and back by "Full
+window". Nothing is loaded or paired again, so an open request stays open. Each keeps its own
+place; one that no screen holds any more is replaced, the small one at the lower right. A maximized
+or full-screen window is small without it and gets it back. A start is always the full window.
+
+## Open at login
+
+Off until ticked, in the menu or the tray. The tick is read from the system, not remembered, and a
+click sets what the click shows.
+
+Before anything is written, what would run at login has to be what no other account can put
+something else in the place of, by the check `taskville init` makes of the Node its hooks run: Node
+and the launcher of a checkout, the start script and the program of a built app, with every folder
+above them. Else nothing is written and a box says why. A checkout under `/tmp` is refused, and so
+is one whose folders its group may write, as a checkout made with a umask of 002 has
+(`chmod -R go-w` on it mends that). On macOS what only the group `admin` can write is taken, for
+`/Applications`. On Windows the installer's check of the access lists is asked, at the click only.
+The check is not made again later.
+
+| | |
+| --- | --- |
+| macOS, Windows, built app | `app.setLoginItemSettings`. macOS takes no arguments there, so it starts without `--home` and `--port` |
+| Linux | `$XDG_CONFIG_HOME/autostart/taskville.desktop` (`~/.config` where that is not set or not absolute), marked `X-Taskville-Autostart=true`. A file of that name without the mark is left as it is, and that is said. Turning it off removes the one file. A built app is named by the start script beside its program, `<folder>/Taskville`, which says what Chromium's sandbox needs |
+| `pnpm desktop` (Linux, Windows) | starts this checkout's launcher under the Node that runs it, by whole paths, with this `--home` and `--port`. Not offered on macOS, nor where no such Node is named |
 
 ## Files the app writes
 
 Electron's profile in its `userData` folder (`--user-data-dir` moves it), with the stores, and,
 inside it, `taskville-desktop.json` (mode 0600): for each home the origin of the last link given
-for an engine known only by it, the window's place and size, whether it was maximized, and whether
-the offer to connect a project has had its turn. A write that fails is reported
+for an engine known only by it, the window's place and size, whether it was maximized, the small
+window's place, and whether the offer to connect a project and the box about the tray have had
+their turn; on Linux, the autostart file while it is ticked. A write that fails is reported
 on the terminal and stops nothing.
 
 ## Graphics under WSL

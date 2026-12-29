@@ -342,18 +342,28 @@ export function ownGroup(
 /** Nothing but a blank, or the mark of a security label, after the mode: no access list. */
 const NO_ACCESS_LIST = /^[-d][-rwxsStT]{9}[ .]/;
 
+/** Groups whose right to write lets nobody in who could not do it without. */
+export interface TrustedGroups {
+  /** This account's alone, from `ownGroup`. */
+  own?: number | undefined;
+  /** Who administers the computer, as macOS has one. */
+  admins?: number | undefined;
+}
+
 /**
- * Why another account may write what `stat` describes: by its mode, or by an access list. `group`,
- * where given, counts as this account alone.
+ * Why another account may write what `stat` describes: by its mode, or by an access list beside the
+ * account's own group.
  */
 function openTo(
   path: string,
   stat: StatLike,
-  group: number | undefined,
+  { own, admins }: TrustedGroups,
   view: ParentView,
 ): "mode" | "list" | undefined {
   if ((stat.mode & GROUP_OTHER_WRITE) === 0) return undefined;
-  if (group === undefined || stat.gid !== group || (stat.mode & 0o002) !== 0) return "mode";
+  if (stat.gid === undefined || (stat.mode & 0o002) !== 0) return "mode";
+  if (stat.gid === admins) return undefined;
+  if (stat.gid !== own) return "mode";
   // With an access list the group's bits are its mask, so a second account may be let in by name.
   // No answer counts as one.
   return NO_ACCESS_LIST.test(view.list?.(path) ?? "") ? undefined : "list";
@@ -373,13 +383,14 @@ const MAX_SYMLINK_HOPS = 40;
  * excuses the write bits, never the owner. It does not excuse them for a program that later hooks
  * run (`allowSticky` false): once that file is cleaned up, anyone can take its name. The walk stops at the first component that does not
  * exist yet (the home may be created later); the home itself is judged by `privateDirProblem`.
+ * `groups` may write without counting as others.
  */
 export function parentDirProblem(
   path: string,
   view: ParentView = realView,
   uid: number | undefined = process.getuid?.(),
   allowSticky = true,
-  group?: number,
+  groups: TrustedGroups = {},
 ): string | undefined {
   const split = (p: string) => p.split("/").filter((part) => part !== "");
   const trusted = (stat: StatLike) => uid === undefined || stat.uid === uid || stat.uid === 0;
@@ -389,19 +400,17 @@ export function parentDirProblem(
   // An ancestor directory is unsafe when someone else owns it or can write it without the sticky bit.
   const dirProblem = (dir: string, stat: StatLike) => {
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
-    const open =
-      allowSticky && (stat.mode & STICKY) !== 0 ? undefined : openTo(dir, stat, group, view);
+    const sticky = (stat.mode & STICKY) !== 0;
+    const open = sticky && allowSticky ? undefined : openTo(dir, stat, groups, view);
+    if (open === undefined) return undefined;
     if (open === "list") {
       return `${dir} may have an access list that lets another account write to it, and so replace ${path}; ${closeList(dir)}`;
     }
-    if (open !== undefined) {
-      // A sticky folder is every account's on purpose: no chmod of it is the answer.
-      if ((stat.mode & STICKY) !== 0) {
-        return `${dir} is shared by every account, so ${path} is not safe under it; keep it in a folder of your own`;
-      }
-      return `${dir} is writable by other accounts and is not sticky, so one of them could replace ${path}; run chmod go-w ${dir} first`;
+    // A sticky folder is every account's on purpose: no chmod of it is the answer.
+    if (sticky) {
+      return `${dir} is writable by other accounts, so one of them could put their own file in the place of ${path} once it is gone; keep it in a folder of your own`;
     }
-    return undefined;
+    return `${dir} is writable by other accounts and is not sticky, so one of them could replace ${path}; run chmod go-w ${dir} first`;
   };
   const rootStat = view.lstat("/");
   if (rootStat !== undefined && rest.length > 0) {
@@ -440,20 +449,22 @@ export function parentDirProblem(
 }
 
 /**
- * Why another account could replace a program or script that runs as this one, or undefined. The
- * file, and each folder above it, through links, is this account's or root's and closed to others.
+ * Why another account could put something else where `path` is, a program or a file that is run
+ * later; or undefined. The file, and each folder above it, through links, is this account's or
+ * root's and closed to others, but for `groups`. `run` where it is started itself, not read by the
+ * program that runs it.
  */
-export function runtimeProblem(
+export function programProblem(
   path: string,
   {
     run = true,
     view = realView,
-    group,
-  }: { run?: boolean; view?: ParentView | undefined; group?: number | undefined } = {},
+    ...groups
+  }: { run?: boolean; view?: ParentView | undefined } & TrustedGroups = {},
 ): string | undefined {
+  if (!isAbsolute(path)) return `${path} is not a full path`;
   try {
-    if (!isAbsolute(path)) return `${path} is not an absolute path`;
-    const above = parentDirProblem(path, view, process.getuid?.(), false, group);
+    const above = parentDirProblem(path, view, process.getuid?.(), false, groups);
     if (above !== undefined) return above;
     const resolved = realpathSync(path);
     const file = lstatSync(resolved);
@@ -461,7 +472,7 @@ export function runtimeProblem(
     if (file.uid !== 0 && file.uid !== process.getuid?.()) {
       return `${resolved} is owned by another user, who could replace it`;
     }
-    const open = openTo(resolved, file, group, view);
+    const open = openTo(resolved, file, groups, view);
     if (open === "list") {
       return `${resolved} may have an access list that lets another account write to it; ${closeList(resolved)}`;
     }
@@ -478,7 +489,7 @@ export function runtimeProblem(
 
 /** Verify the executable and its path before the installer gives them to context hooks. */
 export function checkHookRuntime(path: string): void {
-  if (runtimeProblem(path) === undefined) return;
+  if (programProblem(path) === undefined) return;
   fail(
     "The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.",
   );

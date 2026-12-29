@@ -26,7 +26,7 @@ import {
   type ParentView,
   parentDirProblem,
   privateDirProblem,
-  runtimeProblem,
+  programProblem,
 } from "../../commands/install-files.ts";
 import { relayAddress } from "../address.ts";
 import { keyOfAnotherRelay } from "../secrets.ts";
@@ -150,10 +150,8 @@ export function startsProblem(
   script: string,
   view: ParentView | undefined,
 ): string | undefined {
-  const group = ownGroup(view);
-  return (
-    runtimeProblem(node, { view, group }) ?? runtimeProblem(script, { view, group, run: false })
-  );
+  const own = ownGroup(view);
+  return programProblem(node, { view, own }) ?? programProblem(script, { view, own, run: false });
 }
 
 /** Why the service may not be given this home: its own rule, and the folders above it. */
@@ -162,7 +160,7 @@ export function homeProblem(home: string, view?: ParentView): string | undefined
     const uid = process.getuid?.();
     return (
       privateDirProblem(home, lstatSync(home), uid) ??
-      parentDirProblem(home, view, uid, true, ownGroup(view))
+      parentDirProblem(home, view, uid, true, { own: ownGroup(view) })
     );
   } catch (error) {
     // No home yet: there is no engine either, which is said next.
@@ -177,7 +175,7 @@ export function foldersProblem(plan: Plan, view?: ParentView): string | undefine
     if (path === undefined) continue;
     try {
       const uid = process.getuid?.();
-      const problem = parentDirProblem(path, view, uid, false, ownGroup(view));
+      const problem = parentDirProblem(path, view, uid, false, { own: ownGroup(view) });
       if (problem !== undefined) return problem;
     } catch {
       return `${path} cannot be checked`;

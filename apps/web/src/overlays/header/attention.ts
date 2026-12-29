@@ -128,8 +128,15 @@ export function selectAttentionHeader(
 
 const APP_NAME = "Taskville";
 
-/** `(2) Taskville`, or plain `Taskville` when nothing needs you. */
-export function formatTabTitle(needsYouTotal: number, name = APP_NAME): string {
+/** What the title ends in while the engine is not heard from. */
+export const NOT_CONNECTED = " - not connected";
+
+/**
+ * `(2) Taskville`, or plain `Taskville` when nothing needs you. A count that may be old is not
+ * shown: the title then says that the engine is not connected.
+ */
+export function formatTabTitle(needsYouTotal: number, name = APP_NAME, lost = false): string {
+  if (lost) return `${name}${NOT_CONNECTED}`;
   const n = Number.isFinite(needsYouTotal) ? Math.max(0, Math.trunc(needsYouTotal)) : 0;
   return n > 0 ? `(${n}) ${name}` : name;
 }

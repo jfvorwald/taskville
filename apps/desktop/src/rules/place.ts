@@ -57,3 +57,16 @@ export function placeWindow(saved: unknown, screens: readonly Rect[]): Rect | Si
   }
   return best ?? fit(saved, primary);
 }
+
+/**
+ * Where the small window goes: the place it was left, if it can still be reached there, else the
+ * lower right corner of the screen `here`. Its size is always the least.
+ */
+export function placeSmall(saved: unknown, here: Rect, screens: readonly Rect[]): Rect {
+  if (isRect(saved)) {
+    const kept = { x: saved.x, y: saved.y, ...LEAST };
+    if (screens.some((screen) => reaches(kept, screen))) return kept;
+  }
+  const x = here.x + here.width - LEAST.width;
+  return { x, y: here.y + here.height - LEAST.height, ...LEAST };
+}

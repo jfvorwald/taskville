@@ -8,6 +8,7 @@ Start with [install](install.md). It takes a few minutes on a machine with Node 
 | --- | --- |
 | [Install and first run](install.md) | You are setting Taskville up for the first time |
 | [Pairing and answering prompts](pairing-and-prompts.md) | You open the browser, or an agent is waiting for you |
+| [The desktop app](desktop-app.md) | You run the city in a window of its own |
 | [Privacy](privacy.md) | You want to know what is recorded, where, and how to hide code |
 | [Keeping the sharing on](sharing.md) | You want the watch-only view to come back after a restart |
 | [Agent teams](agent-teams.md) | You use Claude Code agent teams or subagents |

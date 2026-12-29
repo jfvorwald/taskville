@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { placeWindow } from "../src/rules/place.ts";
+import { placeSmall, placeWindow } from "../src/rules/place.ts";
 import {
   linkFor,
   loadSettings,
@@ -82,6 +82,34 @@ describe("placeWindow", () => {
   );
 });
 
+// The small window has its own place (M13.06), and only a place: its size is always the least.
+describe("placeSmall", () => {
+  const small = (saved: unknown, here = left) => placeSmall(saved, here, [left, right]);
+
+  it("goes to the lower right corner of the screen the window is on, the first time", () => {
+    expect(small(undefined)).toEqual({ x: 1440, y: 680, width: 480, height: 360 });
+    expect(small(undefined, right)).toEqual({ x: 4000, y: 1040, width: 480, height: 360 });
+  });
+
+  it("goes where it was left, at the least size whatever was kept", () => {
+    expect(small({ x: 10, y: 20, width: 900, height: 700 })).toEqual({
+      x: 10,
+      y: 20,
+      width: 480,
+      height: 360,
+    });
+  });
+
+  it("goes to the corner where the screen it was left on is gone", () => {
+    expect(placeSmall({ x: 3000, y: 100, width: 480, height: 360 }, left, [left])).toEqual({
+      x: 1440,
+      y: 680,
+      width: 480,
+      height: 360,
+    });
+  });
+});
+
 describe("settings", () => {
   const folders: string[] = [];
   afterAll(() => {
@@ -99,6 +127,9 @@ describe("settings", () => {
       links: { "persist:home-a": "http://127.0.0.1:4807", "persist:home-b": "http://127.0.0.1:2" },
       window: { x: 1, y: 2, width: 800, height: 600 },
       maximized: true,
+      small: { x: 3, y: 4, width: 480, height: 360 },
+      connectOffered: true,
+      toldAboutTray: true,
     };
     saveSettings(path, settings);
     expect(loadSettings(path)).toEqual(settings);
