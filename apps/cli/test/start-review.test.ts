@@ -134,7 +134,11 @@ describe("3 and 5. an engine already running", () => {
   });
 
   async function fakeEngine(home: string, pid = process.pid) {
-    health = createHttpServer((_req, res) => res.end('{"status":"ok"}'));
+    // Answers as an engine does a caller with no credential.
+    health = createHttpServer((_req, res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end('{"error":{"code":"unauthorized"}}');
+    });
     const server = health;
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const a = server.address();

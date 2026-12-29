@@ -217,7 +217,9 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
     checks.push(
       fail(
         "engine",
-        engineUrl === undefined ? "no engine is running" : `no answer from ${engineUrl}`,
+        engineUrl === undefined
+          ? (context.refused ?? "no engine is running")
+          : `no answer from ${engineUrl}`,
         "taskville start",
       ),
     );
