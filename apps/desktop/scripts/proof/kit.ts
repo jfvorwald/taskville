@@ -99,9 +99,17 @@ export interface Change {
   guard?: false;
 }
 
-/** A copy of the build with something switched back on. On Linux unchanged files are links. */
+/** Set where Chromium's helper has to belong to root: then every copy's helper has to. */
+let ownHelper: ((root: string) => void) | undefined;
+export function helperForEveryCopy(give: (root: string) => void): void {
+  ownHelper = give;
+}
+
+/** A copy of the build with something switched back on. */
 export function variant(build: Layout, root: string, change: Change): Layout {
-  execFileSync("cp", [MAC ? "-Rpc" : "-al", build.root, root]);
+  // Links where they can be: Linux makes none to a file of root's, such as that helper.
+  execFileSync("cp", [MAC ? "-Rpc" : ownHelper ? "-a" : "-al", build.root, root]);
+  ownHelper?.(root);
   const at = layoutOf(root);
   const replace = (file: string, content: Buffer | string) => {
     const mode = MAC ? {} : { mode: 0o755 };

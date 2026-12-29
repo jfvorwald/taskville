@@ -21,7 +21,16 @@ import { listing } from "./pack/listing.ts";
 import { decodePng, encodePng, resize } from "./pack/png.ts";
 import { closed, startAndQuit } from "./proof/closed.ts";
 import { driven, homes } from "./proof/driven.ts";
-import { layoutOf, MAC, ok, part, processes, say, variant } from "./proof/kit.ts";
+import {
+  helperForEveryCopy,
+  layoutOf,
+  MAC,
+  ok,
+  part,
+  processes,
+  say,
+  variant,
+} from "./proof/kit.ts";
 
 const USAGE =
   "pnpm desktop:prove <folder> [--pictures <dir>] [--print-pictures] [--sandbox-helper-with-sudo] [--keep]";
@@ -82,12 +91,16 @@ function sandbox(root: string): void {
   if (values["sandbox-helper-with-sudo"] !== true) {
     throw new Error("Run those two commands on the helper, or pass --sandbox-helper-with-sudo");
   }
-  const helper = join(root, "chrome-sandbox");
-  execFileSync("sudo", ["-n", "chown", "root:root", helper]);
-  execFileSync("sudo", ["-n", "chmod", "4755", helper]);
-  const { mode, uid } = statSync(helper);
+  const give = (of: string) => {
+    const helper = join(of, "chrome-sandbox");
+    execFileSync("sudo", ["-n", "chown", "root:root", helper]);
+    execFileSync("sudo", ["-n", "chmod", "4755", helper]);
+  };
+  give(root);
+  const { mode, uid } = statSync(join(root, "chrome-sandbox"));
   ok("the two commands give root's helper, mode 4755", uid === 0 && (mode & 0o7777) === 0o4755);
   ok("which group and others still cannot change", (mode & 0o022) === 0);
+  helperForEveryCopy(give);
 }
 
 async function main(): Promise<void> {
