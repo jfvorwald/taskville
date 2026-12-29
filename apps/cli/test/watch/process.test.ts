@@ -35,6 +35,12 @@ const commandLine = (pid: number) =>
     : execFileSync("ps", ["-ww", "-o", "args=", "-p", `${pid}`], { encoding: "utf8" });
 const MAIN = join(import.meta.dirname, "..", "..", "src", "main.ts");
 
+/** Ends a `watch on` as a person can on this system, so that it ends by itself with its code. */
+async function end(child: ChildProcess, home: string): Promise<void> {
+  if (NO_SIGNALS) await cli(["watch", "off", "--home", home]);
+  else child.kill("SIGTERM");
+}
+
 async function rig() {
   const engine = await testEngine();
   cleanup.push(() => engine.remove());
@@ -211,7 +217,7 @@ describe("watch on with NODE_DEBUG set", { timeout: 90_000 }, () => {
     putKey(at.engine.home, at.key, at.relay.url);
     const running = debugged(at, "stream,http*,net,tls,https");
     await at.state();
-    running.child.kill("SIGTERM");
+    await end(running.child, at.engine.home);
     expect(await running.ended).toBe(0);
     // The switch was on.
     expect(running.said()).toMatch(/STREAM \d+:/);
@@ -248,7 +254,7 @@ describe("watch on to a relay elsewhere, as a process", { timeout: 90_000 }, () 
     expect(status.stdout).toContain(`The relay's front has refused this computer since ${since}.`);
     const json = await cli(["watch", "status", "--json", "--home", at.engine.home]);
     expect(JSON.parse(json.stdout)).toMatchObject({ refusedSince: since, answer: 403 });
-    child.kill("SIGTERM");
+    await end(child, at.engine.home);
     expect(await ended).toBe(0);
     expect(said).toMatch(/front refused this computer/);
     for (const spelling of [at.key, pass.secret].flatMap(spellings)) {
