@@ -762,6 +762,10 @@ async function keepOn(
     written = true;
     unlock();
     for (const argv of plan.start) {
+      // A task names the home by its path, and what it starts would share from what is there now.
+      if (plan.task !== undefined && made && at.moved()) {
+        fail(`${visible(keep.name)} led to another folder while this ran`);
+      }
       const { ok, out } = await services.run(argv);
       if (!ok) fail(`\`${shownCommand(plan, argv)}\` failed (${visible(out.trim())})`);
       // Before it is started: what the scheduler holds is what runs, and what `off` will remove.
@@ -1164,7 +1168,9 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
         : undefined;
     // The record goes, and nothing else tells of a task that is left.
     const left =
-      keep?.plan.task === undefined ? undefined : leftTask(keep, readsTask(io, keep.plan));
+      keep?.plan.task === undefined
+        ? undefined
+        : leftTask(keep, readsTask(io, keep.plan, refuseElsewhere));
     const rest =
       keep?.ours !== true || left !== undefined
         ? []
@@ -1321,7 +1327,7 @@ async function takeKept(
       own === undefined
         ? ""
         : own.plan.task !== undefined
-          ? leftTask(own, readsTask(io, own.plan))
+          ? leftTask(own, readsTask(io, own.plan, still))
           : `A service under this home's own name is there too; see that it is yours, then remove it:\n  ${removal(own.plan).map(visible).join("\n  ")}`;
     io.stdout(
       `It no longer comes back by itself. ${visible(why)} Nothing of the system's was removed.${also ? ` ${also}` : ""}\n`,
@@ -1358,8 +1364,13 @@ async function takeKept(
   return EXIT.failure;
 }
 
-const readsTask = (io: WatchIo, plan: Plan) =>
-  plan.task === undefined ? undefined : readTask(plan.name, io.checkWindows);
+/** The task, read before anything is looked up in the home: `still` throws where that changed. */
+function readsTask(io: WatchIo, plan: Plan, still: () => void) {
+  if (plan.task === undefined) return undefined;
+  const task = readTask(plan.name, io.checkWindows);
+  still();
+  return task;
+}
 
 /** Whether the task that is there is another than the one that was written. */
 const isChanged = (plan: Plan, task: ReturnType<typeof readTask>): boolean =>
@@ -1404,7 +1415,7 @@ async function takeTask(
   still: () => void,
 ): Promise<number> {
   const { plan } = keep;
-  const task = readTask(plan.name, io.checkWindows);
+  const task = readsTask(io, plan, still);
   const left = leftTask(keep, task);
   if (left !== undefined) {
     if (left !== "") io.stdout(`${left}\n`);

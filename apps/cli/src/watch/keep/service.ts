@@ -641,8 +641,12 @@ export function keptProblems(
       : startsProblem(node, script, view);
     if (starts !== undefined) why.push(`${starts}.`);
     // The task is still that account's, whatever else is well: a home can be put back under a new one.
-    if (found && "me" in found && kept.user !== undefined && kept.user !== found.me) {
-      why.push(`It was kept for another account of this computer (${kept.user}), not for yours.`);
+    if (found && "me" in found && kept.user !== found.me) {
+      why.push(
+        kept.user === undefined
+          ? "The record does not say for which account it was kept."
+          : `It was kept for another account of this computer (${kept.user}), not for yours.`,
+      );
     }
   }
   const relay = relayAddress(kept.relay);

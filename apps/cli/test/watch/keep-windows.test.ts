@@ -1272,6 +1272,42 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(readdirSync(home)).toEqual(["watch-task.xml"]);
   });
 
+  it.each([
+    ["the task was changed", false],
+    ["the record cannot be read", true],
+  ])(
+    "says nothing of a folder that takes the home's place while the scheduler is asked, where %s",
+    async (_, unread) => {
+      const { on, home, name } = await matched();
+      if (unread) writeFileSync(on.record(home), "{ not a record", { mode: 0o600 });
+      else {
+        const task = on.scheduler.tasks.get(name) as Registered;
+        on.scheduler.tasks.set(name, { ...task, arguments: '"-e" "1"' });
+      }
+      let files: string[] = [];
+      const swapping: WatchIo["checkWindows"] = (script, env) => {
+        const answer = on.check?.(script, env);
+        if (env.TASKVILLE_TASK !== undefined && files.length === 0) {
+          renameSync(home, join(on.at.user.path, "moved-home"));
+          mkdirSync(home, { mode: 0o700 });
+          // Another one that shares.
+          for (const each of ["watch-task.xml", "watch.lock"]) {
+            writeFileSync(join(home, each), "another's\n", { mode: 0o600 });
+          }
+          files = readdirSync(home);
+        }
+        return answer;
+      };
+
+      const command = on.win(["off"], { checkWindows: swapping }, home);
+
+      expect(await command.done).toBe(5);
+      expect(files).toHaveLength(2);
+      expect(command.said.err).toContain("Taskville cannot confirm that sharing stopped");
+      expect(readdirSync(home)).toEqual(files);
+    },
+  );
+
   it("has the task named where it cannot be read and the file is gone", async () => {
     const { on, home, name } = await matched();
     writeFileSync(on.record(home), "{ not a record", { mode: 0o600 });
@@ -1387,29 +1423,31 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
 });
 
 // Windows does not rename a folder that an engine has files open in.
-it.skipIf(process.platform === "win32")(
-  "`--keep` takes nothing back from a folder that took the home's place",
+it.skipIf(process.platform === "win32").each(["/Create", "/Run"])(
+  "`--keep` starts nothing in, and takes nothing back from, a folder that took the home's place at %s",
   { timeout: 60_000 },
-  async () => {
+  async (at) => {
     const on = await windows();
     const { home } = on.at.engine;
     const aside = join(on.at.user.path, "moved-home");
     let files: string[] = [];
     on.scheduler.refuses = ([, verb]) => {
-      if (verb !== "/Run") return false;
+      if (verb !== at) return false;
       renameSync(home, aside);
       mkdirSync(home, { mode: 0o700 });
       for (const name of ["watch-keep.json", "watch-task.xml"]) {
         writeFileSync(join(home, name), readFileSync(join(aside, name)), { mode: 0o600 });
       }
       files = readdirSync(home);
-      return true;
+      return at === "/Run";
     };
     try {
       const command = on.keep();
       expect(await command.done).not.toBe(0);
       expect(command.said.err).toContain("another folder");
       expect(readdirSync(home)).toEqual(files);
+      expect(on.verbs().includes("/Run")).toBe(at === "/Run");
+      expect(on.scheduler.detached).toEqual([]);
     } finally {
       rmSync(home, { recursive: true, force: true });
       renameSync(aside, home);
@@ -1564,6 +1602,19 @@ describe("watch status on Windows", { timeout: 60_000 }, () => {
       expect(on.at.relay.states()).toEqual([]);
     },
   );
+
+  it("says that it will not come back where the record names no account, and shares nothing", async () => {
+    const on = await windows();
+    on.left();
+    const { user: _, ...record } = JSON.parse(readFileSync(on.record(), "utf8"));
+    writeFileSync(on.record(), JSON.stringify(record));
+
+    expect(await on.status()).toContain("The record does not say for which account it was kept.");
+    const run = on.win(["run"]);
+    expect(await run.done).not.toBe(0);
+    expect(run.said.err).toContain("does not say for which account");
+    expect(on.at.relay.states()).toEqual([]);
+  });
 
   it("does not guess where the scheduler does not answer", async () => {
     const on = await windows();
