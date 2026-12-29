@@ -34,7 +34,7 @@ const UNMASKED_FIELDS: Partial<Record<EventType, readonly string[]>> = {
   "tool_call.finished": ["toolCallId", "phase"],
   "request.opened": ["requestId", "kind", "expiresAt"],
   "request.resolved": ["requestId", "resolution"],
-  "request.expired": ["requestId"],
+  "request.expired": ["requestId", "stillWaits"],
   "command.requested": ["commandId", "commandType", "requestId", "idempotencyKey"],
   "command.delivered": ["commandId"],
   "command.succeeded": ["commandId"],

@@ -26,7 +26,8 @@ export function initialRequestsState(): RequestsState {
  * Applies one stored envelope to the requests slice. Returns the same object when the event has
  * no effect on requests or commands, and never mutates its inputs.
  */
-export function reduceRequests(state: RequestsState, event: StoredEnvelope): RequestsState {
+export function reduceRequests(before: RequestsState, event: StoredEnvelope): RequestsState {
+  const state = WENT_ON.has(event.type) ? closeRestarted(before, event) : before;
   switch (event.type) {
     case "request.opened":
       return opened(state, event);
@@ -145,7 +146,7 @@ function mergeOpenedRequest(
   const promote =
     (mergeNotice && correlation?.source === "bridge") ||
     unheldOverTelemetry ||
-    (!target.answerable && (request.answerable || workerOverGeneric));
+    (!wasHeld(target) && (request.answerable || workerOverGeneric));
   const canonical = promote ? request : target;
   const alias = promote ? target : request;
   const aliasCorrelation = alias.permissionCorrelation;
@@ -332,8 +333,13 @@ function isClaudeChildAgent(agentId: string, sessionId: string | undefined): boo
   return sessionId !== undefined && agentId.startsWith(`claude-code:${sessionId}:`);
 }
 
+/** Whether the bridge holds, or held, a hook's response for this request. */
+function wasHeld(request: PendingRequest): boolean {
+  return request.answerable || request.holdEndedAt !== undefined;
+}
+
 function isBridgeRequest(request: PendingRequest): boolean {
-  return request.answerable || request.unheldBridge === true;
+  return wasHeld(request) || request.unheldBridge === true;
 }
 
 function promptIdForMerge(request: PendingRequest): string | undefined {
@@ -480,7 +486,7 @@ function deferNoticeMatch(
   );
   const held = matches.find(
     (bridge) =>
-      bridge.answerable &&
+      wasHeld(bridge) &&
       canMergeNotice(notice, bridge) &&
       bridge.permissionCorrelation !== undefined &&
       bridge.permissionCorrelation.promptId === notice.noticePromptId &&
@@ -550,6 +556,8 @@ function noticeMergeTarget(
   const matches = candidates.filter(
     (notice) =>
       notice.state === "open" &&
+      // A wait kept over a restart is not handed to the next request.
+      notice.restartedAt === undefined &&
       notice.agentId === incoming.agentId &&
       compatibleBridge(notice, incoming, true),
   );
@@ -637,12 +645,14 @@ function mergeTarget(
   for (const candidate of Object.values(requests)) {
     if (
       candidate.state !== "open" ||
+      // Nor to this one: the agent may well have gone on.
+      candidate.restartedAt !== undefined ||
       candidate.kind !== "permission" ||
       candidate.sessionId !== incoming.sessionId ||
       candidate.agentId !== incoming.agentId ||
       candidate.toolName !== incoming.toolName ||
       (notice !== undefined && (isBridgeRequest(candidate) || candidate.heuristic === true)) ||
-      (candidate.answerable && incoming.answerable) ||
+      (wasHeld(candidate) && incoming.answerable) ||
       (candidate.hasMergedNotice && isBridgeRequest(incoming)) ||
       ((incoming.toolName !== undefined ||
         isBridgeRequest(candidate) ||
@@ -707,11 +717,38 @@ function isMatchedTerminalAllow(
   );
 }
 
+/**
+ * An expiry that ends the hold and not the need (M11.58): the request stays open, to be answered
+ * in the terminal. `possibly` is the engine's word at a start, where nothing says whether the
+ * request was answered while the engine was away.
+ */
+function endHold(
+  state: RequestsState,
+  event: StoredEnvelopeOf<"request.expired">,
+  stillWaits: "yes" | "possibly",
+): RequestsState {
+  const request = getOwn(state.requests, event.payload.requestId);
+  if (request === undefined || request.state !== "open") return state;
+  const possibly = stillWaits === "possibly";
+  if (possibly ? request.restartedAt !== undefined : !request.answerable) return state;
+  return {
+    ...state,
+    requests: put<PendingRequest>(state.requests, request.id, {
+      ...request,
+      answerable: false,
+      ...(request.answerable ? { holdEndedAt: event.occurredAt } : {}),
+      ...(possibly ? { restartedAt: event.occurredAt } : {}),
+    }),
+  };
+}
+
 /** Closes an open request and preserves the first outcome and explicit resolution time. */
 function close(
   state: RequestsState,
   event: StoredEnvelopeOf<"request.resolved" | "request.expired">,
 ): RequestsState {
+  if (event.type === "request.expired" && event.payload.stillWaits !== undefined)
+    return endHold(state, event, event.payload.stillWaits);
   const { requestId } = event.payload;
   const closedAt = !event.late && event.provenance === "live" ? event.occurredAt : undefined;
   const aliases = state.bridgeAliases ?? {};
@@ -783,7 +820,7 @@ function close(
       : undefined;
   const heldExpiredAt =
     event.type === "request.expired" &&
-    request.answerable &&
+    wasHeld(request) &&
     request.id === requestId &&
     correlation?.source === "bridge" &&
     request.agentId.startsWith("claude-code:") &&
@@ -883,6 +920,7 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
     const correlation = current.permissionCorrelation;
     const request =
       current.leadNotices !== undefined &&
+      current.restartedAt === undefined &&
       !(
         event.late &&
         correlation !== undefined &&
@@ -981,12 +1019,56 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
  * `request.expired`.
  */
 export function closesRequest(request: PendingRequest, event: StoredEnvelope): boolean {
-  if (request.answerable || (request.unheldBridge && isLiveCompletion(event))) return false;
-  // A spooled event before the bridge opened cannot answer it, even if a notice started the wait.
-  const correlation = request.permissionCorrelation;
-  const openedAt = correlation?.source === "bridge" ? correlation.openedAt : request.openedAt;
-  if (event.late && compareTimestamps(event.occurredAt, openedAt) < 0) return false;
+  // One kept over a restart has its own, more generous rule (`closeRestarted`).
+  if (request.restartedAt !== undefined) return false;
+  if (wasHeld(request) || (request.unheldBridge && isLiveCompletion(event))) return false;
+  if (event.late && compareTimestamps(event.occurredAt, askedAt(request)) < 0) return false;
   return matchesClosingAgent(request.agentId, event);
+}
+
+/** A spooled event before the bridge opened cannot answer it, even if a notice started the wait. */
+function askedAt(request: PendingRequest): string {
+  const correlation = request.permissionCorrelation;
+  return correlation?.source === "bridge" ? correlation.openedAt : request.openedAt;
+}
+
+/** What shows that an agent has gone on: it cannot be doing any of it while it waits. */
+const WENT_ON: ReadonlySet<StoredEnvelope["type"]> = new Set([
+  "tool_call.started",
+  "tool_call.finished",
+  "session.started",
+  "session.prompt_submitted",
+  "session.turn_ended",
+  "session.turn_failed",
+  "session.idle_prompt",
+  "session.ended",
+  "agent.finished",
+  "activity.ended",
+]);
+
+/**
+ * Closes the requests kept over a restart that the agent has gone on from (M11.58). That they
+ * still wait is a guess, so it ends at the first sign: the asking agent's own event, or the end
+ * of its session. A spooled one counts by when it happened.
+ */
+function closeRestarted(state: RequestsState, event: StoredEnvelope): RequestsState {
+  let requests: Record<string, PendingRequest> | undefined;
+  for (const request of Object.values(state.requests)) {
+    if (
+      request.restartedAt === undefined ||
+      request.state !== "open" ||
+      request.sessionId !== event.sessionId ||
+      (event.type !== "session.ended" && request.agentId !== event.agentId) ||
+      (event.late && compareTimestamps(event.occurredAt, askedAt(request)) < 0)
+    )
+      continue;
+    requests ??= { ...state.requests };
+    requests[request.id] = {
+      ...closeLeadNotices(request, () => true, "answered_elsewhere"),
+      state: "answered_elsewhere",
+    };
+  }
+  return requests === undefined ? state : { ...state, requests };
 }
 
 /**

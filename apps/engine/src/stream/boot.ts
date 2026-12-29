@@ -16,6 +16,7 @@ import {
 } from "../storage/index.ts";
 import { registerTimelineRoutes } from "../timelines/index.ts";
 import { ATTENTION_TICK_MS, AttentionFeed, registerAttentionRoute } from "./attention.ts";
+import { bootSeen, type Computer, computerNow } from "./computer.ts";
 import { type ExpiredRequest, expireOpenRequests } from "./expire.ts";
 import { StreamHub } from "./hub.ts";
 import { CUTOFF_DRAIN_TIMEOUT_MS, MAX_SSE_STREAMS, registerStreamRoutes } from "./routes.ts";
@@ -35,6 +36,8 @@ export interface BootOptions {
   queueLimit?: number;
   maxStreams?: number;
   drainTimeoutMs?: number;
+  /** The computer this engine starts on. A test says its own. */
+  computer?: () => Computer;
 }
 
 export interface Engine {
@@ -64,7 +67,7 @@ export interface Engine {
  * listens: open storage (owner-only files, WAL, migrations), make sure the
  * built-in Unsorted project exists, rebuild every stale projection from the
  * event log, expire every request still open (its hook connection died with
- * the old process), then register ingest and the read and stream routes on `app`,
+ * the old process; whether it still waits is said with it), then register ingest and the read and stream routes on `app`,
  * with ingest broadcasting to the stream hub only after COMMIT.
  */
 export function bootEngine(options: BootOptions): Engine {
@@ -77,7 +80,17 @@ export function bootEngine(options: BootOptions): Engine {
       ...(options.logger ? { logger: options.logger } : {}),
     });
     if (rebuilt.length > 0) options.logger?.info({ rebuilt }, "projections rebuilt");
-    const expired = expireOpenRequests(storage, domainReducer, { now });
+    const boot = bootSeen(options.dbPath, (options.computer ?? computerNow)(), now().getTime());
+    const expired = expireOpenRequests(storage, domainReducer, {
+      now,
+      restartedSince: boot.since,
+    });
+    try {
+      boot.remember();
+    } catch (error) {
+      // The next start goes by the uptime instead, or closes what this one closed.
+      options.logger?.warn({ err: error }, "boot not recorded");
+    }
     if (expired.length > 0)
       options.logger?.info({ count: expired.length }, "open requests expired");
     const hub = new StreamHub();
