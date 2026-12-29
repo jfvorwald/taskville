@@ -10,6 +10,13 @@ const web = fileURLToPath(new URL("../../../apps/web", import.meta.url));
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",
+  // Smoke first. Its pairing code is issued when the server starts and is good for ten minutes
+  // (PAIRING_CODE_TTL_MS), which the specs before it can take up: the miniature spec alone takes
+  // seven or more, and pairs with engines of its own.
+  projects: [
+    { name: "smoke", testMatch: "smoke.spec.ts" },
+    { name: "others", testIgnore: "smoke.spec.ts" },
+  ],
   fullyParallel: false,
   workers: 1,
   retries: 0,
