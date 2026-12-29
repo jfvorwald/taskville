@@ -51,6 +51,17 @@ async function where(id: string): Promise<{ x: number; y: number }> {
   return { x: box.x + x, y: box.y + y };
 }
 
+/** Half a second at full speed, and as many frames on a machine that draws a few in that time. */
+const frames = (count: number) =>
+  page.evaluate(
+    (left) =>
+      new Promise<void>((done) => {
+        const next = () => (left-- > 0 ? requestAnimationFrame(next) : done());
+        next();
+      }),
+    count,
+  );
+
 const selected = (id: string) => expect(controls).toHaveAttribute("data-selected-id", id);
 
 test("clicking an agent selects it, and Reset view restores the camera", async () => {
@@ -124,8 +135,9 @@ test("selecting an agent behind a building fades that building, and Escape bring
   // Back to the default view: Review is in the way, and fades.
   await page.getByRole("button", { name: "Reset view" }).click();
   await expect(canvas).toHaveAttribute("data-faded-areas", /review/);
+  // It is listed when it starts to fade, and looked through a quarter of a second of frames later.
+  await frames(30);
   if (process.env.E2E_SCREENSHOT_DIR) {
-    await page.waitForTimeout(400);
     await page.screenshot({ path: `${process.env.E2E_SCREENSHOT_DIR}/occlusion-fade.png` });
   }
 
