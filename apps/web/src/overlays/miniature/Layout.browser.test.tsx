@@ -865,6 +865,22 @@ it.each([
   }
 });
 
+it("keeps the wait time of a request inside its card, however long the folder", async () => {
+  const folders = ["release-preparation-regression-c", "release-preparation-regression-d"];
+  await namesakes("Lin", folders, undefined, "harbour-lights-and-masts-sweep");
+  expect(cards()).toHaveLength(2);
+  for (const card of cards()) {
+    const wait = card.querySelector("bdi")?.parentElement?.lastElementChild?.lastElementChild;
+    if (!wait) throw new Error("no wait time");
+    expect(wait.textContent).toMatch(/\d+\s?[a-z]/u);
+    const edge = card.getBoundingClientRect().right;
+    expect(wait.getBoundingClientRect().left + textWidth(wait)).toBeLessThan(edge - 8);
+    // The end of the folder is what tells them apart, and it is still there.
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    expect(folder.getBoundingClientRect().width).toBeGreaterThan(100);
+  }
+});
+
 it("reads a long name whole in the list of a phone", async () => {
   const name = "Release preparation and regression sweep agent";
   const phone = { width: 390, height: 844 };

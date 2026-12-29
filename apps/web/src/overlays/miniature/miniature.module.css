@@ -244,8 +244,19 @@
   min-width: 1.5em;
 }
 
+/* The project and the wait stand in the row by themselves too: only the project gives way. */
 .layer > .card .where {
+  display: contents;
+}
+
+.layer > .card .where > :first-child {
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+}
+
+.layer > .card .project {
   flex-shrink: 1000;
+  max-width: calc(16em + 6px);
 }
 
 .layer > .card .name[data-long] > :last-child:not(:only-child) {
