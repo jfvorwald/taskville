@@ -12,6 +12,10 @@ export interface Ledger {
   /** How many decisions this window has started for the request. */
   decisions: number;
   sent: boolean;
+  /** When the engine took the answer, by this window's clock: the wait ends there. */
+  sentAt: number | null;
+  /** The working directory of the input that was answered. */
+  sentCwd: string | undefined;
   /** The engine said the request is no longer open. */
   closed: boolean;
   /** The engine said it no longer holds the request, or cannot answer it. */
@@ -36,6 +40,8 @@ export interface Ledger {
 
 const fresh = () => ({
   sent: false,
+  sentAt: null,
+  sentCwd: undefined,
   closed: false,
   released: false,
   holdEnded: false,

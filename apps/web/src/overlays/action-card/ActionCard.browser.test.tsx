@@ -2784,3 +2784,92 @@ describe("ActionCard: the note outlives what becomes of its request", () => {
     for (const key of ["h", "l", "n", "1"]) expect(pressed(key)).toBeNull();
   });
 });
+
+describe("ActionCard: what became of an answer (M11.59)", () => {
+  const at = (ms: number) => new Date(NOW + ms).toISOString();
+
+  const call = (over: Record<string, unknown> = {}) => ({
+    id: "c1",
+    agentId: "a1",
+    sessionId: "sess-1",
+    toolName: "Bash",
+    phase: "succeeded",
+    startedAt: SINCE,
+    finishedAt: at(2000),
+    ...over,
+  });
+
+  /** The recording after the engine took the answer, with what has happened since. */
+  function recorded(
+    store: DataStore,
+    calls: ReturnType<typeof call>[] = [],
+    session: Record<string, unknown> = {},
+  ) {
+    const state = store.getState().state as unknown as {
+      requests: Record<string, Record<string, unknown>>;
+    };
+    store.setState({
+      attention: [],
+      state: {
+        ...state,
+        requests: {
+          "req-1": { ...state.requests["req-1"], state: "answered_here", resolvedAt: at(0) },
+        },
+        toolCalls: Object.fromEntries(calls.map((c) => [c.id, c])),
+        sessions: { "sess-1": { id: "sess-1", ...session } },
+      } as never,
+    });
+  }
+
+  async function answered(button = allow) {
+    const mounted = await mount();
+    await loaded();
+    await button().click();
+    await vi.waitFor(() => expect(stateOf()).toBe("sent"));
+    return mounted;
+  }
+
+  const status = () => cardEl()?.querySelector('[role="status"]')?.textContent;
+  const UNCONFIRMED = "Sent, unconfirmed. Waiting for the agent to report back.";
+
+  it("stops the waiting time when the answer is sent", async () => {
+    const { store } = await answered();
+    await expect.poll(cardText).toContain("Waited 2m 5s");
+    clock = NOW + 60_000;
+    recorded(store);
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(cardText()).toContain("Waited 2m 5s");
+    expect(cardText()).not.toContain("3m 5s");
+  });
+
+  it("keeps the working directory of the request it answered", async () => {
+    const { store } = await answered();
+    recorded(store);
+    await new Promise((r) => setTimeout(r, 150));
+    const cwd = document.querySelector('[data-testid="action-card-cwd"]')?.textContent;
+    expect(cwd).toBe("Working directory: /work/app");
+  });
+
+  it.each([
+    ["the call that asked finished", [call()], {}, "Sent. The command has finished since."],
+    ["it failed", [call({ phase: "failed" })], {}, "Sent. The command has failed since."],
+    ["the turn ended", [], { lastTurnEventAt: at(3000) }, "Sent. The turn has ended since."],
+    ["the session ended", [], { endedAt: at(3000) }, "Sent. The session has ended since."],
+    ["nothing was recorded", [], { lastTurnEventAt: at(-3000) }, UNCONFIRMED],
+    ["the call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
+    ["a later call finished", [call({ startedAt: at(1000) })], {}, UNCONFIRMED],
+    ["a call ended before the answer", [call({ finishedAt: at(-1000) })], {}, UNCONFIRMED],
+    ["another helper's finished", [call({ agentId: "a2" })], {}, UNCONFIRMED],
+    [
+      "one of two that ran finished",
+      [call(), call({ id: "c2", phase: "running" })],
+      {},
+      UNCONFIRMED,
+    ],
+  ] as const)("says what is recorded where %s", async (_when, calls, session, words) => {
+    const { store } = await answered();
+    recorded(store, [...calls], session);
+    await expect.poll(status).toBe(words);
+    expect(cardText()).not.toMatch(/\b(allowed|approved|granted|succeeded)\b/i);
+  });
+});

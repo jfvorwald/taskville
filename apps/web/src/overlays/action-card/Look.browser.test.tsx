@@ -377,7 +377,7 @@ describe("the review card's order", () => {
       "Brindlefin",
       "Kite Fen · Claude Code · Session",
       RUN,
-      "Waiting",
+      "Waited",
       "Sent, unconfirmed",
       "Bash",
       "Open session",

@@ -17,7 +17,12 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { UNTIMED } from "../../data/citySource.ts";
 import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
-import type { Agent, Session } from "../../data/domain.ts";
+import {
+  type Agent,
+  compareTimestamps,
+  type ProjectState,
+  type Session,
+} from "../../data/domain.ts";
 import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
@@ -161,6 +166,36 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   expired: "This request expired. The bridge no longer holds it; answer it in the terminal.",
   closed: "This request is no longer open.",
 };
+
+/**
+ * What the recording holds of an answer sent from here. It never says that the answer did it: the
+ * terminal can answer the same request, so only what happened since is told (M11.59).
+ */
+function sinceSent(state: ProjectState | null | undefined, requestId: string): string {
+  const request = recordOf(state?.requests, requestId);
+  const at = request?.resolvedAt;
+  if (request === undefined || at === undefined) return STATUS_TEXT.sent;
+  const after = (time: string | undefined) => time !== undefined && compareTimestamps(time, at) > 0;
+  // The call it asked about, only where one call of its tool ran from the asking to the answer.
+  const asked = Object.values(state?.toolCalls ?? {}).filter(
+    (call) =>
+      call.agentId === request.agentId &&
+      call.sessionId === request.sessionId &&
+      call.toolName === request.toolName &&
+      call.startedAt !== undefined &&
+      compareTimestamps(call.startedAt, request.openedAt) <= 0 &&
+      (call.finishedAt === undefined ? call.phase === "running" : after(call.finishedAt)),
+  );
+  const phase = asked.length === 1 ? asked[0]?.phase : undefined;
+  if (phase === "succeeded" || phase === "failed") {
+    const what = request.toolName === "Bash" ? "command" : "call";
+    return `Sent. The ${what} has ${phase === "failed" ? "failed" : "finished"} since.`;
+  }
+  const session = recordOf(state?.sessions, request.sessionId ?? "");
+  if (after(session?.endedAt)) return "Sent. The session has ended since.";
+  if (after(session?.lastTurnEventAt)) return "Sent. The turn has ended since.";
+  return STATUS_TEXT.sent;
+}
 
 const NOT_HELD_TEXT = "The hold ended. Answer in the terminal, or open the session.";
 
@@ -717,7 +752,10 @@ function CardBody({
   // The held directory is where the input would run; the session's is only where it has been.
   const heldCwd = nonBlank(shownInput?.cwd);
   const sessionCwd = nonBlank(session?.workingDirectory);
-  const cwd = heldCwd ?? sessionCwd;
+  // Sent, the held input is let go of, and the card still says where it was.
+  const sentCwd = state === "sent" && !privacyMode ? nonBlank(ledger?.sentCwd) : undefined;
+  const shownCwd = heldCwd ?? sentCwd;
+  const cwd = shownCwd ?? sessionCwd;
   const busy = ledger?.busy === true;
   const locked = state !== "open" || busy;
   const canAllow =
@@ -803,8 +841,13 @@ function CardBody({
           note,
         }),
       ({ status }) => {
-        if (status === "delivered") ledger?.change({ sent: true, noteSent: goes });
-        else ledger?.change({ error: "unknown" });
+        if (status !== "delivered") return void ledger?.change({ error: "unknown" });
+        ledger?.change({
+          sent: true,
+          sentAt: knownUntil(store.getState().knownAt, store.now()),
+          sentCwd: shownInput.cwd,
+          noteSent: goes,
+        });
       },
       goes,
     );
@@ -917,7 +960,12 @@ function CardBody({
 
   // A notice can name the session and folder, so privacy never shows one.
   const notice = privacyMode ? "" : (review.notice ?? "");
-  const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
+  const statusText =
+    state === "open"
+      ? notice
+      : state === "sent"
+        ? sinceSent(projectState, requestId)
+        : STATUS_TEXT[state];
   // Which namesake, as their card says it.
   const title = (
     <h2 ref={headingRef} className={styles.title} tabIndex={-1}>
@@ -979,13 +1027,19 @@ function CardBody({
     </div>
   );
   // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
-  const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
+  // An answer sent from here ends the wait.
+  const sentAt = state === "sent" ? (ledger?.sentAt ?? null) : null;
+  const since = formatWaiting((sentAt ?? knownUntil(knownAt, now)) - target.sinceMs);
   const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
   // A source that was not told since when says no wait, open or ended (M12.02).
   const timed = target.sinceMs !== Date.parse(UNTIMED);
   const waited = (timed || state === "open") && (
     <p className={styles.waited} data-testid="action-card-waited">
-      {state !== "open" ? `Waiting ${since}` : timed ? `${need} for ${since}` : need}
+      {state !== "open"
+        ? `${sentAt === null ? "Waiting" : "Waited"} ${since}`
+        : timed
+          ? `${need} for ${since}`
+          : need}
     </p>
   );
   const status = (
@@ -1130,8 +1184,8 @@ function CardBody({
               {...FOCUSABLE}
               onScroll={measure}
             >
-              {`Working directory: ${heldCwd === undefined ? "unknown" : visibleControls(heldCwd)}`}
-              {heldCwd === undefined && sessionCwd !== undefined && (
+              {`Working directory: ${shownCwd === undefined ? "unknown" : visibleControls(shownCwd)}`}
+              {shownCwd === undefined && sessionCwd !== undefined && (
                 <span className={styles.sessionCwd}>
                   {`Session directory (not from the held request): ${visibleControls(sessionCwd)}`}
                 </span>
