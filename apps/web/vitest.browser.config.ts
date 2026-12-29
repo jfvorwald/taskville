@@ -16,6 +16,7 @@ export default defineConfig({
   test: {
     name: "@taskville/web-browser",
     include: ["src/**/*.browser.test.tsx"],
+    setupFiles: ["./test/browser-setup.ts"],
     browser: {
       enabled: true,
       headless: true,
