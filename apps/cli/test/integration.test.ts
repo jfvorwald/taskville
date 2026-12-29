@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { cli, FIXTURES, freePort, GOLDEN, startServe, tempDir } from "./helpers.ts";
+import { cli, FIXTURES, freePort, GOLDEN, recordEngine, startServe, tempDir } from "./helpers.ts";
 
 // End to end in one process: `taskville serve --headless` on a free loopback port with a fixed
 // engine clock, then the commands against it, as in quickstart.md section 2. Goldens are
@@ -270,9 +270,13 @@ describe("serve, projects, ingest, status, requests, follow, unpair", () => {
     const other = tempDir();
     writeFileSync(join(other.path, "token"), "w".repeat(43), { mode: 0o600 });
     chmodSync(join(other.path, "token"), 0o600);
+    // The engine's own record: it proves itself, and then refuses the token.
+    copyFileSync(join(home.path, "engine.json"), join(other.path, "engine.json"));
     const denied = await cli(["project", "list", "--home", other.path, "--url", url]);
     expect(denied.code).toBe(5);
     const port = await freePort();
+    // Recorded, so that it is asked there: and nothing answers.
+    recordEngine(other.path, `http://127.0.0.1:${port}`);
     const unreachable = await cli([
       "project",
       "list",
@@ -282,7 +286,7 @@ describe("serve, projects, ingest, status, requests, follow, unpair", () => {
       `http://127.0.0.1:${port}`,
     ]);
     expect(unreachable.code).toBe(3);
-    expect(unreachable.stderr).toMatch(/unreachable/i);
+    expect(unreachable.stderr).toContain(`Engine unreachable at http://127.0.0.1:${port}`);
     other.remove();
   });
 });

@@ -3,6 +3,7 @@
 // for an engine; `watch off` takes all of it away. No real service manager is ever asked: the
 // commands go to the fake one, and every file lives in a temporary home.
 
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
   chmodSync,
   existsSync,
@@ -17,9 +18,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LiveEngineClient } from "../../src/city-stream.ts";
+import { EngineClient } from "../../src/client.ts";
 import { listPath, type ParentView } from "../../src/commands/install-files.ts";
 import { acquireLock } from "../../src/commands/serve.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
@@ -1771,7 +1773,7 @@ describe("watch off and status on Windows, with a record that came from elsewher
 /** Stops the engine right after its answer to the command that the service shares. */
 function stopsOnceItSaysShared(at: Rig) {
   type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-  const client = LiveEngineClient.prototype as unknown as { fetch: Fetch };
+  const client = EngineClient.prototype as unknown as { fetch: Fetch };
   const real = client.fetch;
   const limit = Error.stackTraceLimit;
   Error.stackTraceLimit = 50;
@@ -1794,15 +1796,16 @@ function stopsOnceItSaysShared(at: Rig) {
   });
 }
 
-/** Leaves the engine recorded, and lets nothing answer where its page is asked for. */
+/** Leaves the engine as it is, and cuts off whoever asks for its page. */
 function pageDoesNotAnswer(at: Rig) {
-  const real = globalThis.fetch;
-  const page = `${at.engine.url()}/`;
-  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    if (String(input) === page) throw new TypeError("fetch failed");
-    return real(input, init);
-  });
-  cleanup.push(() => spy.mockRestore());
+  const started = "http.server.request.start";
+  const cut = (message: unknown) => {
+    const { request } = message as { request: IncomingMessage };
+    const ours = request.headers.host === new URL(at.engine.url()).host;
+    if (ours && request.url === "/") request.socket.destroy();
+  };
+  subscribe(started, cut);
+  cleanup.push(() => void unsubscribe(started, cut));
 }
 
 describe("what --keep and off leave, and what they say of it", { timeout: 60_000 }, () => {
