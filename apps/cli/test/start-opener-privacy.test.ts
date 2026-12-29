@@ -1,10 +1,11 @@
 import { EventEmitter } from "node:events";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { PAIRING_CODE_TTL_MS } from "@taskville/engine/src/auth/pairing.ts";
 import { afterEach, describe, expect, it } from "vitest";
+import { mode } from "../../engine/test/access.ts";
 import { appleScriptOpenLocation, type Io, openUrl, run } from "../src/main.ts";
 import { freePort, tempDir } from "./helpers.ts";
 
@@ -152,8 +153,6 @@ async function launch(s: ReturnType<typeof setup>, io: Partial<Io> = {}) {
     },
   };
 }
-
-const mode = (path: string) => statSync(path).mode & 0o777;
 
 function pagePath(home: string, arg: string): string {
   expect(arg, "the opener must get a file:// URL").toMatch(/^file:\/\//);

@@ -1264,10 +1264,11 @@ function project(text) {
 	};
 	const cwd = value.cwd;
 	if (typeof cwd === "string") {
-		const absolute = cwd.startsWith("/");
+		const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cwd);
+		const absolute = windows || cwd.startsWith("/");
 		if (absolute && (cwd.length > 4096 || /[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd))) return null;
 		if (cwd.length <= 4096) {
-			if (isUnsafeContext(cwd, "/")) return null;
+			if (isUnsafeContext(cwd, windows ? /[\\/]/ : "/")) return null;
 			if (absolute) payload.cwd = cwd;
 		}
 	}

@@ -8,7 +8,7 @@ import {
   privateDirProblem,
   type StatLike,
 } from "../../src/commands/install-files.ts";
-import { guardRealSettings, mode, type Sandbox, sandbox, tv } from "./helpers.ts";
+import { guardRealSettings, mode, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
 
 // M2.23 (#212, M2.11 F3): the installer applies the engine's rule to the Taskville home and its
 // hooks directory: refuse another owner and group/other write; refuse a parent others can write
@@ -53,7 +53,9 @@ describe("privateDirProblem (injected stat)", () => {
   });
 });
 
-describe("parentDirProblem (injected stat)", () => {
+// The Unix rule of owners and modes, with `/` paths. Windows reads access lists instead
+// (windows-check-first.test.ts, engine test/config/private-files.test.ts).
+describe.skipIf(WINDOWS)("parentDirProblem (injected stat)", () => {
   const ME = 1000;
   /** `dirs` are directories by path and mode; `links` map a link path to its target. */
   const view = (
@@ -178,7 +180,8 @@ describe("parentDirProblem (injected stat)", () => {
   });
 });
 
-describe("install against a home that is not private", () => {
+// `chmod` opens nothing on Windows; windows.test.ts tries a home others may open with `icacls`.
+describe.skipIf(WINDOWS)("install against a home that is not private", () => {
   const args = (box: Sandbox) => [
     "install",
     "claude-code",

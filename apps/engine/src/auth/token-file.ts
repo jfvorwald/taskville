@@ -7,7 +7,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { privateFilesProblem } from "../config/private-files.ts";
+import { dirname } from "node:path";
+import { privateHomeProblem } from "../config/private-files.ts";
 import { generateSecret } from "./secrets.ts";
 
 /** Raised when a token file exists but cannot be trusted. Never carries the token value. */
@@ -26,15 +27,16 @@ const NONBLOCK = constants.O_NONBLOCK ?? 0;
  * (it is the Taskville home, owned by the config module).
  *
  * An existing file is refused if it is a symlink, not a regular file, owned by
- * another user, readable or writable by group or others, or does not hold a
+ * another user, readable or writable by group or others (on Windows: in a home
+ * whose access list does not pass, `private-files.ts`), or does not hold a
  * plausible token. The caller decides how to report that; the file is never
  * silently rewritten, because the bridge token may be referenced elsewhere.
  */
 export function loadOrCreateToken(path: string, platform: string = process.platform): string {
-  const problem = privateFilesProblem(platform);
+  const problem = privateHomeProblem(dirname(path), { platform });
   if (problem !== undefined) throw new TokenFileError(problem);
   const created = tryCreate(path);
-  return created ?? readExisting(path);
+  return created ?? readExisting(path, platform);
 }
 
 function tryCreate(path: string): string | undefined {
@@ -63,7 +65,7 @@ function tryCreate(path: string): string | undefined {
   return token;
 }
 
-function readExisting(path: string): string {
+function readExisting(path: string, platform: string): string {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | NOFOLLOW | NONBLOCK);
@@ -78,7 +80,8 @@ function readExisting(path: string): string {
     if (uid !== undefined && stats.uid !== uid) {
       throw new TokenFileError(`token file ${path} is owned by another user`);
     }
-    if ((stats.mode & 0o077) !== 0) {
+    // Windows reports every file as open to all; there the home's access list was checked.
+    if (platform !== "win32" && (stats.mode & 0o077) !== 0) {
       const mode = (stats.mode & 0o777).toString(8).padStart(3, "0");
       throw new TokenFileError(`token file ${path} has mode ${mode}; run: chmod 600 ${path}`);
     }

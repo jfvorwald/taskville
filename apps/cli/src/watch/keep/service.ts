@@ -20,7 +20,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import {
   ownGroup,
@@ -422,8 +421,8 @@ export function keptProblems(
     view,
   }: { platform: string; node: string; script: string; view?: ParentView | undefined },
 ): { why: string[]; auth: boolean } {
-  const unsupported = privateFilesProblem(platform);
-  if (unsupported !== undefined) return { why: [unsupported], auth: false };
+  // The service that would start it is not ready there.
+  if (platform === "win32") return { why: ["`--keep` is not ready on Windows yet."], auth: false };
   const why: string[] = [];
   let auth = false;
   const open = homeProblem(home, view);

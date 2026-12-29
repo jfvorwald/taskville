@@ -5,19 +5,16 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cli, freePort, startServe, tempDir } from "./helpers.ts";
 
 // M13.02: `project add`, `init` and `doctor` with Windows paths. `io.platform` picks the rules, so
-// the first two groups run everywhere. Those that need a real engine run where one starts, which
-// on this branch Windows is not.
+// the first two groups run everywhere against a real engine.
 
 const dirs: { remove: () => void }[] = [];
-const engineHome = tempDir("taskville-winpaths-");
+const engineHome = tempDir("tv-winp-");
 dirs.push(engineHome);
-let serve: Awaited<ReturnType<typeof startServe>> | undefined;
-let url = "http://127.0.0.1:1";
+let serve: Awaited<ReturnType<typeof startServe>>;
+let url = "";
 const at = () => ["--home", engineHome.path, "--url", url];
-const engineStarts = process.platform !== "win32";
 
 beforeAll(async () => {
-  if (!engineStarts) return;
   serve = await startServe(
     engineHome.path,
     await freePort(),
@@ -26,7 +23,7 @@ beforeAll(async () => {
   url = serve.url;
 });
 afterAll(async () => {
-  await serve?.stop();
+  await serve.stop();
   for (const d of dirs) d.remove();
 });
 
@@ -37,7 +34,7 @@ const roots = async (id: string) => {
   )?.roots;
 };
 
-describe.runIf(engineStarts)("project add on Windows", () => {
+describe("project add on Windows", () => {
   const add = (id: string, root: string, cwd: string) =>
     cli(["project", "add", "--name", id, "--root", root, ...at()], { cwd, platform: "win32" });
 
@@ -98,9 +95,9 @@ describe("doctor on Windows", () => {
   });
 });
 
-describe.runIf(engineStarts && process.platform === "win32")("init on Windows", () => {
+describe.runIf(process.platform === "win32")("init on Windows", () => {
   it("knows a project that was added with the letters in another case", async () => {
-    const dir = tempDir("taskville-winpaths-init-");
+    const dir = tempDir("tv-winp-init-");
     dirs.push(dir);
     const repo = join(realpathSync(dir.path), "Repo");
     mkdirSync(repo);

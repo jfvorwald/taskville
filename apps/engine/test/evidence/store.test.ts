@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import {
 } from "../../src/evidence/index.ts";
 import type { EvidenceSink } from "../../src/sources/claude-code/index.ts";
 import { Database } from "../../src/storage/sqlite.ts";
+import { mode as modeOf } from "../access.ts";
 import { fakeGithubToken } from "../ingest/helpers.ts";
 
 let dir = "";
@@ -48,10 +49,9 @@ describe("openEvidenceStore", () => {
   it("creates evidence.db owner-only, in WAL mode", () => {
     const s = store();
     s.store("p", [{ toolCallId: "t1", input: { a: 1 } }]);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(modeOf(path)).toBe(0o600);
     for (const suffix of ["-wal", "-shm"]) {
-      if (existsSync(`${path}${suffix}`))
-        expect(statSync(`${path}${suffix}`).mode & 0o777).toBe(0o600);
+      if (existsSync(`${path}${suffix}`)) expect(modeOf(`${path}${suffix}`)).toBe(0o600);
     }
     expect(s.journalMode()).toBe("wal");
   });

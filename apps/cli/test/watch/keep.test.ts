@@ -161,6 +161,8 @@ async function rig({ key = true } = {}) {
     holds: undefined as Promise<void> | undefined,
     /** The unit its `service` was started from. */
     started: "",
+    /** The home that unit names, where it is not the engine's own path. */
+    home: undefined as string | undefined,
   };
   const services = {
     node,
@@ -190,7 +192,7 @@ async function rig({ key = true } = {}) {
       }
       if (verb === "restart" && !manager.startsNothing) {
         manager.started = name;
-        manager.service = watch(["run"]);
+        manager.service = watch(["run"], {}, manager.home);
       }
       if (verb === "disable" && name === manager.started) await manager.service?.stop();
       if (verb === "is-active") return { ok: running || manager.holding, out: "" };
@@ -1635,5 +1637,132 @@ describe("watch status, where sharing is kept", { timeout: 60_000 }, () => {
     expect(text).toMatch(/Sharing is off/);
     expect(text).toContain(`journalctl --user -u ${at.unitNames()[0]}`);
     expect(readRecord(at.engine.home)).toBeUndefined();
+  });
+});
+
+/** A path to the engine's home through a link, and a way to point that link at another folder. */
+function throughLink(at: Rig) {
+  const dir = tempDir("taskville-way-");
+  cleanup.push(() => dir.remove());
+  const link = join(dir.path, "link");
+  const other = join(dir.path, "other");
+  const elsewhere = join(other, "home");
+  mkdirSync(elsewhere, { recursive: true, mode: 0o700 });
+  symlinkSync(dirname(at.engine.home), link);
+  const repoint = () => {
+    rmSync(link);
+    symlinkSync(other, link);
+  };
+  return { home: join(link, "home"), elsewhere, repoint };
+}
+
+describe("where the home's path comes to lead elsewhere", { timeout: 60_000 }, () => {
+  it("takes no keep lock and reads no record after the question", async () => {
+    const at = await rig();
+    const way = throughLink(at);
+    let release: (() => void) | undefined;
+    const command = at.watch(
+      ["on", "--keep", "--relay", at.relay.url],
+      {
+        stdoutIsTTY: true,
+        confirm: async () => {
+          // Either would be refused in its own words, were it looked at.
+          release = await acquireLock(at.engine.home, { file: "watch-keep.lock" });
+          writeFileSync(join(at.engine.home, "watch-keep.json"), "{}", { mode: 0o600 });
+          way.repoint();
+          return true;
+        },
+      },
+      way.home,
+    );
+
+    expect(await command.done).toBe(130);
+    release?.();
+    expect(command.said.err).toContain("no longer leads to");
+    expect(command.said.err).toContain("Nothing is shared.");
+    expect(at.unitNames()).toEqual([]);
+    expect(readdirSync(way.elsewhere)).toEqual([]);
+  });
+
+  it("takes back what --keep wrote where the path moves before the service shares", async () => {
+    const at = await rig();
+    const way = throughLink(at);
+    at.manager.home = way.home;
+    let release = () => {};
+    at.manager.holds = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const command = at.watch(
+      ["on", "--keep", "--relay", at.relay.url],
+      { confirm: async () => true, stdoutIsTTY: true },
+      way.home,
+    );
+    await vi.waitFor(() => expect(at.unitNames()).toHaveLength(1), WAIT);
+    // The record and the unit name the home as it was given, which `watch off` follows.
+    expect(at.kept().home).toBe(way.home);
+    expect(readFileSync(at.unit(), "utf8")).toContain(way.home);
+    way.repoint();
+    release();
+
+    expect(await command.done).toBe(130);
+    expect(command.said.err).toContain("no longer leads to");
+    expect(at.kept()).toBeUndefined();
+    expect(at.unitNames()).toEqual([]);
+    expect(readdirSync(way.elsewhere)).toEqual([]);
+  });
+
+  it("ends the service, which holds its folder as `watch on` does", async () => {
+    const at = await rig();
+    const way = throughLink(at);
+    at.manager.home = way.home;
+    const command = at.watch(
+      ["on", "--keep", "--relay", at.relay.url],
+      { confirm: async () => true, stdoutIsTTY: true },
+      way.home,
+    );
+    expect(await command.done, command.said.err).toBe(0);
+
+    way.repoint();
+
+    expect(await at.manager.service?.done).toBe(0);
+    expect(at.manager.service?.said.err).toContain("no longer leads to");
+    expect(at.manager.service?.said.out).toContain("Sharing is off.");
+    expect(lockHolder(at.engine.home)).toBeUndefined();
+    // The yes stays: only `watch off` takes it back.
+    expect(at.kept().home).toBe(way.home);
+    expect(readdirSync(way.elsewhere)).toEqual([]);
+  });
+});
+
+describe("watch off and status on Windows, with a record that came from elsewhere", () => {
+  /** Stands in for PowerShell: local drives, and a home only this account may open. */
+  const windows: WatchIo["checkWindows"] = (_script, env) => {
+    if (env.TASKVILLE_DRIVE !== undefined) return "Fixed";
+    const me = "S-1-5-21-1-2-3-1001";
+    const list = `A;2032127;3;${me}`;
+    const above = (env.TASKVILLE_CHECK_ABOVE ?? "").split("\n").filter(Boolean);
+    const lines = above.map((path) => `above\tplain\t${me}\t${list}\t${path}`);
+    lines.push(`item\tfolder\t${me}\t${list}\t`);
+    return [`me\t${me}`, "volume\tFixed\tNTFS", ...lines, `end\t${lines.length}`, ""].join("\n");
+  };
+
+  it("says nothing of a service, asks no service manager and leaves no record", async () => {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    await at.manager.service?.stop();
+    at.manager.calls.length = 0;
+    const io = { platform: "win32", checkWindows: windows } as Partial<WatchIo>;
+
+    const status = at.watch(["status"], io);
+    expect(await status.done, status.said.err).toBe(0);
+    expect(status.said.out).not.toMatch(/comes? back|is kept|watch off/);
+
+    // Nor is a lock left beside it waited for.
+    cleanup.push(await acquireLock(at.engine.home, { file: "watch-keep.lock" }));
+    const off = at.watch(["off"], io);
+    expect(await off.done, off.said.err).toBe(0);
+    expect(off.said.out).toBe("Sharing is already off.\n");
+    expect(at.manager.calls).toEqual([]);
+    expect(at.kept()).toBeUndefined();
   });
 });

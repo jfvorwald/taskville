@@ -269,7 +269,8 @@ describe("with an engine that is running", () => {
         await ask.getByLabel("Pairing link").press("Enter");
       };
       const says = (text: RegExp) =>
-        expect.poll(() => ask.getByRole("alert").textContent()).toMatch(text);
+        // The engine's page is loaded twice before a used link is called one.
+        expect.poll(() => ask.getByRole("alert").textContent(), { timeout: 15_000 }).toMatch(text);
       await give("open sesame");
       await says(/not a pairing link/);
       await give(`http://127.0.0.1:${await freePort()}/#pair=abc`);
@@ -1267,14 +1268,15 @@ describe.each(STORES)("the city's window, in the %s store, refuses", (store) => 
   it("another address, a new window, permissions, downloads and Node", async () => {
     reached.length = 0;
     const { other, page } = await open();
-    // No spell checker in this store: it would fetch a dictionary.
+    // No spell checker in this store: it would fetch a dictionary. macOS has one of its own, which
+    // fetches nothing, and there the list of languages cannot be emptied.
     expect(
       await app.app.evaluate(({ BrowserWindow }) => {
         const [window] = BrowserWindow.getAllWindows();
         const of = window?.webContents.session;
         return [of?.isSpellCheckerEnabled(), of?.getSpellCheckerLanguages()];
       }),
-    ).toEqual([false, []]);
+    ).toEqual([false, process.platform === "darwin" ? expect.any(Array) : []]);
     const stillThere = async () => {
       await new Promise((done) => setTimeout(done, 500));
       expect(new URL(page.url()).origin).toBe(engine.origin);

@@ -5,6 +5,7 @@
 import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WatchInput } from "@taskville/domain/watch";
+import { openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { WATCH_NAME_MAX, watchNameSchema } from "@taskville/protocol";
 import { CliError, EXIT } from "../errors.ts";
@@ -65,6 +66,8 @@ export function setName(home: string, of: "sessions" | { project: string }, name
       : { ...names, projects: { ...names.projects, [of.project]: name } };
   const path = join(home, NAMES_FILE);
   const temp = `${path}.${process.pid}.tmp`;
+  const problem = openPrivateHome(home);
+  if (problem !== undefined) throw new CliError(EXIT.auth, problem);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   rmSync(temp, { force: true });
   writeFileSync(temp, `${JSON.stringify(next)}\n`, { mode: 0o600, flag: "wx" });

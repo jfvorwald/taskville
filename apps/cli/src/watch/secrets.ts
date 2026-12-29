@@ -7,14 +7,19 @@ import {
   constants,
   fstatSync,
   linkSync,
+  lstatSync,
   openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
-import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
+import {
+  type PrivateOptions,
+  privateHomeProblem,
+  type RunPowerShell,
+} from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { type RelayAddress, relayAddress } from "./address.ts";
@@ -32,6 +37,12 @@ const RIG_LINE = /^(tvw_[A-Za-z0-9_-]{43})(?:,([0-9a-f]{32}\.access),([0-9a-f]{6
 const ID_SECRET = /^[A-Za-z0-9_-]{43,}$/;
 
 const refused = (message: string) => new CliError(EXIT.auth, message);
+
+/** On Windows: throws unless the home's access list passes (`private-files.ts`). */
+function requirePrivateHome(home: string, options: PrivateOptions): void {
+  const problem = privateHomeProblem(home, options);
+  if (problem !== undefined) throw refused(problem);
+}
 
 export interface RigLine {
   key: string;
@@ -53,20 +64,17 @@ export function passInTheClear(where: string): CliError {
   );
 }
 
-/** Throws where private files cannot be checked, so that no key is kept there. */
-function requirePrivateFiles(platform: string | undefined): void {
-  const problem = privateFilesProblem(platform);
-  if (problem !== undefined) throw refused(problem);
-}
-
 /** Keeps the line with the relay it is for. `replace` puts it in another relay's place. */
 export function storeRigKey(
   home: string,
   line: string,
   to: RelayAddress,
-  { replace = false, platform }: { replace?: boolean; platform?: string } = {},
+  {
+    replace = false,
+    platform,
+    run,
+  }: { replace?: boolean; platform?: string; run?: RunPowerShell } = {},
 ): void {
-  requirePrivateFiles(platform);
   if (rigLine(line) === undefined) {
     throw refused(
       `Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters, alone or followed by a comma, the pass's client ID, a comma and its secret)`,
@@ -76,6 +84,8 @@ export function storeRigKey(
   // an older key, and not through a link.
   const path = join(home, RIG_KEY_FILE);
   const temp = `${path}.${process.pid}.tmp`;
+  // Looked up again right before: a person may take minutes to type the key.
+  requirePrivateHome(home, { platform, run, fresh: true });
   rmSync(temp, { force: true });
   writeFileSync(temp, `${line}\n${to.url}\n`, { mode: 0o600, flag: "wx" });
   try {
@@ -95,8 +105,11 @@ export function storeRigKey(
  * user, closed to others, and no link. The engine's own reading is not used, because it makes a
  * missing file, and a key made up here would be no rig's.
  */
-function readKeyFile(path: string, platform: string | undefined): string {
-  requirePrivateFiles(platform);
+function readKeyFile(path: string, platform: string): string {
+  // Windows has no O_NOFOLLOW, and a file link there may name a path on the network.
+  if (platform === "win32" && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw refused(`The key file ${path} is a symlink`);
+  }
   let fd: number;
   try {
     // Without blocking, or a pipe in the file's place would hold the open.
@@ -111,11 +124,12 @@ function readKeyFile(path: string, platform: string | undefined): string {
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) throw refused(`The key file ${path} is not a regular file`);
+    requirePrivateHome(dirname(path), { platform });
     const uid = process.getuid?.();
     if (uid !== undefined && stats.uid !== uid) {
       throw refused(`The key file ${path} is owned by another user`);
     }
-    if ((stats.mode & 0o077) !== 0) {
+    if (platform !== "win32" && (stats.mode & 0o077) !== 0) {
       const mode = (stats.mode & 0o777).toString(8).padStart(3, "0");
       throw refused(`The key file ${path} has mode ${mode}; run: chmod 600 ${path}`);
     }
@@ -126,7 +140,7 @@ function readKeyFile(path: string, platform: string | undefined): string {
 }
 
 /** The stored line and the relay it is for, both checked. An older file names no relay. */
-function readStored(home: string, platform: string | undefined) {
+function readStored(home: string, platform: string = process.platform) {
   const path = join(home, RIG_KEY_FILE);
   const text = readKeyFile(path, platform).replace(/\n$/, "");
   const [line = "", address, ...more] = text.split("\n");

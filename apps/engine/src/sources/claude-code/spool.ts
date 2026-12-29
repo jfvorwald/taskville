@@ -393,6 +393,9 @@ interface FileRead {
   cut: number | undefined;
 }
 
+/** Windows has no O_NOFOLLOW, so a link is looked for before the open. */
+const isLink = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink();
+
 /**
  * Reads lines while the budget allows, charging it as it goes. Refuses (undefined) anything that
  * is not a regular file owned by this user, without following a symlink. A line
@@ -405,6 +408,7 @@ async function readSpoolFile(
 ): Promise<FileRead | undefined> {
   let handle: FileHandle;
   try {
+    if (isLink(path)) return undefined;
     handle = await open(path, constants.O_RDONLY | NOFOLLOW | NONBLOCK);
   } catch {
     return undefined;
@@ -572,6 +576,7 @@ function quarantine(dir: string, entry: Entry, names: SpoolNames): boolean {
   const text = `{"payload":${JSON.stringify(masked(entry.payload))},"sourceEventId":${JSON.stringify(entry.sourceEventId)},"spooledAt":${JSON.stringify(entry.spooledAt)}}\n`;
   let fd: number | undefined;
   try {
+    if (isLink(join(dir, names.poison))) return false;
     fd = openSync(
       join(dir, names.poison),
       constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | NOFOLLOW | NONBLOCK,

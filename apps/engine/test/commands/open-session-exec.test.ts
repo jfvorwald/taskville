@@ -27,7 +27,14 @@ import {
 //     defaultIsDirectory (real fs.stat). Tests that use the fake cwd /Users/dev/repo (absent on
 //     this machine) inject `isDirectory: async () => true`.
 
-const NASTY_NAME = "; $(whoami) `id` | & > \"' *";
+/** Windows allows no `|`, `>`, `"` or `*` in a name; `%` and `^` are its shell's own. */
+const NASTY_NAME =
+  process.platform === "win32" ? "; $(whoami) `id` & %PATH% ^ '" : "; $(whoami) `id` | & > \"' *";
+/** An opener that does nothing but end with `code`. */
+const ends = (code: 0 | 1) =>
+  process.platform === "win32"
+    ? [process.execPath, "-e", `process.exit(${code})`]
+    : [code === 0 ? "/usr/bin/true" : "/usr/bin/false"];
 const GRACE_MS = 200;
 
 let root: string;
@@ -135,7 +142,7 @@ setTimeout(() => writeFileSync(process.argv[3], "finished"), 1500);
   it("reports failed with the exit code when the opener exits non-zero inside the grace window", async () => {
     const execFile = createDefaultExecFile({ graceMs: 2000 });
     const result = await openSession(request(), {
-      config: { sessionOpener: ["/usr/bin/false"] },
+      config: { sessionOpener: ends(1) },
       execFile,
     });
     expect(result.status).not.toBe("opened");
@@ -146,7 +153,7 @@ setTimeout(() => writeFileSync(process.argv[3], "finished"), 1500);
   it("reports opened when the opener exits 0 inside the grace window", async () => {
     const execFile = createDefaultExecFile({ graceMs: 2000 });
     const result = await openSession(request(), {
-      config: { sessionOpener: ["/usr/bin/true"] },
+      config: { sessionOpener: ends(0) },
       execFile,
     });
     expect(result).toEqual({ status: "opened", sessionId: "sess-1", cwd: root });
