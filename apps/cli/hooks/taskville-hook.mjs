@@ -200,13 +200,14 @@ function isRunning(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // EPERM: it is there, and belongs to somebody else.
+    return error.code === "EPERM";
   }
 }
 
 function token(home, name) {
-  const first = readSmall(join(home, name))?.split("\n")[0] ?? "";
+  const first = readSmall(join(home, name))?.split(/\r?\n/)[0] ?? "";
   return /^[A-Za-z0-9_-]{32,4000}$/.test(first) ? first : undefined;
 }
 

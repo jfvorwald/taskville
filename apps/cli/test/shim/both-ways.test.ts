@@ -656,6 +656,62 @@ describe("taskville-hook.mjs reads engine.json as JSON", () => {
   });
 });
 
+// A file that was edited on Windows ends its lines with CR and LF.
+describe("taskville-hook.mjs reads a token file with CRLF line ends", () => {
+  it("sends an event with it", async () => {
+    const w = await world();
+    writeFileSync(join(w.home, "token"), `${TOKEN}\r\n`, { mode: 0o600 });
+
+    const { sent, waits } = await deliver(node, w);
+
+    expect(sent.map((r) => r.headers.authorization)).toEqual([`Bearer ${TOKEN}`]);
+    expect(waits).toEqual([]);
+  });
+
+  it("forwards a permission request with it", async () => {
+    const w = await world(status(200, "{}"));
+    writeFileSync(join(w.home, "bridge-token"), `${BRIDGE}\r\n`, { mode: 0o600 });
+
+    await run(w, node.permission(w), '{"hook_event_name":"PermissionRequest"}');
+
+    expect(w.engine.requests.map((r) => r.headers.authorization)).toEqual([`Bearer ${BRIDGE}`]);
+  });
+});
+
+// EPERM: the process is there, and belongs to somebody else.
+describe("taskville-hook.mjs, where it may not signal a process", () => {
+  const code = "process.kill=()=>{throw Object.assign(new Error(),{code:'EPERM'})}";
+  const unsignalled = ([runtime = "", ...args]: string[]) => [
+    runtime,
+    "--import",
+    `data:text/javascript,${code}`,
+    ...args,
+  ];
+
+  it("takes the engine for running", async () => {
+    const w = await world();
+
+    await run(w, unsignalled(node.tool(w, "claude-code")), pretty);
+
+    expect([w.engine.requests.length, spooled(w).length]).toEqual([1, 0]);
+  });
+
+  it("leaves the lock of its holder", async () => {
+    const w = await world();
+    rmSync(join(w.home, "engine.json"));
+    const lock = join(w.spool, "claude-code.lock");
+    mkdirSync(lock, { recursive: true, mode: 0o700 });
+    writeFileSync(join(lock, "pid"), `${deadPid()}\n`);
+
+    await run(w, unsignalled(node.tool(w, "claude-code")), pretty);
+
+    expect(readFileSync(join(lock, "pid"), "utf8")).toMatch(/^[0-9]+\n$/);
+    expect(
+      readdirSync(w.spool).filter((n) => /^claude-code\.[0-9a-f-]{36}\.jsonl$/.test(n)),
+    ).toHaveLength(1);
+  });
+});
+
 /** A process number that was used and is free again. */
 function deadPid(): number {
   return spawnSync(RUNTIME, ["-e", ""]).pid;
