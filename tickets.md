@@ -62,10 +62,10 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | done | builder | none | 0122e6ec | All ten GitHub checks. A real engine that hangs is noticed after 42 s; before, not in 62 s. Merged #781 at 7b77f4d3 |
 | M11.55 | [The README, the guide and the pictures show the new city](https://github.com/jfvorwald/taskville/issues/786) | open | builder | M11.58, M11.59 for the last pictures | 715b6a27 | Built and checked on `m11/readme`; waits for the last pictures |
 | M11.56 | [Installing the hooks keeps the settings file and its way back](https://github.com/jfvorwald/taskville/issues/787) | open | builder | M12.10 | 4aaebbd8 | On `m11/install-keeps` |
-| M11.57 | [The commands say what is so, and name a next step that works](https://github.com/jfvorwald/taskville/issues/788) | open | builder | M12.10 | - | Next |
+| M11.57 | [The commands say what is so, and name a next step that works](https://github.com/jfvorwald/taskville/issues/788) | open | builder | M12.10 | 4aaebbd8 | On `m11/command-words` |
 | M11.58 | [A request says truly whether it still waits, and where it can be answered](https://github.com/jfvorwald/taskville/issues/789) | open | builder | none | 87798197 | On `m11/request-truth` |
 | M11.59 | [The card keeps what you type and names what is asked](https://github.com/jfvorwald/taskville/issues/790) | open | builder | none | 87798197 | On `m11/card-words` |
-| M11.60 | [The only project is the sole project for a Codex request](https://github.com/jfvorwald/taskville/issues/791) | open | lead | M11.58 | - | Next |
+| M11.60 | [The only project is the sole project for a Codex request](https://github.com/jfvorwald/taskville/issues/791) | open | lead | none | 87798197 | In #792 |
 
 ## Watch-only live view, local half (M12)
 
@@ -82,7 +82,8 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | done | builder, lead | none | 5f259c0a | `pnpm check` 11,050 workspace tests; `pnpm rehearse:watch` 59 checks and 9 browser tests. Merged #708 at eb9708b6. The paper is on #567 |
 | M12.08 | [The publisher reaches a relay over TLS](https://github.com/jfvorwald/taskville/issues/733) | done | builder | none | ffe8d83c | `pnpm check` 11,383 workspace tests and all GitHub checks. Merged #749 at 8f75cdc8 |
 | M12.09 | [The relay as a Worker, with the page behind the sign-in](https://github.com/jfvorwald/taskville/issues/734) | done | builder, lead | none | 4ffa066f | All ten GitHub checks, 234 relay tests and 9 browser tests. Merged #744 at dcc03d2c |
-| M12.10 | [Sharing comes back after a restart](https://github.com/jfvorwald/taskville/issues/735) | open | builder | none | b1d0ca23 | In #785, waiting for its checks |
+| M12.10 | [Sharing comes back after a restart](https://github.com/jfvorwald/taskville/issues/735) | done | builder | none | b1d0ca23 | All 15 GitHub checks; a real systemd. Merged #785 at 6e0498d7 |
+| M12.13 | [The rehearsal's checks leave no folder behind](https://github.com/jfvorwald/taskville/issues/793) | open | lead | none | 87798197 | In #796 |
 | M12.11 | [The test version, and the proof that strangers are refused](https://github.com/jfvorwald/taskville/issues/736) | open | lead | M12.08 | - | See the [plan](docs/superpowers/plans/2026-12-28-watch-hosted.md) |
 | M12.12 | [The retrospective of M12](https://github.com/jfvorwald/taskville/issues/737) | open | lead | M12.11 | - | See the [plan](docs/superpowers/plans/2026-12-28-watch-hosted.md) |
 
@@ -98,7 +99,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.04 | [The app: find or start the engine, pair, show the city](https://github.com/jfvorwald/taskville/issues/714) | done | builder | M13.01 | 46dd7318 | `pnpm check` 11,818 workspace tests and 65 tests of the real app; seven security reviews. Merged #755 at 187c8dc4 |
 | M13.05 | [Connect a project in the app](https://github.com/jfvorwald/taskville/issues/715) | done | builder, lead | M13.04 | 1950528a | Command line merged #727 at daa44152. All ten GitHub checks, 21 tests of the screen. Merged #776 at 0122e6ec |
 | M13.06 | [Small window, tray, notifications and opening at login](https://github.com/jfvorwald/taskville/issues/716) | done | builder, lead | M13.04 | 0122e6ec | All ten GitHub checks, 97 tests of the real app under a virtual screen, two panels. No real tray or login was seen. Merged #782 at 7e54d848 |
-| M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | open | lead, builder | M13.02, M13.03 | 0122e6ec | Merged #741, #746 and #768 (caf92e91). The whole suite on all three systems merged #740 at 87798197. The app on Windows is on `m13/app-windows` |
+| M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | done | lead, builder | M13.02, M13.03 | 0122e6ec | Merged #741, #746 and #768 (caf92e91). The whole suite on all three systems merged #740 at 87798197. The app on Windows merged #795 at 6e0498d7, all 17 GitHub checks |
 | M13.08 | [Test builds, the proof per system and the paper for G11](https://github.com/jfvorwald/taskville/issues/718) | open | builder, lead | M13.03, 05, 06 | 0122e6ec | Test builds merged #783 at c801f23f: proven on GitHub's Ubuntu and Mac. Windows, the guide and the paper are left |
 | M13.09 | [Ctrl-C ends the engine while a page is open](https://github.com/jfvorwald/taskville/issues/720) | done | lead | none | 71edb449 | `pnpm check` 11,076 workspace tests; exit 0 in 0.55 s. Merged #723 at c4959f72 |
 | M13.10 | [Every command sends its token only to the recorded engine](https://github.com/jfvorwald/taskville/issues/738) | done | builder, lead | M13.04 | 0122e6ec | All ten GitHub checks (12,441 workspace tests), three panels and a security review. Merged #777 at 6610edbe |

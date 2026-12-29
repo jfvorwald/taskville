@@ -101,14 +101,23 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#740](https://github.com/jfvorwald/taskville/pull/740) merged more of [M13.07](tasks/M13.07.md) at 87798197: from now on every pull request runs the whole suite on Linux, macOS and Windows, and the app's tests on Linux and macOS. The whole suite passed on a real Mac for the first time (12,237 tests), and on Windows in three parts.
 
+[#785](https://github.com/jfvorwald/taskville/pull/785) merged [M12.10](tasks/M12.10.md) at 6e0498d7: `taskville watch on --keep` lets sharing come back by itself after a restart, as a user service of systemd on Linux and a launch agent on a Mac. It shows both files and the commands before it asks, starts only programs that no other account can replace, and `taskville watch off` removes all of it. It ran on a real systemd; on a Mac only its tests ran, on GitHub's. No computer was restarted with it.
+
+[#795](https://github.com/jfvorwald/taskville/pull/795) merged [M13.07](tasks/M13.07.md) at 6e0498d7, and #785 with it: the desktop app and its tests run on Windows in the checks of every pull request. The app asks its own engine to stop on a port that nobody else holds, and says in its window why it refuses a home. On GitHub's Windows machine 98 tests passed and 5 were skipped. No person has started, paired, watched and answered with it on Windows yet.
+
 Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m12/keep` ([#785](https://github.com/jfvorwald/taskville/pull/785), #735) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Its checks on GitHub |
-| `m13/app-windows` ([#717](https://github.com/jfvorwald/taskville/issues/717)) | The app on Windows, tested on GitHub's Windows machine | Being built |
+| `m11/install-keeps` ([#787](https://github.com/jfvorwald/taskville/issues/787)) | Installing the hooks keeps the rest of the settings file and its backup | Its checks on GitHub |
+| `m11/sole-project` ([#792](https://github.com/jfvorwald/taskville/pull/792), #791) | A Codex request can be answered in Taskville where there is only one project | Its checks on GitHub |
+| `m11/command-words` ([#788](https://github.com/jfvorwald/taskville/issues/788)) | The commands say what is so, and name a next step that works | Its review |
+| `m11/request-truth` ([#789](https://github.com/jfvorwald/taskville/issues/789)), `m11/card-words` ([#790](https://github.com/jfvorwald/taskville/issues/790)) | A request says truly whether it still waits; the card keeps what you type and names what is asked | Being built |
+| `m11/readme` ([#786](https://github.com/jfvorwald/taskville/issues/786)) | The README, the guide and the pictures | The last pictures |
+| `m12/leftovers` ([#796](https://github.com/jfvorwald/taskville/pull/796), #793) | The rehearsal's checks leave no folder behind on a slow computer | Its checks on GitHub |
+| `m13/windows-build` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | A test build of the app for Windows, and the one command to try it | Being built |
 | `m13/mac-lists` ([#773](https://github.com/jfvorwald/taskville/issues/773)) | On a Mac an access list can open a file to another account, and Taskville does not see it. To be done before any release | Being built |
-| `m13/keep-windows` ([#759](https://github.com/jfvorwald/taskville/issues/759)) | Sharing comes back by itself on Windows too | Being built |
+| `m13/keep-windows` ([#759](https://github.com/jfvorwald/taskville/issues/759)) | Sharing comes back by itself on Windows too | Its review |
 
 Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 

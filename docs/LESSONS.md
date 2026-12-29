@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-332. A look at a refused path can already be a call to another computer
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** builder, lead
+- **What happened** On Windows a home on a share was refused, and the code then asked "is this path mine" to word the refusal. That question alone opens a connection to the server the path names, with the account's credentials.
+- **Lesson** What is refused must not be looked at again, not even to say why. Judge the words of the path first, and word the refusal from them.
+- **Action** The app says the refusal without touching the path (#795).
+
+### L-331. A stand-in kinder than the real program passes a fix that does nothing
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #735 · **Recorded by** builder, lead
+- **What happened** The tests' service manager kept a link that the real `systemctl disable` removes, wherever it points. A fix was written against the stand-in and would have changed nothing on a real system.
+- **Lesson** Try the real program on the case first, write down what it does, and make the stand-in do that.
+- **Action** The stand-in follows what a real systemd was seen to do (#785).
+
 ### L-330. A fresh tester with other habits finds what the reviews did not
 - **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #787 to #790 · **Recorded by** lead
 - **What happened** The installer's code had been through many reviews of links, owners and access lists. A tester who had never seen it put a large number and a leftover marker into a settings file: the number came back rounded, and uninstall deleted the file.
