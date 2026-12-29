@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   accessSync,
@@ -261,6 +262,24 @@ export function privateDirProblem(
 export interface ParentView {
   lstat(path: string): StatLike | undefined;
   readlink(path: string): string;
+  /** A system file's text. A view without it reads none. */
+  read?(path: string): string | undefined;
+  /** What `ls -ld` prints of a path, which says whether it has an access list. */
+  list?(path: string): string | undefined;
+}
+
+/** `ls -ld` of the system, whose mode ends in a mark where there is an access list. */
+export function listPath(path: string): string | undefined {
+  try {
+    return execFileSync("/bin/ls", ["-ld", "--time-style=+", "--", path], {
+      env: { LC_ALL: "C" },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 const realView: ParentView = {
@@ -274,7 +293,83 @@ const realView: ParentView = {
     }
   },
   readlink: (path) => readlinkSync(path),
+  read: (path) => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return undefined;
+    }
+  },
+  list: listPath,
 };
+
+/**
+ * This account's group where nobody else is in it, as Ubuntu gives every account: what that group
+ * may write, no other account may. Undefined, so shared, where the two files do not say so.
+ */
+export function ownGroup(
+  view: ParentView = realView,
+  uid: number | undefined = process.getuid?.(),
+  gid: number | undefined = process.getgid?.(),
+): number | undefined {
+  // Another source of accounts (sssd, LDAP, winbind) may put a second one into the group. No such
+  // file, as with musl, means the two files are all there is.
+  const elsewhere = (view.read?.("/etc/nsswitch.conf") ?? "")
+    .replace(/#.*|\[[^\]\n]*\]/g, "")
+    .split("\n")
+    .map((line) => /^\s*(?:passwd|group|initgroups)(?![\w-])\s*:?(.*)$/.exec(line)?.[1] ?? "")
+    .flatMap((sources) => sources.split(/\s+/))
+    .some((source) => source !== "" && source !== "files" && source !== "systemd");
+  if (elsewhere) return undefined;
+  const rows = (path: string) =>
+    view
+      .read?.(path)
+      ?.split("\n")
+      .map((line) => line.split(":"));
+  const accounts = rows("/etc/passwd");
+  const groups = rows("/etc/group")?.filter((group) => group[2] === String(gid));
+  if (accounts === undefined || groups === undefined || groups.length === 0) return undefined;
+  const mine = accounts.filter((a) => a[2] === String(uid)).map((a) => a[0]);
+  // An account from elsewhere (a directory service) says nothing about who else is in its group.
+  if (mine.length === 0) return undefined;
+  if (accounts.some((a) => a[3] === String(gid) && a[2] !== String(uid))) return undefined;
+  const others = groups.some((group) =>
+    (group[3] ?? "").split(",").some((member) => member !== "" && !mine.includes(member)),
+  );
+  return others ? undefined : gid;
+}
+
+/** Nothing but a blank, or the mark of a security label, after the mode: no access list. */
+const NO_ACCESS_LIST = /^[-d][-rwxsStT]{9}[ .]/;
+
+/** Groups whose right to write lets nobody in who could not do it without. */
+export interface TrustedGroups {
+  /** This account's alone, from `ownGroup`. */
+  own?: number | undefined;
+  /** Who administers the computer, as macOS has one. */
+  admins?: number | undefined;
+}
+
+/**
+ * Why another account may write what `stat` describes: by its mode, or by an access list beside the
+ * account's own group.
+ */
+function openTo(
+  path: string,
+  stat: StatLike,
+  { own, admins }: TrustedGroups,
+  view: ParentView,
+): "mode" | "list" | undefined {
+  if ((stat.mode & GROUP_OTHER_WRITE) === 0) return undefined;
+  if (stat.gid === undefined || (stat.mode & 0o002) !== 0) return "mode";
+  if (stat.gid === admins) return undefined;
+  if (stat.gid !== own) return "mode";
+  // With an access list the group's bits are its mask, so a second account may be let in by name.
+  // No answer counts as one.
+  return NO_ACCESS_LIST.test(view.list?.(path) ?? "") ? undefined : "list";
+}
+
+const closeList = (path: string) => `run setfacl -b ${path} or chmod g-w ${path} first`;
 
 const MAX_SYMLINK_HOPS = 40;
 
@@ -288,15 +383,14 @@ const MAX_SYMLINK_HOPS = 40;
  * excuses the write bits, never the owner. It does not excuse them for a program that later hooks
  * run (`allowSticky` false): once that file is cleaned up, anyone can take its name. The walk stops at the first component that does not
  * exist yet (the home may be created later); the home itself is judged by `privateDirProblem`.
- * `admins` is a group that administers the computer, as macOS has one: what only its members may
- * write, they could replace without it.
+ * `groups` may write without counting as others.
  */
 export function parentDirProblem(
   path: string,
   view: ParentView = realView,
   uid: number | undefined = process.getuid?.(),
   allowSticky = true,
-  admins?: number,
+  groups: TrustedGroups = {},
 ): string | undefined {
   const split = (p: string) => p.split("/").filter((part) => part !== "");
   const trusted = (stat: StatLike) => uid === undefined || stat.uid === uid || stat.uid === 0;
@@ -306,11 +400,15 @@ export function parentDirProblem(
   // An ancestor directory is unsafe when someone else owns it or can write it without the sticky bit.
   const dirProblem = (dir: string, stat: StatLike) => {
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
-    if (!othersWrite(stat, admins)) return undefined;
-    if ((stat.mode & STICKY) !== 0) {
-      return allowSticky
-        ? undefined
-        : `${dir} is writable by other accounts, so one of them could put their own file in the place of ${path} once it is gone`;
+    const sticky = (stat.mode & STICKY) !== 0;
+    const open = sticky && allowSticky ? undefined : openTo(dir, stat, groups, view);
+    if (open === undefined) return undefined;
+    if (open === "list") {
+      return `${dir} may have an access list that lets another account write to it, and so replace ${path}; ${closeList(dir)}`;
+    }
+    // A sticky folder is every account's on purpose: no chmod of it is the answer.
+    if (sticky) {
+      return `${dir} is writable by other accounts, so one of them could put their own file in the place of ${path} once it is gone; keep it in a folder of your own`;
     }
     return `${dir} is writable by other accounts and is not sticky, so one of them could replace ${path}; run chmod go-w ${dir} first`;
   };
@@ -350,32 +448,38 @@ export function parentDirProblem(
   return undefined;
 }
 
-/** Whether an account other than the owner may write, beyond those who administer the computer. */
-const othersWrite = (stat: StatLike, admins: number | undefined) =>
-  (stat.mode & (admins !== undefined && stat.gid === admins ? 0o002 : GROUP_OTHER_WRITE)) !== 0;
-
 /**
  * Why another account could put something else where `path` is, a program or a file that is run
- * later; or undefined. `run` where it is started itself, not read by the program that runs it.
+ * later; or undefined. The file, and each folder above it, through links, is this account's or
+ * root's and closed to others, but for `groups`. `run` where it is started itself, not read by the
+ * program that runs it.
  */
 export function programProblem(
   path: string,
-  { run = true, admins }: { run?: boolean; admins?: number | undefined } = {},
+  {
+    run = true,
+    view = realView,
+    ...groups
+  }: { run?: boolean; view?: ParentView | undefined } & TrustedGroups = {},
 ): string | undefined {
   if (!isAbsolute(path)) return `${path} is not a full path`;
   try {
-    const above = parentDirProblem(path, realView, process.getuid?.(), false, admins);
+    const above = parentDirProblem(path, view, process.getuid?.(), false, groups);
     if (above !== undefined) return above;
     const resolved = realpathSync(path);
     const file = lstatSync(resolved);
     if (!file.isFile()) return `${resolved} is not a file`;
     if (file.uid !== 0 && file.uid !== process.getuid?.()) {
-      return `${resolved} is owned by another user`;
+      return `${resolved} is owned by another user, who could replace it`;
     }
-    if (othersWrite(file, admins)) {
+    const open = openTo(resolved, file, groups, view);
+    if (open === "list") {
+      return `${resolved} may have an access list that lets another account write to it; ${closeList(resolved)}`;
+    }
+    if (open !== undefined) {
       return `${resolved} is writable by other accounts; run chmod go-w ${resolved} first`;
     }
-    if (run) accessSync(resolved, constants.X_OK);
+    accessSync(resolved, run ? constants.X_OK : constants.R_OK);
     return undefined;
   } catch {
     // An inaccessible file or path cannot be verified.
