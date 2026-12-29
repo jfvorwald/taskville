@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 import type { PointSource } from "../host/anchors.ts";
 import type { LayoutCard, LayoutResult, Rect } from "./layout.ts";
 
@@ -6,11 +6,16 @@ import type { LayoutCard, LayoutResult, Rect } from "./layout.ts";
 // second: the cards are laid out again and the lines written where they are, and only a card that
 // has to move is rendered.
 
-/** What was read from the page, kept until something says it may have changed. */
+/**
+ * What was read from the page, kept until something says it may have changed: all of it goes on a
+ * change beside the drawing (`useFrames`), and a size when its element changes it (`useResized`).
+ */
 export interface Measured {
   chrome?: Rect[];
   screen?: Rect[];
   sizes?: Map<string, Pick<LayoutCard, "width" | "height">> | undefined;
+  /** The widest and the tallest number, and the numbers they were read of. */
+  mark?: { readonly of: string; readonly width: number; readonly height: number } | undefined;
 }
 
 /** Changes of the camera or the view: the buildings are only measured again for one of those. */
@@ -36,6 +41,11 @@ export function samePlaces(a: LayoutResult, b: LayoutResult): boolean {
   return places(a) === places(b);
 }
 
+/** Writes only what differs: a line set to where it is already is painted again all the same. */
+function write(element: Element, name: string, value: string): void {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+}
+
 /** Puts each line drawn in `layer` where this layout has it. */
 export function writeLines(layer: Element, { placed }: LayoutResult): void {
   const lines = new Map(placed.map((c) => [c.id, c.line]));
@@ -43,15 +53,31 @@ export function writeLines(layer: Element, { placed }: LayoutResult): void {
     const to = lines.get(group.dataset.line as string);
     if (to === undefined) continue;
     for (const line of group.querySelectorAll("line")) {
-      for (const [name, value] of Object.entries(to)) line.setAttribute(name, `${value}`);
+      for (const [name, value] of Object.entries(to)) write(line, name, `${value}`);
     }
     const end = group.querySelector("circle");
     if (end === null) continue;
-    end.setAttribute("cx", `${to.x1}`);
-    end.setAttribute("cy", `${to.y1}`);
-    group.dataset.x = `${to.x1}`;
-    group.dataset.y = `${to.y1}`;
+    write(end, "cx", `${to.x1}`);
+    write(end, "cy", `${to.y1}`);
+    write(group, "data-x", `${to.x1}`);
+    write(group, "data-y", `${to.y1}`);
   }
+}
+
+/** Tells when an element's size changes on its own, as when a font arrives. */
+export function useResized(changed: () => void) {
+  const observer = useRef<ResizeObserver | null>(null);
+  const watch = useCallback(
+    (element: HTMLElement | null) => {
+      if (element === null) return;
+      observer.current ??= new ResizeObserver(changed);
+      observer.current.observe(element, { box: "border-box" });
+      return () => observer.current?.unobserve(element);
+    },
+    [changed],
+  );
+  useEffect(() => () => observer.current?.disconnect(), []);
+  return watch;
 }
 
 /**
@@ -83,8 +109,14 @@ export function useFrames(
     };
     const overlay = root.closest('[data-testid="overlay-root"]') ?? root;
     const scene = overlay.parentElement ?? overlay;
+    // Neither the drawing itself nor the bubbles' layer, which lies over the page and takes no
+    // room in it, moves anything the cards keep off.
+    const own = ({ target }: MutationRecord) =>
+      root.contains(target) ||
+      (target instanceof Element ? target : target.parentElement)?.closest("[data-anchor-layer]") !=
+        null;
     const watched = new MutationObserver((records) => {
-      if (records.some((record) => !root.contains(record.target))) changed();
+      if (!records.every(own)) changed();
     });
     watched.observe(scene, {
       subtree: true,

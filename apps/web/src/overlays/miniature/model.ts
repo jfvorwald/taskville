@@ -197,6 +197,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   let identified: readonly unknown[] = [];
   let builtFrom: readonly unknown[] = [];
   let built: Card[] = [];
+  /** Each card as last given, and as words, so that one that says the same is the same card. */
+  let given = new Map<string, readonly [string, Card]>();
   let under = new Map<string, Under>();
   /** When a line held under a sentence may change. */
   let dueAt = Number.POSITIVE_INFINITY;
@@ -463,6 +465,23 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   }
 
   /**
+   * `next`, with every card that says what it said before as the very card it was, so that what
+   * draws it need not draw it again; and the very list where all of them are.
+   */
+  function kindred(next: Card[]): Card[] {
+    const held = new Map<string, readonly [string, Card]>();
+    const cards = next.map((card) => {
+      const words = JSON.stringify(card);
+      const before = given.get(card.key);
+      const one = before?.[0] === words ? before[1] : card;
+      held.set(card.key, [words, one]);
+      return one;
+    });
+    given = held;
+    return same(cards, built) ? built : cards;
+  }
+
+  /**
    * Every card there should be, best first. The cards are asked for often, so the same list is
    * given back until the news or a choice has changed, or a held line is due.
    */
@@ -481,7 +500,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       ...input.projects.map((project) => input.connectionOf(project.projectId)),
     ];
     if (!same(from, builtFrom) || input.now >= dueAt) {
-      built = build(input);
+      built = kindred(build(input));
       // Only now: a build that threw is tried again, not answered with the cards of before.
       builtFrom = from;
     }

@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -21,7 +22,7 @@ import { Page } from "../page.ts";
 import { WaitingCount } from "./counts.tsx";
 import { useCovered } from "./covered.ts";
 import { CardFace } from "./faces.tsx";
-import { useFrames } from "./frame.ts";
+import { useFrames, useResized } from "./frame.ts";
 import { useCardList, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
 import { askers } from "./marks.ts";
@@ -114,7 +115,13 @@ export function Reading(props: ReadingProps) {
   const asking = alone ? [] : askers(cards);
   const layer = useRef<HTMLDivElement>(null);
   const draw = useRef(() => {});
-  useFrames(anchors, layer, draw);
+  const measured = useFrames(anchors, layer, draw);
+  const watch = useResized(
+    useCallback(() => {
+      measured.current.mark = undefined;
+      draw.current();
+    }, [measured]),
+  );
   useLayoutEffect(() => {
     draw.current = () => {
       const view = anchors.getViewport();
@@ -124,13 +131,13 @@ export function Reading(props: ReadingProps) {
         const found = person(anchors, row.id, row.urgent);
         if (found !== undefined) people.set(row.id, found);
       }
-      writeMarks(layer.current, asking, people, view);
+      writeMarks(layer.current, asking, people, view, measured.current);
     };
     draw.current();
   });
   const marks = (
     <div ref={layer} className={`${styles.layer} ${styles.small}`}>
-      <Marks asking={asking} />
+      <Marks asking={asking} watch={watch} />
     </div>
   );
   // Who has a row or a slot here has a card: the city's signs give way to it.
