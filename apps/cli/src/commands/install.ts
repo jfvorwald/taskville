@@ -29,9 +29,9 @@ import {
   addOtelSettings,
   addTaskvilleHooks,
   BRIDGE_HOOK_EVENT,
-  BRIDGE_TOKEN_ENV,
   bridgeHookHandler,
   CONTEXT_SHIM_NAME,
+  claudeStart,
   detectIndent,
   HOOK_EVENTS,
   type HookFiles,
@@ -47,7 +47,6 @@ import {
   OTEL_HELPER_NAME,
   othersOtel,
   parseSettings,
-  powershellQuote,
   removeOtelSettings,
   removeTaskvilleHooks,
   renderTelemetryShim,
@@ -532,6 +531,10 @@ export async function install(
       `settings file ${p.target.shown} sets ${others.join(" and ")} to something of its own, which --otel would replace, so nothing was written; take that out first, or install without --otel`,
     );
   }
+  // Said every time: each launch of Claude Code needs it.
+  const token = join(p.home, "bridge-token");
+  const startHint = `To let Claude Code reach the bridge, start it with the token (file ${token}) for that launch only, for example${windows ? " in PowerShell" : ""}: ${claudeStart(token, windows)}\n`;
+
   const hooksDone = alreadyInstalled(settings, command, bridge);
   const otelDone = otel === undefined || hasOtelSettings(settings, port, otel.command);
   const settingsDone = hooksDone && otelDone;
@@ -541,7 +544,7 @@ export async function install(
     otel?.helper.changes !== true &&
     p.values["dry-run"] !== true
   ) {
-    io.stdout(`Already installed in ${showPath(p.target)}; nothing to change.\n`);
+    io.stdout(`Already installed in ${showPath(p.target)}; nothing to change.\n${startHint}`);
     return EXIT.ok;
   }
   let planned = hooksDone ? settings : addTaskvilleHooks(settings, command, bridge);
@@ -588,15 +591,7 @@ export async function install(
   io.stdout(
     `Installed Taskville hooks for ${HOOK_EVENTS.length} events and the permission bridge (${BRIDGE_HOOK_EVENT}) in ${showPath(p.target)}.\n`,
   );
-  // Only the variable name and the token file's path: the token itself is never printed. The hint
-  // sets the variable for the Claude Code launch only, not for the whole shell (decision #284).
-  const token = join(p.home, "bridge-token");
-  const example = windows
-    ? `in PowerShell: $env:${BRIDGE_TOKEN_ENV} = (Get-Content -Raw -LiteralPath ${powershellQuote(token)}).Trim(); claude; Remove-Item Env:${BRIDGE_TOKEN_ENV}`
-    : `env ${BRIDGE_TOKEN_ENV}="$(cat ${shellQuote(token)})" claude`;
-  io.stdout(
-    `To let Claude Code reach the bridge, start it with the token (file ${token}) for that launch only, for example${windows ? " " : ": "}${example}\n`,
-  );
+  io.stdout(startHint);
   if (otel !== undefined) {
     io.stdout(
       `OpenTelemetry export is set to ${url.replace(/localhost/, "127.0.0.1")}/v1/otlp; the engine keeps tokens and cost in memory (the token is read from ${join(p.home, "token")} by the headers helper, never written to settings).\n`,

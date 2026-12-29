@@ -162,6 +162,15 @@ export const WINDOWS_FILTER_NAME = "context-filter.mjs";
 export const powershellQuote = (value: string): string =>
   `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
 
+/**
+ * What starts Claude Code with the bridge token in the file `token`. It names the variable and the
+ * file, never the token, and sets it for that launch only, not for the whole shell (decision #284).
+ */
+export const claudeStart = (token: string, windows: boolean): string =>
+  windows
+    ? `$env:${BRIDGE_TOKEN_ENV} = (Get-Content -Raw -LiteralPath ${powershellQuote(token)}).Trim(); claude; Remove-Item Env:${BRIDGE_TOKEN_ENV}`
+    : `env ${BRIDGE_TOKEN_ENV}="$(cat ${shellQuote(token)})" claude`;
+
 /** A PowerShell command that runs the program named by the first word with the others. */
 export const powershellCommand = (words: string[]): string =>
   `& ${words.map(powershellQuote).join(" ")}`;
