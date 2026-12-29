@@ -72,9 +72,10 @@ What differs:
 - It never makes the home: a folder Node makes takes its parent's access list. Where the home was moved away, the hooks do nothing until the engine or the installer has made it again.
 - The installer checks the Node program before it names it in a hook: no other account may change the file, add to its folder, add folders beside its folder, or replace any folder above it. A hook does not repeat this check. Somebody who can replace that Node already runs what they like as you.
 - The installer makes the Taskville folder with its access list before anything goes into it, and refuses a home whose parent lets another account add folders: it could make the home anew after it was moved away, and the installed hooks would run what lies there. Uninstall the hooks before moving a home away.
-- A new file takes its folder's access list. So a settings file is not rewritten, and no backup
-  copy of it is made, where it has a list or an entry of its own, or where its rewrite would open it
-  to more accounts.
+- A new file takes its folder's access list. So a settings file is rewritten, and a backup copy of
+  it made, only where a new file in its folder gets the same list: the same entries in the same
+  order. Otherwise nothing is written, and the message names the `icacls` command that gives the
+  file its folder's list again.
 - A project can come from an archive with a `.git` file that points at a network share. `init` asks
   Git for the project's folder, and Git itself then looks that share up.
 - `NODE_OPTIONS` in the agent's environment applies to the hook program, as to any Node program the agent starts.

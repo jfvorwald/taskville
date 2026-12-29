@@ -109,14 +109,16 @@ for Codex as a PowerShell command. The user's folder is `USERPROFILE`, never `HO
 refuses, writing nothing, where another account may change that Node or add folders beside the one
 it is in, where the Taskville folder could not be made private, and with `--otel`. A settings file
 with CRLF line ends keeps them, and `uninstall` gives it back byte for byte. Both refuse to rewrite
-a settings file that has an access list or an entry of its own (a new file would not keep it, and no
-backup copy of it is made), that the rewrite would open to more accounts, or that cannot be written.
+a settings file whose access list a new file in its folder would not have, entry for entry and in
+the same order (and then make no backup copy either; the message names `icacls <file> /reset`), or
+that cannot be written.
 Until the yes they only read, so `--dry-run` and a no write nothing; after it they make the missing
 folder and try it with a file that is removed again. Only a hook that is wholly as `install` writes it counts
 as Taskville's: a wrapper of the user's own stays. `init` tries the hooks before it adds the
 project, and adds it only once the folder for the settings is there: where the hooks cannot work, or
-the settings file cannot be replaced, it adds nothing, says why and names `--no-hooks`. `doctor` looks for these hooks in the user's and the project's settings,
-for every program they run, for the hook program and for a home that passes; `curl` is not needed.
+the settings file cannot be replaced, it adds nothing, says why and names `--no-hooks`. Where the settings file cannot be replaced only at the last step, the
+project is there already, and `init` says so and names the `install` command to run. `doctor` looks for these hooks in the user's and the project's settings,
+for every program they run, for the hook program, for the context filter and for a home that passes; `curl` is not needed.
 A program on a share, a device path or a network drive fails without being looked up, and the
 program and the hook script must both be files. The hook
 program never makes the Taskville folder.
