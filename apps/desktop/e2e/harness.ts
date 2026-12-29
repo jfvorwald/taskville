@@ -48,7 +48,7 @@ export const TRAY = SCREEN.length === 0;
 /** A tray can only be made where there is a screen to be had, be it a virtual one. */
 export const TRAY_RUNS = process.platform !== "linux" || Boolean(process.env.DISPLAY);
 
-export const scratch = mkdtempSync(join(tmpdir(), "tv-desktop-e2e-"));
+export const scratch = mkdtempSync(join(tmpdir(), "tv-app-"));
 const cleanups: (() => unknown)[] = [];
 export async function cleanUp(): Promise<void> {
   for (const stop of cleanups.splice(0).reverse()) await stop();
