@@ -23,7 +23,7 @@ Treat the spool and local `$TASKVILLE_HOME/taskville.db` as sensitive. The hook 
 
 ## macOS access lists (M13.15, #773)
 
-On a Mac an access list is separate from the mode: a file that reads 0644 can be writable for an account that its owner let in by name. So wherever Taskville refuses a home, a program or a folder by its mode, it also reads the list with `/bin/ls -lde` (full path, no shell, five seconds, `LC_ALL=C` and no other variable): the hook installer, the engine's home and the folders it makes in it, the command line before it reads `engine.json`, `watch on --keep` and `watch run`, and the desktop app's "Open at login". The relay's rigs folder goes through the engine's check. All of them ask one function, `macListProblem` in `apps/engine/src/config/private-files.ts`.
+On a Mac an access list is separate from the mode: a file that reads 0644 can be writable for an account that its owner let in by name. So wherever Taskville refuses a home, a program or a folder by its mode, it also reads the list with `/bin/ls -lde` (full path, no shell, five seconds, `LC_ALL=C` and no other variable): the hook installer, the engine's home and the folders it makes in it, the command line before it reads `engine.json`, `watch on --keep` and `watch run`, and the desktop app's "Open at login". All of them ask one function, `macListProblem` in `apps/engine/src/config/private-files.ts`.
 
 An entry is refused when it allows an account other than this one and root to write, append, delete, delete what is below, add files or folders, write attributes, change the permissions or take ownership. A right the function does not know is refused too, and so is a list it cannot read. Entries that only deny, which macOS puts on its own folders, and entries that only let somebody read are accepted. The group `admin` is let in only where its write bit already is, for the desktop app. An entry that is only inherited by what is made later (`only_inherit`) counts like any other. The message names the path and `chmod -N <path>`, which takes the whole list away. The installer also copies a shim anew when a list opens the old one.
 
@@ -33,6 +33,7 @@ Not covered:
 - Single files that Taskville reads by their mode are not asked about: `token`, `bridge-token`, `config.json`, `engine.json` and the watch key. A new file has the list its folder hands down, and the folder is checked, so only an entry put on such a file itself gets past.
 - Reading is not refused. An entry that lets another account read a token file opens it, whatever the mode says.
 - The engine judges its home and not the folders above it, as for modes.
+- The self-hosted relay's rigs folder reads the mode only. It is checked at every sign-in, and each look at a list starts a program.
 
 ## Live engine rule (M7.30, #434)
 

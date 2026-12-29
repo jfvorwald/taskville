@@ -16,9 +16,6 @@ export class HomeError extends Error {
   override name = "HomeError";
 }
 
-/** A folder that a macOS access list opens; the message says how to close it. */
-export class AccessListError extends HomeError {}
-
 export interface HomePaths {
   home: string;
   /** Optional user-edited settings (see config.ts). */
@@ -118,7 +115,8 @@ export function ensureHome(
   return { paths, cliToken, bridgeToken };
 }
 
-export function ensurePrivateDir(dir: string, acl: ReadAcl | undefined = readMacList): void {
+/** `acl` reads a macOS access list; null leaves the list unread. */
+export function ensurePrivateDir(dir: string, acl: ReadAcl | null | undefined = readMacList): void {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch (err) {
@@ -137,8 +135,8 @@ export function ensurePrivateDir(dir: string, acl: ReadAcl | undefined = readMac
     throw new HomeError(`${dir} is owned by another user`);
   }
   // Before the mode is touched: a refusal changes nothing.
-  const open = macListProblem(dir, acl);
-  if (open !== undefined) throw new AccessListError(open);
+  const open = macListProblem(dir, acl ?? undefined);
+  if (open !== undefined) throw new HomeError(open);
   if ((stats.mode & 0o777) !== 0o700) chmodSync(dir, 0o700);
 }
 

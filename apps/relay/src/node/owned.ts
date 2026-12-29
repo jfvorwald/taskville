@@ -10,7 +10,7 @@ import {
   readFileSync,
   type Stats,
 } from "node:fs";
-import { AccessListError, ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
+import { ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
 
 /** Its message names the path and what is wrong, for the owner's terminal. */
 export class UntrustedError extends Error {}
@@ -76,10 +76,10 @@ export function ownFolder(folder: string, create: boolean): boolean {
     );
   }
   try {
-    ensurePrivateDir(folder);
-  } catch (error) {
-    // Its own words speak of the Taskville home, but for those of a macOS access list.
-    if (error instanceof AccessListError) throw new UntrustedError(error.message);
+    // The mode only: this runs at every sign-in, and reading a macOS access list starts a program.
+    ensurePrivateDir(folder, null);
+  } catch {
+    // Its own words speak of the Taskville home.
     throw new UntrustedError(`${folder} must be a folder of this account, not a link.`);
   }
   return true;
