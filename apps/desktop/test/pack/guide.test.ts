@@ -36,6 +36,11 @@ describe("the guide's lines for the command of a build", () => {
     expect(guide.replaceAll("`", "")).toContain(TRUST);
   });
 
+  it("are found with the line ends that Git gives a file on Windows, too", () => {
+    const unix = guide.replaceAll("\r\n", "\n");
+    expect(guideLines(unix.replaceAll("\n", "\r\n"))).toEqual(guideLines(unix));
+  });
+
   it("are asked for by name where one is missing", () => {
     expect(() => guideLines("# The desktop app\n")).toThrow("no line for Linux");
   });

@@ -103,6 +103,15 @@ it("on Windows, what we started and has ended has only what was made before it e
   expect(found(all, 2000)).toEqual([11]);
 });
 
+it("on Windows, a child made just before what we started is somebody else's", () => {
+  // The number's last holder made it, a moment before the number was ours.
+  const others = made(20, 10, 950);
+  // Runs still: Windows says when it was made, here by a clock a little behind the one asked.
+  expect(found([made(10, 1, 990), others, made(21, 20, 960), made(11, 10, 995)])).toEqual([10, 11]);
+  // Has ended: what is left to go by is when we asked for it.
+  expect(found([others, made(11, 10, 1100)], 2000)).toEqual([11]);
+});
+
 it.runIf(windows)(
   "on Windows, knows by the times which children are ours",
   { timeout: 120_000 },

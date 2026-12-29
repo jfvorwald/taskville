@@ -98,7 +98,7 @@ taskville uninstall codex --scope project
 
 | It says | Do this |
 | --- | --- |
-| The engine recorded in a file does not answer | Try again. If it stays so, end the process with the number it names |
+| The engine recorded in a file does not answer | Try again. If it stays so, look up the process with the number it names, in Task Manager, Activity Monitor or `ps`. End it only if it is Taskville's engine. If it is another program, or you cannot tell, leave it alone and restart the computer |
 | To restart the engine | The engine is from an older Taskville. Stop it and start it again |
 | The city cannot be drawn | The computer offers no way to draw 3D. Requests and agents are listed instead |
 | A program or folder can be changed by other accounts | Move Taskville to a folder that only you can change. On Windows, a folder inside your user folder. For a checkout on Linux or macOS, `chmod -R go-w` on it |

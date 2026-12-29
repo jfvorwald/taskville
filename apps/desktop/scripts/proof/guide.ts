@@ -33,8 +33,9 @@ export function guideLines(markdown: string): {
   define: Record<System, string>;
   commands: string[];
 } {
+  // Git for Windows writes a file with its own line ends unless told not to.
   const section = /^### The `taskville` command of a build\n([\s\S]*?)(?=^##|(?![\s\S]))/m.exec(
-    markdown,
+    markdown.replaceAll("\r\n", "\n"),
   )?.[1];
   const define = Object.fromEntries(
     (["Linux", "macOS", "Windows"] as const).map((system) => {

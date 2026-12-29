@@ -376,28 +376,27 @@ function running(): Running[] {
   });
 }
 
-/** How far the clock that Windows stamps a process with may be behind the one asked here. */
-const CLOCKS = 100;
-
 /**
  * On Windows, `group` and what it started. Windows keeps a process's parent by its number, also
  * after the parent ended, and gives numbers out again. So a child counts only if it was made while
  * its parent held the number: else an old orphan, the desktop's shell is one, would be ours to end.
  */
 export function byParent(group: number, { from, till }: Led, all: Running[]): Set<number> {
-  const held = (made: number) => made >= from - CLOCKS && (till === undefined || made <= till);
-  // Each member, with when it was made: the leader, also once ended, from when it was started.
-  const members = new Map([[group, from - CLOCKS]]);
+  // While ours runs, the number is its own, and Windows says when it was made. Once it has ended the
+  // number may be somebody else's, and what is left is when it was asked for. A child that Windows
+  // dates before that is left alone, whoever made it.
+  const leader = till === undefined ? all.find((one) => one.pid === group) : undefined;
+  // Each member, with when it was made.
+  const members = new Map([[group, leader?.made || from]]);
   for (let before = 0; before !== members.size; ) {
     before = members.size;
     for (const { pid, of, made = 0 } of all) {
       const since = members.get(of);
-      if (since === undefined || pid === group) continue;
-      if (of === group ? held(made) : made >= since) members.set(pid, made);
+      if (since === undefined || pid === group || made < since) continue;
+      if (of !== group || till === undefined || made <= till) members.set(pid, made);
     }
   }
-  const leader = all.find((one) => one.pid === group);
-  if (leader === undefined || !held(leader.made ?? 0)) members.delete(group);
+  if (leader === undefined) members.delete(group);
   return new Set(members.keys());
 }
 
