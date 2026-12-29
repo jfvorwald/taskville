@@ -15,7 +15,7 @@ import {
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { UNTIMED } from "../../data/citySource.ts";
-import { describeAgent, GUESSED_NEED, INPUT_UNKNOWN } from "../../data/describe.ts";
+import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
 import type { Agent, Session } from "../../data/domain.ts";
 import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
@@ -997,9 +997,9 @@ function CardBody({
     if (state !== "open") action = described.input;
     else if (asksPermission && !sessionOnly) {
       action = described.input ?? described.line;
-      // The exact input stands below it by then, though the recorded one could not be read.
-      if (shownInput !== null && action.endsWith(INPUT_UNKNOWN))
-        action = action.slice(0, -INPUT_UNKNOWN.length);
+      // The exact input stands below it by then, though the recorded one named no operation.
+      if (shownInput !== null && described.unread !== undefined)
+        action = action.slice(0, -described.unread.length);
     } else {
       // The bridge records a question and a plan as requests for permission too.
       action = toolName === "ExitPlanMode" ? "Plan review" : "Answer needed";

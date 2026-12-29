@@ -1,4 +1,5 @@
 import { testRunOf } from "../../../../packages/adapters/src/claude-code/core/activity.ts";
+import { localLine } from "../../../../packages/adapters/src/redact/context.ts";
 import type { Activity } from "../../../../packages/protocol/src/index.ts";
 import { INPUT_PREVIEW_MAX_CHARS } from "../../../../packages/protocol/src/index.ts";
 import { type Surface, withholds } from "./capabilities.ts";
@@ -76,6 +77,8 @@ export interface Description {
   readonly line: string;
   /** What a request asks to run or change, where `line` is the need and then this, unguessed. */
   readonly input?: string;
+  /** What ends `line` where the recorded input names no operation. */
+  readonly unread?: string;
   /** Whether anything in `line` was inferred. */
   readonly guessed: boolean;
   /** `line` says a call failed. */
@@ -183,6 +186,7 @@ interface Doing {
   readonly line: string;
   readonly guessed?: boolean;
   readonly input?: string | undefined;
+  readonly unread?: string | undefined;
   /** `line` names what is worked on, or quotes it. */
   readonly object?: boolean;
   readonly context?: string | undefined;
@@ -250,26 +254,95 @@ function patchInput(patch: string | undefined, known: readonly string[]): string
   return line === "" ? undefined : `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
 }
 
+/** The engine's mark for a value it masked. */
+const MASKED = "[REDACTED:";
+
+/** A preview at the engine's cap may have been cut anywhere. */
+const clipped = (preview: string): boolean => Array.from(preview).length >= INPUT_PREVIEW_MAX_CHARS;
+
+const SHORT_MAX = 40;
+
+/** A value that may be said whole beside a tool's name: short, one line, and safe as a command is. */
+const short = (value: string | undefined): string | undefined =>
+  value !== undefined && Array.from(value).length <= SHORT_MAX && localLine(value) === value
+    ? value
+    : undefined;
+
+function host(url: string | undefined): string | undefined {
+  try {
+    const { protocol, host: named } = new URL(url ?? "");
+    return protocol === "http:" || protocol === "https:" ? short(named) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a fetch, a search or a skill is after, where all of it can be said. */
+function toolObject(
+  toolName: string | undefined,
+  field: (name: string) => string | undefined,
+): string | undefined {
+  if (toolName === "WebFetch") {
+    const to = host(field("url"));
+    return to === undefined ? undefined : `WebFetch ${to}`;
+  }
+  const name = toolName === "WebSearch" ? "query" : toolName === "Skill" ? "skill" : undefined;
+  const said = name === undefined ? undefined : short(field(name));
+  return said === undefined ? undefined : `${toolName} “${said}”`;
+}
+
+/** An MCP tool as its server and its name there, any other by its own name. */
+function toolWords(toolName: string): string | undefined {
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/su.exec(toolName) ?? [];
+  if (server === undefined) return shownName(toolName, 32);
+  const [at, what] = [shownName(server), shownName(tool, 32)];
+  return at === undefined || what === undefined ? undefined : `${at}: ${what}`;
+}
+
+/**
+ * The tool of a permission request whose input names no operation, and in as few words as will do
+ * why nothing of that input is said: it is too long, part of it is masked, or it is not shown.
+ */
+function toolOnly({ id, kind, toolName, inputPreview }: PendingRequest): string | undefined {
+  const tool = kind === "permission" && toolName !== undefined ? toolWords(toolName) : undefined;
+  if (tool === undefined || inputPreview === undefined) return tool;
+  const command = categoryOf(toolName) === "command";
+  if (clipped(inputPreview)) return `${tool}, long ${command ? "command" : "input"}`;
+  if (inputPreview.includes(MASKED)) return `${tool}, part masked`;
+  const held =
+    command &&
+    (recordsPlainCommand(id, toolName) || parsedInput(inputPreview)?.command !== undefined);
+  return held ? `${tool}, command not shown` : tool;
+}
+
+function parsedInput(preview: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(preview);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    // Clipped.
+    return undefined;
+  }
+}
+
 /** A command or file from input that is complete and of a known shape. */
 function requestInput(request: PendingRequest, options: DescriptionOptions): string | undefined {
   const { id, kind, toolName, inputPreview } = request;
   if (kind !== "permission" || inputPreview === undefined) return undefined;
-  if (Array.from(inputPreview).length >= INPUT_PREVIEW_MAX_CHARS) return undefined;
+  if (clipped(inputPreview)) return undefined;
   const plain = recordsPlainCommand(id, toolName);
-  let input: Record<string, unknown> | undefined;
-  try {
-    const parsed: unknown = plain ? undefined : JSON.parse(inputPreview);
-    if (typeof parsed === "object" && parsed !== null) input = parsed as Record<string, unknown>;
-  } catch {
-    // Clipped.
-  }
+  const input = plain ? undefined : parsedInput(inputPreview);
   const field = (name: string) => (typeof input?.[name] === "string" ? input[name] : undefined);
   const category = categoryOf(toolName);
   if (category === "command") {
     const command = localQuote(plain ? inputPreview : field("command"));
     return command === undefined ? undefined : `Run ${command}`;
   }
-  if (category === "other" || category === "search") return undefined;
+  if (category === "other" || category === "search") {
+    return inputPreview.includes(MASKED) ? undefined : toolObject(toolName, field);
+  }
   if (toolName === "apply_patch") {
     return patchInput(plain ? inputPreview : field("command"), options.knownPaths ?? []);
   }
@@ -301,14 +374,20 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   // Of a request a source was told only that there is one, neither kind nor input is said.
   const { untold } = first as PendingRequest & Untold;
   const need = first.kind === "permission" ? "Permission needed" : "Answer needed";
-  const input = untold || options.privacy ? undefined : requestInput(first, options);
-  const operation = input === undefined ? INPUT_UNKNOWN : ` · ${input}`;
-  const line = options.privacy ? need : `${need}${operation}`;
+  const hidden = untold || options.privacy;
+  const input = hidden ? undefined : requestInput(first, options);
+  let unread: string | undefined;
+  if (!hidden && input === undefined) {
+    const tool = toolOnly(first);
+    unread = tool === undefined ? INPUT_UNKNOWN : ` · ${tool}`;
+  }
+  const line = options.privacy ? need : `${need}${unread ?? ` · ${input}`}`;
   const guessed = first.heuristic === true;
   const told = guessed ? `${GUESSED_NEED} · ${line}` : line;
   return {
     state: "needs_you",
     input: guessed ? undefined : input,
+    unread,
     line: untold ? (guessed ? GUESSED_NEED : NEED) : told,
     guessed,
     object: true,
@@ -475,8 +554,11 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
   };
   const role = helper ? "Helper" : "Session";
   const identity = identities?.get(agent.key);
-  const { state, line, input, guessed, failed, object, context, command, waitedMs, moreRequests } =
-    doing(agent, { ...options, privacy: withheld });
+  const { state, line, input, unread, guessed, failed, ...rest } = doing(agent, {
+    ...options,
+    privacy: withheld,
+  });
+  const { object, context, command, waitedMs, moreRequests } = rest;
   // The user's words are never a helper's, a request's or an assignment.
   const asked = withheld || helper ? undefined : localQuote(session?.promptLine);
   // Beside the work only while their turn lasts. A prompt is a turn event itself.
@@ -512,6 +594,7 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
     ...(privacy ? { private: true as const } : {}),
     ...present({
       input,
+      unread,
       project: privacy
         ? identity && `Project ${identity.projectNumber}`
         : shownName(options.projectName, 48),

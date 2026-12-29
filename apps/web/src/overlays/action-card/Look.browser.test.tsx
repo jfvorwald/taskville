@@ -211,12 +211,15 @@ describe("the review card's order", () => {
     },
   );
 
-  it("says in the presenter's words that the operation is unknown", async () => {
+  it.each([
+    ["Bash", "Permission needed · Bash"],
+    [undefined, "Permission needed · Input unknown"],
+  ])("says in the presenter's words what is known of a %s request", async (toolName, says) => {
     await mount({
-      request: { inputPreview: undefined },
+      request: { toolName, inputPreview: undefined },
       input: () => new Promise<Response>(() => {}),
     });
-    expect(part("action-card-action").textContent).toBe("Permission needed · Input unknown");
+    expect(part("action-card-action").textContent).toBe(says);
   });
 
   it.each([
@@ -234,7 +237,7 @@ describe("the review card's order", () => {
   });
 
   it("says it once, not again with the reason it cannot be answered", async () => {
-    await mount({ request: { answerable: false, inputPreview: undefined } });
+    await mount({ request: { answerable: false, toolName: undefined, inputPreview: undefined } });
     await vi.waitFor(() => expect(card().textContent).toContain("not held by Taskville"));
     expect(card().textContent?.match(/Input unknown/gu)).toHaveLength(1);
   });

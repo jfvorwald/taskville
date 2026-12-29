@@ -628,15 +628,126 @@ describe("requests", () => {
     );
   });
 
+  it("says Input unknown only where no tool is named", () => {
+    for (const payload of [{}, { inputPreview: '{"command":"ls"}' }]) {
+      expect(asking(payload).line).toBe("Permission needed · Input unknown");
+    }
+    // A name of which nothing may be shown is no name.
+    expect(asking({ toolName: "\u202e" }).line).toBe("Permission needed · Input unknown");
+  });
+
+  // M11.59 (#790): a known tool is named, whatever can be said of its input.
+  const long = "x".repeat(2000);
+  const capped = (toolName: string, value: unknown) => ({
+    toolName,
+    inputPreview: JSON.stringify(value).slice(0, 2000),
+  });
+  const SECRET = "[REDACTED:github-token]";
+
   it.each([
-    ["clipped", { toolName: "Bash", inputPreview: '{"command":"rm -rf /tm' }],
-    ["as long as the cap", input("Bash", { command: "x".repeat(1986) })],
-    ["of an unknown tool", input("mcp__x__y", { command: "ls" })],
-    ["absent", { toolName: "Bash" }],
-    ["without its field", input("Bash", { description: "List" })],
-    ["for no tool", { inputPreview: '{"command":"ls"}' }],
-  ])("says Input unknown when the input is %s", (_, payload) => {
-    expect(asking(payload).line).toBe("Permission needed · Input unknown");
+    ["a long command", capped("Bash", { command: long }), "Bash, long command"],
+    [
+      "a long PowerShell command",
+      capped("PowerShell", { command: long }),
+      "PowerShell, long command",
+    ],
+    ["a long Write", capped("Write", { file_path: "/p/n.md", content: long }), "Write, long input"],
+    ["a long Edit", capped("Edit", { file_path: "/p/a.ts", old_string: long }), "Edit, long input"],
+    [
+      "a long fetch",
+      capped("WebFetch", { url: "https://a.test/", prompt: long }),
+      "WebFetch, long input",
+    ],
+    [
+      "a long MCP call",
+      capped("mcp__github__create_issue", { body: long }),
+      "github: create_issue, long input",
+    ],
+    [
+      "a command with something masked",
+      input("Bash", { command: `curl -H "x: ${SECRET}z" a` }),
+      "Bash, part masked",
+    ],
+    [
+      "a query with something masked",
+      input("WebSearch", { query: `what is ${SECRET}` }),
+      "WebSearch, part masked",
+    ],
+    [
+      "a fetch with something masked",
+      input("WebFetch", { url: "https://a.test/", prompt: SECRET }),
+      "WebFetch, part masked",
+    ],
+    [
+      "a command that may pass a password",
+      input("Bash", { command: "redis-cli -a synthetic-dummy ping" }),
+      "Bash, command not shown",
+    ],
+    ["a command without its field", input("Bash", { description: "List" }), "Bash"],
+    ["no preview", { toolName: "Bash" }, "Bash"],
+    ["a preview of no known shape", { toolName: "Bash", inputPreview: "ls" }, "Bash"],
+    ["an MCP tool", input("mcp__github__create_issue", { title: "Bug" }), "github: create_issue"],
+    ["an MCP tool with a plain name", input("mcp__solo", {}), "mcp__solo"],
+    ["a search by pattern", input("Grep", { pattern: "x" }), "Grep"],
+    ["a helper", input("Agent", { prompt: "look" }), "Agent"],
+  ])("names the tool of %s", (_, payload, says) => {
+    expect(asking(payload).line).toBe(`Permission needed · ${says}`);
+    expect(asking(payload)).not.toHaveProperty("input");
+  });
+
+  it("cuts a long tool name and drops what would reorder it, saying that it is cut", () => {
+    const name = `mcp__${"s".repeat(40)}__\u202e${"t".repeat(60)}`;
+    expect(asking(input(name, {})).line).toBe(
+      `Permission needed · ${"s".repeat(21)}...: ${"t".repeat(29)}...`,
+    );
+  });
+
+  it.each([
+    [
+      "the host of a fetch",
+      "WebFetch",
+      { url: "https://example.com/docs?q=1", prompt: "Sum up" },
+      "WebFetch example.com",
+    ],
+    [
+      "the query of a search",
+      "WebSearch",
+      { query: "how to boil an egg" },
+      "WebSearch “how to boil an egg”",
+    ],
+    ["the name of a skill", "Skill", { skill: "review" }, "Skill “review”"],
+  ])("names %s where it is short and whole", (_, toolName, value, says) => {
+    expect(asking(input(toolName, value))).toMatchObject({
+      line: `Permission needed · ${says}`,
+      input: says,
+    });
+  });
+
+  it.each([
+    ["a long host", "WebFetch", { url: `https://${"a".repeat(60)}.test/` }],
+    ["no address", "WebFetch", { url: "not an address" }],
+    ["another scheme", "WebFetch", { url: "file:///etc/passwd" }],
+    ["a long query", "WebSearch", { query: "egg ".repeat(20) }],
+    ["a query of two lines", "WebSearch", { query: "boil\nan egg" }],
+    ["a query that may pass a password", "WebSearch", { query: "password=synthetic-dummy" }],
+    ["a long skill name", "Skill", { skill: "r".repeat(60) }],
+  ])("names no more than the tool for %s", (_, toolName, value) => {
+    expect(asking(input(toolName, value)).line).toBe(`Permission needed · ${toolName}`);
+  });
+
+  it("says nothing of the tool under privacy, and nothing new to a watch", () => {
+    const asked = input("mcp__github__create_issue", { title: "Bug" });
+    expect(asking(asked, {}, { privacy: true }).line).toBe("Permission needed");
+    expect(asking(asked, {}, { surface: "watch" }).line).toBe("Permission needed");
+    expect(asking(input("WebSearch", { query: "egg" }), {}, { surface: "watch" }).line).toBe(
+      "Permission needed",
+    );
+  });
+
+  it("says what ends the line where no operation is known", () => {
+    expect(asking(capped("Bash", { command: long })).unread).toBe(" · Bash, long command");
+    expect(asking({}).unread).toBe(" · Input unknown");
+    expect(asking(input("Bash", { command: "ls" }))).not.toHaveProperty("unread");
   });
 
   it("gives a known input on its own, for where the need goes without saying", () => {
@@ -680,7 +791,7 @@ describe("requests", () => {
       "Permission needed · Run “ls”",
     );
     expect(codexAsking("bridge:request:2", '{"command":"rm -rf /tm')).toBe(
-      "Permission needed · Input unknown",
+      "Permission needed · Bash",
     );
   });
 
@@ -760,13 +871,13 @@ describe("requests", () => {
     ["one with a line that starts with a tab", patch(...EDIT, "\tc")],
     ["one with other text", patch("*** Delete File: /p/old.py", "and tidy up")],
     ["one with an unsigned line", patch("*** Add File: /p/a", "+a", "b")],
-  ])("says Input unknown when a patch is %s", (_, text) => {
+  ])("says only the tool when a patch is %s", (_, text) => {
     expect(asking(input("apply_patch", { command: text })).line).toBe(
-      "Permission needed · Input unknown",
+      "Permission needed · apply_patch",
     );
   });
 
-  it("says Input unknown for a patch with something masked, which may have been a header", () => {
+  it("names no file of a patch with something masked, which may have been a header", () => {
     const key = [
       "+-----BEGIN PRIVATE KEY-----",
       "*** Delete File: /p/b",
@@ -778,7 +889,7 @@ describe("requests", () => {
     const token = patch("*** Delete File: /p/ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     for (const shown of [masked, redactText(token).text]) {
       expect(asking(input("apply_patch", { command: shown })).line).toBe(
-        "Permission needed · Input unknown",
+        "Permission needed · apply_patch, part masked",
       );
     }
   });
@@ -796,8 +907,8 @@ describe("requests", () => {
   });
 
   it("stays cautious where nothing says the preview is a plain command", () => {
-    expect(codexAsking("r", "{ pwd; }")).toBe("Permission needed · Input unknown");
-    expect(codexAsking("r", "pnpm lint")).toBe("Permission needed · Input unknown");
+    expect(codexAsking("r", "{ pwd; }")).toBe("Permission needed · Bash");
+    expect(codexAsking("r", "pnpm lint")).toBe("Permission needed · Bash");
   });
 
   it("counts the wait from the first of several requests, never below zero", () => {
@@ -1253,7 +1364,7 @@ describe("a command that may pass a credential", () => {
     ["a Codex", "codex:request:e1", COMMAND],
   ])("is no part of %s request that is waiting", (_, requestId, preview) => {
     const said = describeAgent(asking(requestId, preview), options(30));
-    expect(said.line).toBe("Permission needed · Input unknown");
+    expect(said.line).toBe("Permission needed · Bash, command not shown");
     expect(spoken(said)).not.toContain("synthetic-dummy");
   });
 
@@ -1437,7 +1548,7 @@ describe("a demo's Bash request", () => {
 
   it("goes through the same check as any command", () => {
     expect(asking(demo.requestId, "Bash", "redis-cli -a synthetic-dummy ping")).toBe(
-      "Permission needed · Input unknown",
+      "Permission needed · Bash, command not shown",
     );
   });
 
@@ -1446,7 +1557,7 @@ describe("a demo's Bash request", () => {
     ["an ID only like a demo's", `${demo.requestId}x`, "Bash"],
     ["another tool", demo.requestId, "PowerShell"],
   ])("gives no special reading to %s", (_, requestId, toolName) => {
-    expect(asking(requestId, toolName, "pnpm lint")).toBe("Permission needed · Input unknown");
+    expect(asking(requestId, toolName, "pnpm lint")).toBe(`Permission needed · ${toolName}`);
   });
 });
 
