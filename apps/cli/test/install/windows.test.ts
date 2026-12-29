@@ -54,7 +54,8 @@ function windows(open: (path: string) => boolean = () => false, stands: Stands =
     open(path) ? `A;2032127;3;${ME},A;${mask};3;${EVERYONE}` : `A;2032127;3;${ME}`;
   const run: RunPowerShell = (_script, env) => {
     if (env.TASKVILLE_DRIVE !== undefined) return drive;
-    if (env.TASKVILLE_LIST_FILE !== undefined) return own(env.TASKVILLE_LIST_FILE) ? "True" : "False";
+    if (env.TASKVILLE_LIST_FILE !== undefined)
+      return own(env.TASKVILLE_LIST_FILE) ? "True" : "False";
     const dir = env.TASKVILLE_CHECK_DIR ?? "";
     if (env.TASKVILLE_CHECK_SET === "1") {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -245,11 +246,17 @@ describe("install claude-code on Windows", () => {
     ["one argument more", (box) => ({ command: NODE, args: ownWords(box, ["--mine"]) })],
     [
       "a program elsewhere than under its home",
-      (box) => ({ command: NODE, args: [join(box.root, "hooks", "taskville-hook.mjs"), ...ownWords(box).slice(1)] }),
+      (box) => ({
+        command: NODE,
+        args: [join(box.root, "hooks", "taskville-hook.mjs"), ...ownWords(box).slice(1)],
+      }),
     ],
     [
       "a URL the installer does not write",
-      (box) => ({ command: NODE, args: ownWords(box).map((w) => (w === URL_DEFAULT ? "http://example.com" : w)) }),
+      (box) => ({
+        command: NODE,
+        args: ownWords(box).map((w) => (w === URL_DEFAULT ? "http://example.com" : w)),
+      }),
     ],
   ])("leaves a hook with %s alone", async (_name, mine) => {
     sb = sandbox();

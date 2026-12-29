@@ -429,7 +429,7 @@ function passedThrough(
   let todo: string | undefined = path;
   try {
     for (let hops = 0; todo !== undefined && hops <= MAX_LINKS && may(todo); hops++) {
-      let at = parse(todo).root;
+      let at: string = parse(todo).root;
       const names: string[] = todo.slice(at.length).split(sep).filter(Boolean);
       todo = undefined;
       passed.push(at);
