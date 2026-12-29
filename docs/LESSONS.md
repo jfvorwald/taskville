@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-349. Two measurements that are compared are taken in turns
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #820 · **Recorded by** lead
+- **What happened** A test compared the time for a long line with the time for a short one, to be right on any computer. It measured five long ones and then five short ones. A Mac that was slow only for the first part failed it with a ratio of 12.5 instead of about four.
+- **Lesson** Take the two in turns and use the best of each: otherwise the test compares two moments of the computer.
+- **Action** Done in `packages/adapters/test/context.test.ts` (#820).
+
 ### L-348. A limit belongs in the one place that everything goes through
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #779 · **Recorded by** lead
 - **What happened** The app was to load a lost city again at most three times within a minute. I counted in each of the ways that lead to a load. Three reviews in a row found one more way without the count.
