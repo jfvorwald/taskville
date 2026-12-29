@@ -1095,7 +1095,40 @@ describe("a link to an engine that the home records while it loads", () => {
   });
 });
 
+/** Makes the clearing of a store fail, or work again. */
+const breaks = (app: App, store: string, broken: boolean) =>
+  app.app.evaluate(
+    ({ session }, [name, on]) => {
+      const of = session.fromPartition(name as string) as { clearStorageData?: unknown };
+      if (on) of.clearStorageData = () => Promise.reject(new Error(`broken ${name}`));
+      else delete of.clearStorageData;
+    },
+    [store, broken] as const,
+  );
+
 describe("what the app cannot clear", () => {
+  // Its own engine, started and not yet paired, does not outlive a step that fails.
+  it.skipIf(!ENGINE_RUNS).each([
+    ["the link store, before it pairs", () => LINK_STORE],
+    ["the city's store, as it loads", homeStore],
+  ])("leaves no engine of its own where it cannot clear %s", async (_what, store) => {
+    const home = folder("home");
+    // The port is another program's at first: no engine starts until the store is broken.
+    const other = createServer((_request, response) => response.end("something else"));
+    await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
+    const { port } = other.address() as AddressInfo;
+    const app = await startApp({ home, port, profile: folder("profile") });
+    const failed = await app.ownPage("failed");
+    await breaks(app, store(home), true);
+    await new Promise((done) => other.close(done));
+    await failed.getByRole("button", { name: "Try to start it again" }).click();
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toContain(`broken ${store(home)}`);
+    const origin = `http://127.0.0.1:${port}`;
+    await until("its engine to be gone", async () => !(await answering(origin)), 10_000);
+    await app.close();
+  });
+
   it("loads nothing, says so, and works once it can", async () => {
     const home = folder("home");
     const other = await impostor(
@@ -1109,19 +1142,10 @@ describe("what the app cannot clear", () => {
     const app = await startApp({ home, port: other.port, profile: folder("profile") });
     const ask = await app.ownPage("ask");
     other.asked.length = 0;
-    const breaks = (store: string, broken: boolean) =>
-      app.app.evaluate(
-        ({ session }, [name, on]) => {
-          const of = session.fromPartition(name as string) as { clearStorageData?: unknown };
-          if (on) of.clearStorageData = () => Promise.reject(new Error(`broken ${name}`));
-          else delete of.clearStorageData;
-        },
-        [store, broken] as const,
-      );
     writeRecord(home, other.origin);
     let button = ask.locator("#none");
     for (const store of [LINK_STORE, homeStore(home)]) {
-      await breaks(store, true);
+      await breaks(app, store, true);
       // The first time from the form, then by the button the problem page has.
       if (store === LINK_STORE) await ask.evaluate("window.taskville.retry()");
       else await button.click();
@@ -1134,7 +1158,7 @@ describe("what the app cannot clear", () => {
       expect(other.asked.filter((path) => path !== "/health")).toEqual([]);
       expect(app.app.windows()).toHaveLength(1);
       button = problem.getByRole("button", { name: "Try again" });
-      await breaks(store, false);
+      await breaks(app, store, false);
     }
     await button.click();
     await app.city(other.origin);
@@ -1866,6 +1890,41 @@ describe("an address of a link that the home comes to record", () => {
     await pasteLink(app, `${other.origin}/#pair=abc`);
     const again = await app.city(other.origin);
     expect(await again.evaluate(() => localStorage.getItem("kept"))).toBeNull();
+    await app.close();
+    await other.close();
+  });
+
+  // A page holds its session in memory: it is gone before its storage is cleared.
+  it("has no page left of a link when it clears what that page stored", async () => {
+    const home = folder("home");
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(quiet);
+      },
+      0,
+      true,
+    );
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    const page = await app.city(other.origin);
+    const clearing = await holdLinkClear(app);
+    writeRecord(home, other.origin);
+    await page.evaluate(() => {
+      void fetch("/recorded").catch(() => {});
+    });
+    await clearing.reached();
+    const left = await app.app.evaluate(
+      ({ webContents }, origin) =>
+        webContents.getAllWebContents().filter((one) => one.getURL().startsWith(origin)).length,
+      other.origin,
+    );
+    expect(left).toBe(0);
+    // The record goes again: a new link for the same address is as good as ever.
+    rmSync(join(home, "engine.json"));
+    await clearing.release();
+    await pasteLink(app, `${other.origin}/#pair=abc`);
+    await app.city(other.origin);
     await app.close();
     await other.close();
   });

@@ -10,6 +10,7 @@ const WHERE = {
 
 const STATES = {
   starting: { title: "Starting Taskville", body: "Starting an engine on this computer." },
+  looking: { title: "Taskville", body: "Looking for Taskville on this computer." },
   ask: {
     title: "Connect to Taskville",
     body: "Taskville is running already. Paste its pairing link.",

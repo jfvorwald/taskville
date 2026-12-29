@@ -105,8 +105,10 @@ every load from the link store, of a saved link as of a pasted one and whatever 
 home is looked at again: where it records the address by then, or is refused, the link is dropped
 and the app chooses an engine again. An address that a request of the link store was turned away
 from stays turned away, also if the record goes again, until the link and what the store keeps of
-it are removed. A choice that requests ask for while the app is busy with something else waits its
-turn. A home whose live engine is from before proofs takes no link at all. The
+it are removed. A page holds its session in memory too, so every page of the link store at an
+address is gone, with a page of the app's own in the place of the one shown, before what the store
+keeps of the address is removed. A choice that requests ask for while the app is busy with something
+else waits its turn. A home whose live engine is from before proofs takes no link at all. The
 app removes what the link store keeps of an address, and the link saved for it, when it sees the
 home record that address (when it next chooses an engine, or at the next request of a page shown
 from there, which then gives way to one that comes through the record) and before it pairs with an
@@ -160,7 +162,8 @@ again and no field:
 | The engine refused the code | the link was not accepted |
 
 When the engine refuses a pairing that was in use, the app restarts its own engine and pairs again,
-or asks for a link if the engine is not its own. It says to press `p` only where the record that
+or asks for a link if the engine is not its own. An engine the app starts is ended again unless its
+city is shown, paired: whatever else comes of the steps after the start. It says to press `p` only where the record that
 is live at that moment says the engine reads the key, and "restart it" where it says it does not;
 without such a record it says only where a link is printed.
 

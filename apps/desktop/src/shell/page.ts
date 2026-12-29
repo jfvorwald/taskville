@@ -9,6 +9,8 @@ const PARTITION = "taskville-page";
 
 export type Page =
   | { state: "starting" }
+  /** In place of a link's page that is taken away, while an engine is chosen again. */
+  | { state: "looking" }
   | { state: "ask"; keys?: boolean | undefined }
   | { state: "revoked"; keys?: boolean | undefined }
   | { state: "failed"; message: string }

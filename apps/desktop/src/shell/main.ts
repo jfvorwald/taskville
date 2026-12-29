@@ -70,8 +70,10 @@ let shown: BrowserWindow | undefined;
 /** The city that `shown` or a window on its way shows. */
 let origin = "";
 let own: OwnEngine | undefined;
-/** Addresses the link store was turned away from, until what it keeps of them is gone. */
+/** Addresses the link store sends nothing to, until what it keeps of them is gone. */
 const turnedAway = new Set<string>();
+/** The link store's windows and the address of each, until their pages are gone. */
+const linkPages = new Map<BrowserWindow, { at: string; gone: Promise<void> }>();
 /** The kinds of step that requests have asked for and that have not begun. */
 const waiting = new Set<string>();
 let quitting = false;
@@ -165,6 +167,11 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
   const before = origin;
   origin = at;
   const window = createCityWindow(at, store, windowOptions());
+  if (store === LINK_STORE) {
+    const gone = new Promise<void>((done) => window.webContents.once("destroyed", () => done()));
+    linkPages.set(window, { at, gone });
+    void gone.then(() => linkPages.delete(window));
+  }
   const state = await loadCity(window, link ?? `${at}/`).catch((error: unknown) => {
     window.destroy();
     origin = before;
@@ -198,6 +205,14 @@ async function dropLink(at: string | undefined): Promise<void> {
   if (kept !== settings) {
     settings = kept;
     remember();
+  }
+  turnedAway.add(at);
+  // A page holds its session in memory too: it is gone before what is stored of it.
+  for (const [window, page] of linkPages) {
+    if (page.at !== at) continue;
+    if (window === shown) await showPage({ state: "looking" });
+    else if (!window.isDestroyed()) window.destroy();
+    await page.gone;
   }
   await session.fromPartition(LINK_STORE).clearStorageData({ origin: at });
   turnedAway.delete(at);
@@ -245,12 +260,17 @@ async function startAndShow(): Promise<void> {
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
-  // Whatever a link left of this address, and the link, goes before the app's own engine pairs.
-  await dropLink(own.link.origin);
-  // The engine wrote its record before it printed the link.
-  const state = await pairWith(own.link, HOME_STORE);
+  // Started and not yet paired: whatever comes of the next steps, it stays only if its city shows.
+  let state: PageState | undefined;
+  try {
+    // Whatever a link left of this address, and the link, goes before the app's own engine pairs.
+    await dropLink(own.link.origin);
+    // The engine wrote its record before it printed the link.
+    state = await pairWith(own.link, HOME_STORE);
+  } finally {
+    if (state !== "paired") await stopOwn();
+  }
   if (state === "paired") return;
-  await stopOwn();
   await showPage({
     state: "failed",
     message: `The engine started, but its page did not pair. ${whyNotPaired(state)}`,
