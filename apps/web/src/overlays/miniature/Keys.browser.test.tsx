@@ -974,6 +974,29 @@ it.each([
   expect(sent).toEqual([]);
 });
 
+// The list takes the keyboard a frame after it opens, and a frame can be long.
+it("leaves the keyboard on what was opened after the list, before the list was drawn", async () => {
+  await watched();
+  const frames = async () => {
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+  };
+  const elsewhere = button(/^\d+ needs? you$/u) as HTMLElement;
+  press("l");
+  elsewhere.focus();
+  await frames();
+  expect(drawerOpen()).toBe(true);
+  expect(document.activeElement).toBe(elsewhere);
+
+  press("l");
+  await vi.waitFor(() => expect(drawerOpen()).toBe(false), WAIT);
+  press("l");
+  press("1");
+  await shows("asker-1-first");
+  await onHeading();
+  await frames();
+  expect(document.activeElement).toBe(heading());
+});
+
 it("opens another's request by Enter on its row while one is open (M11.38)", async () => {
   const { last, sent } = await watched();
   const row = (id: string) =>
