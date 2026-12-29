@@ -52,7 +52,7 @@ There is no "always allow" and no bulk approval. Each request is answered on its
 
 The card's title names the command or file from the request itself, or only the tool where its input is long or partly masked. The exact input below is everything the tool was given, with line breaks and long runs of spaces marked. For a shell command that can include a description the agent wrote.
 
-After you choose, the card says **Sent, unconfirmed**, and then what was recorded since, for example "Sent. The command has finished since." It never says that your answer did it, as the terminal can answer too. If you wrote a note, the card keeps it and says whether it was sent.
+After you choose, the card says **Sent, unconfirmed**, and then what was recorded since, for example "Sent. The agent has finished a step since." It does not say which step, or that your answer did it: the terminal can answer too. If you wrote a note, the card keeps it and says whether it was sent.
 
 With **Hide code in the city** on, a request shows no input and cannot be answered. Turn the setting off to review it.
 
