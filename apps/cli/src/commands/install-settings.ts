@@ -532,6 +532,15 @@ export function othersOtel(settings: JsonObject): string[] {
   return names;
 }
 
+/** Those names whose value in the `original` is not in what an uninstall leaves, `stripped`. */
+export function lostOtel(original: JsonObject, stripped: JsonObject): string[] {
+  const value = ({ env, otelHeadersHelper }: JsonObject, name: string) =>
+    name === "otelHeadersHelper" ? otelHeadersHelper : isObject(env) ? env[name] : undefined;
+  return othersOtel(original).filter(
+    (name) => !isDeepStrictEqual(value(original, name), value(stripped, name)),
+  );
+}
+
 /** The port in a Taskville `otelHeadersHelper` command, if `settings` has one. */
 export function installedOtel(settings: JsonObject): { port: number; helper: string } | undefined {
   const helper = settings.otelHeadersHelper;
@@ -593,15 +602,6 @@ export function keepsTheRest(
   const files = [before, after].map((text) =>
     text === undefined ? {} : (readAsSpelled(text) as JsonObject),
   );
-  const otel = new Set<string>();
-  for (const file of files) {
-    const installed = installedOtel(file);
-    if (installed === undefined) continue;
-    const env = isObject(file.env) ? file.env : {};
-    for (const [key, value] of Object.entries(otelEnv(installed.port))) {
-      if (env[key] === value) otel.add(key);
-    }
-  }
   // The events that hold a hook of ours in either file.
   const events = new Set<string>();
   for (const { hooks } of files) {
@@ -610,21 +610,20 @@ export function keepsTheRest(
       if (removed > 0) events.add(event);
     }
   }
+  const otel = files.some((file) => installedOtel(file) !== undefined);
   const [theirs, kept] = files.map((file) => {
-    let rest = removeTaskvilleHooks(file, isMine).settings;
-    if (installedOtel(file) !== undefined) rest = without(rest, "otelHeadersHelper");
-    for (const name of ["env", "hooks"]) {
-      const ours = name === "env" ? otel : events;
-      const part = rest[name];
-      if (ours.size === 0 || !isObject(part)) continue;
-      let left = part;
-      for (const [key, value] of Object.entries(part)) {
-        const empty = name === "env" || (Array.isArray(value) && value.length === 0);
-        if (ours.has(key) && empty) left = without(left, key);
-      }
-      rest = Object.keys(left).length > 0 ? put(rest, name, left) : without(rest, name);
+    let rest = removeOtelSettings(removeTaskvilleHooks(file, isMine).settings).settings;
+    if (otel && isObject(rest.env) && Object.keys(rest.env).length === 0) {
+      rest = without(rest, "env");
     }
-    return rest;
+    if (events.size === 0 || !isObject(rest.hooks)) return rest;
+    let hooks = rest.hooks;
+    for (const [event, groups] of Object.entries(hooks)) {
+      if (events.has(event) && Array.isArray(groups) && groups.length === 0) {
+        hooks = without(hooks, event);
+      }
+    }
+    return Object.keys(hooks).length > 0 ? put(rest, "hooks", hooks) : without(rest, "hooks");
   });
   return isDeepStrictEqual(theirs, kept);
 }

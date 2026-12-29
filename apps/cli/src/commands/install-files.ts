@@ -136,7 +136,10 @@ export function readState(path: string, windows = false): FileState {
   }
 }
 
-/** Makes `path` with `text`, flushed. Whatever is there already stays, and this fails (EEXIST). */
+/**
+ * Makes `path` with `text`, flushed. Whatever is there already stays, and this fails (EEXIST). What
+ * a failed write leaves is the caller's to remove: by its name, it might be another's by then.
+ */
 function writeNew(path: string, text: string | Buffer, mode: number | undefined): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const fd = openSync(
@@ -149,15 +152,8 @@ function writeNew(path: string, text: string | Buffer, mode: number | undefined)
     // fchmod after creation so the umask cannot narrow or widen the kept mode.
     fchmodSync(fd, mode ?? 0o600);
     fsyncSync(fd);
+  } finally {
     closeSync(fd);
-  } catch (error) {
-    try {
-      closeSync(fd);
-    } catch {
-      // already closed
-    }
-    rmSync(path, { force: true });
-    throw error;
   }
 }
 
@@ -167,8 +163,8 @@ function writeNew(path: string, text: string | Buffer, mode: number | undefined)
  */
 export function writeAtomic(path: string, text: string | Buffer, mode: number | undefined): void {
   const temp = join(dirname(path), `.${basename(path)}.taskville-${randomUUID()}.tmp`);
-  writeNew(temp, text, mode);
   try {
+    writeNew(temp, text, mode);
     renameSync(temp, path);
   } catch (error) {
     rmSync(temp, { force: true });

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { addOtelSettings, keepsTheRest } from "../../src/commands/install-settings.ts";
 import { guardRealSettings, json, read, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
 
 // M5.12 (#104): `taskville install claude-code --otel` also writes the environment settings that
@@ -343,6 +344,44 @@ describe.skipIf(WINDOWS)("uninstall claude-code after install --otel", () => {
       expect(json(backup)).toEqual(own);
       sb.remove();
     }
+  });
+
+  it("keeps the backup of a file whose own endpoint an older --otel replaced, also once the helper is gone", async () => {
+    sb = sandbox();
+    write(sb.projectSettings, "{}\n");
+    await tv(sb, ["install", "claude-code", ...PROJECT, "--otel", "--yes"]);
+    const backup = `${sb.projectSettings}.taskville-backup`;
+    const own = { env: { OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example" } };
+    write(backup, JSON.stringify(own));
+    const edited = json(sb.projectSettings);
+    delete edited.otelHeadersHelper;
+    write(sb.projectSettings, JSON.stringify(edited));
+    const r = await uninstall();
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/backup is left.*OTEL_EXPORTER_OTLP_ENDPOINT/);
+    expect(json(backup)).toEqual(own);
+  });
+
+  it("removes the backup of a file that still has its own export settings", async () => {
+    sb = sandbox();
+    const own = { env: { OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example" } };
+    write(sb.projectSettings, JSON.stringify(own));
+    await tv(sb, ["install", "claude-code", ...PROJECT, "--yes"]);
+    write(sb.projectSettings, JSON.stringify({ ...json(sb.projectSettings), model: "sonnet" }));
+    const r = await uninstall();
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(sb.projectSettings)).toEqual({ ...own, model: "sonnet" });
+    expect(existsSync(`${sb.projectSettings}.taskville-backup`)).toBe(false);
+  });
+
+  it("is no way past the comparison for a value that is the person's", () => {
+    const helper =
+      "TASKVILLE_HOME='/h' TASKVILLE_URL='http://127.0.0.1:4807' '/h/hooks/taskville-claude-code-otel-headers.sh'";
+    const after = JSON.stringify(addOtelSettings({}, 4807, helper));
+    expect(keepsTheRest('{"env":{}}', after)).toBe(true);
+    expect(keepsTheRest(undefined, after)).toBe(true);
+    expect(keepsTheRest('{"env":{"OTEL_METRICS_EXPORTER":"prometheus"}}', after)).toBe(false);
+    expect(keepsTheRest(after, '{"env":{"OTEL_METRICS_EXPORTER":"prometheus"}}')).toBe(false);
   });
 
   it("drops an env object that becomes empty and leaves a look-alike helper alone", async () => {

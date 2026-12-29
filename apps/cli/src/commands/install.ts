@@ -43,6 +43,7 @@ import {
   isTaskvilleHook,
   type JsonObject,
   keepsTheRest,
+  lostOtel,
   OTEL_HELPER_NAME,
   othersOtel,
   parseSettings,
@@ -668,9 +669,9 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
       let restored = addTaskvilleHooks(original, command, installedBridge(settings));
       if (otel !== undefined) {
         restored = addOtelSettings(restored, otel.port, otel.helper);
-        // `--otel` takes over none of these: an older Taskville did, or it is not our backup.
-        others = othersOtel(original);
       }
+      // `--otel` replaces none of these: an older Taskville did, or it is not our backup.
+      others = lostOtel(original, stripped);
       const written = serialize(restored, detectIndent(backup), lineEnd(p, backup));
       if (others.length > 0) {
         how += `; the backup is left there, as it sets ${others.join(" and ")} to something of its own`;
