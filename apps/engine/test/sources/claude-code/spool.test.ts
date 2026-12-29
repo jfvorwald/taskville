@@ -13,7 +13,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -37,6 +36,7 @@ import {
   SPOOL_FILE,
   type SpoolReplayReport,
 } from "../../../src/sources/claude-code/index.ts";
+import { mode as modeOf } from "../../access.ts";
 import { bearer, CLI_TOKEN, makeApp, postJson } from "../../http/helpers.ts";
 import { fixedNow, makeSource, T0, useProjects } from "./helpers.ts";
 
@@ -540,7 +540,7 @@ describe("replaySpool", () => {
 
     const poisonFile = join(spoolDir, "claude-code.poison.jsonl");
     expect(readFileSync(poisonFile, "utf8")).toBe(poisonLine);
-    expect(statSync(poisonFile).mode & 0o777).toBe(0o600);
+    expect(modeOf(poisonFile)).toBe(0o600);
     expect(log.text()).toContain("TypeError");
     expect(log.text()).not.toContain("SECRET-P");
     // Nothing left to retry: the poison file itself is never replayed.

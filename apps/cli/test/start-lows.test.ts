@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { mode as modeOf } from "../../engine/test/access.ts";
 import { type Io, run } from "../src/main.ts";
 import { freePort, tempDir } from "./helpers.ts";
 
@@ -169,7 +170,7 @@ describe("logs/ and run/ are private directories (M7.08 low)", () => {
     await Promise.race([r.exited.catch(() => 1), until(() => written(s.home), "engine.json")]);
     await r.stop().catch(() => 1);
     expect(readFileSync(file, "utf8")).toBe("keep\n");
-    expect(statSync(file).mode & 0o777).toBe(0o644);
+    expect(modeOf(file)).toBe(0o644);
   });
 });
 

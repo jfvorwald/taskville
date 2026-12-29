@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { letOthersRead, mode as modeOf } from "../../../engine/test/access.ts";
 import {
   lockHolder,
   readRecord,
@@ -102,7 +103,7 @@ describe("what says that something is shared", () => {
     expect(readRecord(home)).toMatchObject(
       record({ sent, answer: 204, problems: ["relay_refused"] }),
     );
-    expect(statSync(file()).mode & 0o777).toBe(0o600);
+    expect(modeOf(file())).toBe(0o600);
     removeRecord(home);
     expect(readRecord(home)).toBeUndefined();
   });
@@ -135,8 +136,10 @@ describe("what says that something is shared", () => {
 
   it.each([WATCH_STATE_FILE, WATCH_LOCK_FILE])("takes a %s open to others for none", (name) => {
     on();
-    chmodSync(join(home, name), 0o644);
+    letOthersRead(join(home, name));
     expect(sharing(home)).toBeUndefined();
+    // Windows looks at the home once in a process; elsewhere the mode is read each time.
+    if (process.platform === "win32") return;
     chmodSync(join(home, name), 0o600);
     expect(sharing(home)).toBeDefined();
   });
@@ -153,17 +156,21 @@ describe("what says that something is shared", () => {
     }
   });
 
-  it("does not count a process of another user as alive", () => {
-    on();
-    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-      throw Object.assign(new Error("synthetic"), { code: "EPERM" });
-    });
-    try {
-      expect(sharing(home)).toBeUndefined();
-    } finally {
-      kill.mockRestore();
-    }
-  });
+  // On Windows this account's own process may refuse a signal, as an administrator's does.
+  it.skipIf(process.platform === "win32")(
+    "does not count a process of another user as alive",
+    () => {
+      on();
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("synthetic"), { code: "EPERM" });
+      });
+      try {
+        expect(sharing(home)).toBeUndefined();
+      } finally {
+        kill.mockRestore();
+      }
+    },
+  );
 
   it.each([
     ["no JSON", "{"],

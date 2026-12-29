@@ -2,18 +2,10 @@
 // relay knows the rig by. The ID secret never leaves: it keeps the engine's IDs, which are made
 // from real names, from being read or tried out.
 
-import {
-  chmodSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { lstatSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { letOthersRead, mode as modeOf } from "../../../engine/test/access.ts";
 import { idSecret, readRigKey, storeRigKey } from "../../src/watch/secrets.ts";
 import { tempDir } from "../helpers.ts";
 import { rigKey } from "./helpers.ts";
@@ -39,7 +31,7 @@ beforeEach(() => {
 afterEach(() => home.remove());
 
 const file = (name: string) => join(home.path, name);
-const mode = (name: string) => statSync(file(name)).mode & 0o777;
+const mode = (name: string) => modeOf(file(name));
 
 /** What a throwing call said, which must not hold the secret. */
 function refusal(call: () => unknown): string {
@@ -86,10 +78,14 @@ describe("the rig's key", () => {
     expect(refusal(() => readRigKey(home.path))).toMatch(/no rig key/i);
     expect(readdirSync(home.path)).toEqual([]);
     const key = rigKey();
-    storeRigKey(home.path, key);
-    chmodSync(file("watch-key"), 0o644);
+    // Windows looks at the home once in a process, so there nothing has looked at this one yet:
+    // the key is written past `storeRigKey`, which would.
+    const windows = process.platform === "win32";
+    if (windows) writeFileSync(file("watch-key"), `${key}\n`);
+    else storeRigKey(home.path, key);
+    letOthersRead(file("watch-key"));
     const said = refusal(() => readRigKey(home.path));
-    expect(said).toMatch(/mode 644/);
+    expect(said).toMatch(windows ? /does not start/ : /mode 644/);
     expect(said).not.toContain(key.slice(4));
   });
 
@@ -106,7 +102,8 @@ describe("the rig's key", () => {
   it("is refused through a link", () => {
     writeFileSync(file("real"), `${rigKey()}\n`, { mode: 0o600 });
     symlinkSync(file("real"), file("watch-key"));
-    expect(refusal(() => readRigKey(home.path))).toMatch(/symlink/);
+    // On Windows the check of the home says it first for some links, in its own words.
+    expect(refusal(() => readRigKey(home.path))).toMatch(/symlink|is a link/);
   });
 
   it("is not even opened through a link on Windows, which has no flag against that", () => {
@@ -145,8 +142,8 @@ describe("the ID secret", () => {
     ["short", "c2hvcnQtc2VjcmV0LXRoYXQtaXMtbG9uZy1lbm91Z2g\n".slice(0, 33), 0o600],
     ["readable by others", "A".repeat(43), 0o640],
   ])("refuses one that is %s, without repeating it", (_name, content, bits) => {
-    writeFileSync(file("watch-id-secret"), content);
-    chmodSync(file("watch-id-secret"), bits);
+    writeFileSync(file("watch-id-secret"), content, { mode: 0o600 });
+    if (bits !== 0o600) letOthersRead(file("watch-id-secret"), bits);
     expect(refusal(() => idSecret(home.path))).not.toContain(content.trim());
   });
 });

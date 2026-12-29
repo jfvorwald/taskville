@@ -1,9 +1,10 @@
 // M12.03 (#685): the publisher as a whole, against a real engine and a little relay. What it
 // refuses before anything is sent, how it ends, and what it never says.
 
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mode as modeOf } from "../../../engine/test/access.ts";
 import { type PublisherOptions, start } from "../../src/watch/publisher.ts";
 import {
   between,
@@ -112,7 +113,7 @@ describe("the state it sends", { timeout: 60_000 }, () => {
     // The built-in project is not there: nothing has happened in it.
     expect(state.projects.map((project: { name: string }) => project.name)).toEqual(["Paper Tern"]);
     expect(state.projects[0].id).toMatch(/^[0-9a-f]{16}$/);
-    expect(statSync(join(run.engine.home, "watch-id-secret")).mode & 0o777).toBe(0o600);
+    expect(modeOf(join(run.engine.home, "watch-id-secret"))).toBe(0o600);
     await first.stop();
     const sent = run.relay.states().length;
     run.publish();

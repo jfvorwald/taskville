@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { mode } from "../../engine/test/access.ts";
 import { type Io, run } from "../src/main.ts";
 import { freePort, tempDir } from "./helpers.ts";
 
@@ -106,7 +107,6 @@ function launch(
 
 const engineJson = (home: string) => join(home, "engine.json");
 const readEngine = (home: string) => JSON.parse(readFileSync(engineJson(home), "utf8"));
-const mode = (path: string) => statSync(path).mode & 0o777;
 
 /** A temp home with a built-client stand-in, so tests not about the client are not warned. */
 function setup() {
