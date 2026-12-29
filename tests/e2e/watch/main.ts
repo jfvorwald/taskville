@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { dropProxy, proxied } from "./lib/direct.ts";
-import { closeAll, HERE, onStop, ROOT } from "./lib/proc.ts";
+import { closeAll, dropAll, HERE, onStop, ROOT, Stack, throwaway } from "./lib/proc.ts";
 
 const { values, positionals } = parseArgs({
   // With `--check`: the names of the test files to run, where not all of them.
@@ -46,7 +46,11 @@ function instead(args: string[], env: NodeJS.ProcessEnv): void {
       // It has ended.
     }
   });
-  child.on("exit", (code) => process.exit(code ?? 130));
+  child.on("exit", (code) => {
+    // Vitest gives a worker half a second to tidy up and then kills it.
+    dropAll();
+    process.exit(code ?? 130);
+  });
 }
 
 /** Runs `work` here. Ctrl-C closes everything it started, in the middle of whatever it does. */
@@ -94,7 +98,13 @@ if (values.memory && process.platform !== "linux") {
       "--disableConsoleIntercept",
       ...positionals,
     ],
-    { ...process.env, ...browser, TMPDIR: "/var/tmp" },
+    {
+      ...process.env,
+      ...browser,
+      TMPDIR: "/var/tmp",
+      // One folder around those of the checks, which this process removes after them.
+      REHEARSAL_TMP: throwaway(new Stack()),
+    },
   );
 } else if (values.measure || values.memory) {
   const { measure } = await import("./measure.ts");

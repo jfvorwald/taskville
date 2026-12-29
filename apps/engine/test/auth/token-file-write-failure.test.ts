@@ -32,7 +32,10 @@ afterEach(() => {
 describe("loadOrCreateToken when the write fails", () => {
   it("removes the half-written file so the next start can create it again", () => {
     const path = join(home, "token");
-    expect(() => loadOrCreateToken(path)).toThrow(/no space left/);
+    // The write names no path of its own: who reads the error learns which file it was.
+    expect(() => loadOrCreateToken(path)).toThrow(
+      expect.objectContaining({ message: "no space left on device", code: "ENOSPC", path }),
+    );
     expect(existsSync(path)).toBe(false);
   });
 });

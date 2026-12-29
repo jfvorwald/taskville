@@ -97,6 +97,9 @@ const start = (
 const finish = (emit: Emit, seconds: number, toolCallId: string, phase: string) =>
   emit("tool_call.finished", { toolCallId, phase }, of(seconds));
 
+/** The fields of what the engine writes at its start. */
+const restarted = (seconds: number) => ({ sourceId: "taskville:engine", at: seconds });
+
 const line = (agent: ScopedAgent, seconds = 30, over: Partial<DescriptionOptions> = {}) =>
   describeAgent(agent, options(seconds, over)).line;
 
@@ -369,6 +372,15 @@ describe("unknown and inferred work", () => {
   it("says Possibly where the source guessed whose request it is", () => {
     const agent = one((e) => [
       e("request.opened", { requestId: "r", kind: "permission", heuristic: true }, of(1)),
+    ]);
+    expect(line(agent)).toBe("Possibly needs you · Permission needed · Input unknown");
+  });
+
+  // M11.58 (#789): kept over a restart of the engine, nothing says whether it still waits.
+  it("says Possibly where the engine was restarted over the request", () => {
+    const agent = one((e) => [
+      e("request.opened", { requestId: "r", kind: "permission" }, of(1)),
+      e("request.expired", { requestId: "r", stillWaits: "possibly" }, restarted(2)),
     ]);
     expect(line(agent)).toBe("Possibly needs you · Permission needed · Input unknown");
   });

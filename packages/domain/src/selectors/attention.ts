@@ -149,6 +149,7 @@ function openRequestRecords(state: AttentionInput): Attention[] {
       ...(request.reason === undefined ? {} : { reason: request.reason }),
       requestId: request.id,
       heuristic: request.heuristic === true,
+      ...(request.restartedAt === undefined ? {} : { waitUncertain: true as const }),
     });
   }
   return records;

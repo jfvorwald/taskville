@@ -74,6 +74,9 @@ export type RequestResolution = (typeof REQUEST_RESOLUTIONS)[number];
 export const REQUEST_DECISIONS = ["allow", "deny"] as const;
 export type RequestDecision = (typeof REQUEST_DECISIONS)[number];
 
+/** Where an expired request still waits: it surely does, or nothing says whether it does (M11.58). */
+export const REQUEST_STILL_WAITS = ["yes", "possibly"] as const;
+
 export const COMMAND_TYPES = ["permission.decide", "session.open"] as const;
 export type CommandType = (typeof COMMAND_TYPES)[number];
 

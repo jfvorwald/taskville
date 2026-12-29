@@ -382,7 +382,8 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
     unread = tool === undefined ? INPUT_UNKNOWN : ` · ${tool}`;
   }
   const line = options.privacy ? need : `${need}${unread ?? ` · ${input}`}`;
-  const guessed = first.heuristic === true;
+  // A request kept over a restart of the engine may have been answered since (M11.58).
+  const guessed = first.heuristic === true || first.restartedAt !== undefined;
   const told = guessed ? `${GUESSED_NEED} · ${line}` : line;
   return {
     state: "needs_you",

@@ -239,6 +239,8 @@ const HELD: Steer = {
   "requests.state": () => "open",
   "requests.late": () => false,
   "requests.heuristic": () => false,
+  // Whether there is one decides `possibly` (M11.58). Its time is not sent.
+  "requests.restartedAt": () => undefined,
   // Only the first of them asks.
   "requests.agentId": () => agent(0),
   "requests.openedAt": (_, world) => opened(world),
@@ -267,6 +269,10 @@ beforeAll(() => {
 
 const VARIANTS: Record<string, (shape: Shape) => Steer> = {
   "one asks, one helps": () => ({ ...HELD, "requests.heuristic": () => true }),
+  "one asks since a restart": () => ({
+    ...HELD,
+    "requests.restartedAt": (_, world) => unsentTime(world),
+  }),
   "one works, nobody asks": () => ({ ...HELD, "requests.state": () => "expired" }),
   "both have failed": () => ({
     ...HELD,

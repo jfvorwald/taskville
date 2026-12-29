@@ -56,6 +56,14 @@ describe("openEvidenceStore", () => {
     expect(s.journalMode()).toBe("wal");
   });
 
+  it.each(["bodies", "tool_call_bodies", "usage"])("refuses a database without %s", (table) => {
+    openEvidenceStore(path).close();
+    const raw = new Database(path);
+    raw.exec(`DROP TABLE ${table}`);
+    raw.close();
+    expect(() => store()).toThrow(`no such table: ${table}`);
+  });
+
   it("refuses a symlinked database file", () => {
     symlinkSync(join(dir, "elsewhere.db"), path);
     expect(() => openEvidenceStore(path)).toThrow();

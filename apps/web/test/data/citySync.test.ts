@@ -1311,7 +1311,7 @@ describe("until when each project was up to date", () => {
     expect(view(store, "pa")).toMatchObject({ connection: "loading", knownAt: NOW + 5_000 });
   });
 
-  it("is its own time where it was behind already, and the last contact where not", async () => {
+  it("is its own time where it was behind already, and the loss where not", async () => {
     const { engine } = engineWith("pa", "pb");
     let clock = NOW;
     const store = createCityStore({ now: () => clock });
@@ -1332,7 +1332,8 @@ describe("until when each project was up to date", () => {
     engine.drop();
     await vi.waitFor(() => expect(store.getState().connection).toBe("stale"));
     expect(view(store, "pa").knownAt).toBe(NOW + 10_000);
-    expect(view(store, "pb").knownAt).toBe(NOW + 20_000);
+    // Not the last word, at NOW + 20 s: its cards counted on since, and do not go back (M11.58).
+    expect(view(store, "pb").knownAt).toBe(NOW + 60_000);
 
     // The engine is back: what it brings up to date counts on from now.
     gate.release();

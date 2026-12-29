@@ -231,6 +231,17 @@ const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5, V6];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.length;
 
+/** The tables a database holds once the migrations up to `version` have run. */
+export function schemaTables(version: number = LATEST_SCHEMA_VERSION): string[] {
+  const created = /^CREATE TABLE (?:IF NOT EXISTS )?(\w+)/gm;
+  return [
+    "schema_migrations",
+    ...MIGRATIONS.slice(0, version).flatMap((sql) =>
+      [...sql.matchAll(created)].map((match) => match[1] as string),
+    ),
+  ];
+}
+
 /** The highest applied migration, or 0 for a new database. */
 export function currentSchemaVersion(db: Database): number {
   const row = db.prepare("SELECT coalesce(max(version), 0) AS v FROM schema_migrations").get();

@@ -112,7 +112,10 @@ export function ensurePrivateDir(dir: string): void {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch (err) {
-    throw new HomeError(`cannot create directory ${dir}: ${(err as Error).message}`);
+    // With the code and the path, by which a person is told what to do.
+    const { code, message } = err as NodeJS.ErrnoException;
+    const error = new HomeError(`cannot create directory ${dir}: ${message}`);
+    throw Object.assign(error, { code, path: dir });
   }
   // lstat, not stat: a symlink would make the chmod below change some other folder.
   const stats = lstatSync(dir);

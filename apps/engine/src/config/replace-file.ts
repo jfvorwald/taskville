@@ -16,10 +16,15 @@ export function replaceFile(
   options: { platform?: string; rename?: (from: string, to: string) => void } = {},
 ): void {
   const rename = options.rename ?? renameSync;
-  const retries = (options.platform ?? process.platform) === "win32";
+  whileHeld(() => rename(from, to), options.platform);
+}
+
+/** Takes `step`, which Windows refuses while another process has its file open, as said above. */
+export function whileHeld(step: () => void, platform: string = process.platform): void {
+  const retries = platform === "win32";
   for (let attempt = 1; ; attempt += 1) {
     try {
-      rename(from, to);
+      step();
       return;
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException;

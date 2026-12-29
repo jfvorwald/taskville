@@ -179,6 +179,10 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
 const rigOf = (known: Known, projectId: string, agentId: string): string | undefined =>
   (known.stateOf(projectId)?.agents[agentId] as Fed | undefined)?.rig;
 
+/** Whether a record is told as possible and not as fact: who asks, or whether it still waits. */
+const possibly = (record: FeedRecord): boolean =>
+  record.heuristic === true || record.waitUncertain === true;
+
 function raise(notification: NewRequest, known: Known, silent: boolean): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const { projectId, agentId, heuristic } = notification;
@@ -305,7 +309,7 @@ export function useDesktopNotifications(
         } else close(key);
       }
       for (const [record, [, { news }]] of kept) {
-        const guessed = record.heuristic === true;
+        const guessed = possibly(record);
         if (record.agentId === news.agentId && guessed === (news.heuristic === true)) continue;
         // New words are a new notification: the viewer may no longer ask for any, or be looking
         // at the page.
@@ -362,10 +366,18 @@ export function useDesktopNotifications(
         for (const request of due) show(request, false);
       } else many = { notification: raiseMany(due, held.current), news: due };
     };
-    /** The notice of many goes when none of them asks any longer. */
+    /**
+     * The notice of many goes when none of them asks any longer, or when one it counted as a
+     * certain wait no longer is.
+     */
     const reviewMany = () => {
       if (many === undefined || !store.getState().ready) return;
-      if (many.news.some((news) => recordOf({ news } as Raised) !== undefined)) return;
+      const left = many.news.flatMap((news) => {
+        const record = recordOf({ news } as Raised);
+        return record === undefined ? [] : [{ news, record }];
+      });
+      const stale = left.some(({ news, record }) => !news.heuristic && possibly(record));
+      if (left.length > 0 && !stale) return;
       many.notification.close();
       many = undefined;
     };

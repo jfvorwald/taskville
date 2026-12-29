@@ -83,6 +83,9 @@ ${words.map((word) => `    <string>${xml(word)}</string>`).join("\n")}
 /** As `CommandLineToArgvW` reads it back. No path holds a quote here (`pathProblem`). */
 const windowsWord = (word: string): string => `"${word.replace(/\\+$/, "$&$&")}"`;
 
+/** The arguments of the task's one action, as the scheduler keeps them. */
+export const windowsArguments = (words: string[]): string => words.map(windowsWord).join(" ");
+
 export const taskText = (words: string[], user: string): string => {
   const [program = "", ...rest] = words;
   return `<?xml version="1.0" encoding="UTF-16"?>
@@ -112,7 +115,7 @@ export const taskText = (words: string[], user: string): string => {
   <Actions Context="Author">
     <Exec>
       <Command>${xml(program)}</Command>
-      <Arguments>${xml(rest.map(windowsWord).join(" "))}</Arguments>
+      <Arguments>${xml(windowsArguments(rest))}</Arguments>
     </Exec>
   </Actions>
 </Task>

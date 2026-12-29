@@ -308,6 +308,8 @@ describe("commandErrorMessage", () => {
 
   it("says something specific for the codes a user can act on", () => {
     expect(commandErrorMessage("request_expired")).toMatch(/expired/i);
+    // Also sent for a request that no session waits on any more (M11.58).
+    expect(commandErrorMessage("request_expired")).not.toMatch(/terminal|moved on/i);
     expect(commandErrorMessage("request_not_open")).toMatch(/no longer open|already/i);
     expect(commandErrorMessage("not_answerable")).toMatch(/open the session|terminal/i);
     expect(commandErrorMessage("command_in_flight")).toMatch(/already running|in progress/i);
