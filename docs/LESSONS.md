@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-350. A comparison needs a run that fails
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #823 · **Recorded by** lead
+- **What happened** A test hung once in about a hundred rounds. My first loop to prove the repair ran 420 starts without a hang, and as many without the repair, also without a hang: it had left out the step that comes before the hang.
+- **Lesson** Run the old code in the same loop, at the same time. Only a loop in which the old code fails says something about the new.
+- **Action** Both ran side by side: 2 of 234 starts hung before, 0 of 244 after (#823).
+
 ### L-349. Two measurements that are compared are taken in turns
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #820 · **Recorded by** lead
 - **What happened** A test compared the time for a long line with the time for a short one, to be right on any computer. It measured five long ones and then five short ones. A Mac that was slow only for the first part failed it with a ratio of 12.5 instead of about four.

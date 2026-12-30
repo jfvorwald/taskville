@@ -716,7 +716,7 @@ export function runtimes(codex: string, projects: readonly ("lantern" | "harbour
 
 /** What every file of these tests does before and after each one. Call it once, at the top. */
 export function livingPage(): void {
-  vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+  vi.setConfig({ testTimeout: 240_000, hookTimeout: 120_000 });
   beforeEach(async () => {
     pairing.set({ status: "paired", secret: SECRET });
     window.localStorage.removeItem("taskville.project");

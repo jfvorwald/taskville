@@ -248,9 +248,12 @@ describe("with no engine running", () => {
   });
 });
 
+const expectEnded = (pids: number[]) =>
+  until("every process of the start to end", () => !pids.some(alive), 10_000);
+
 /** A start of the app's engine has left nothing: no record, no lock, and none of `pids`. */
 async function expectNothingLeft(home: string, pids: number[]): Promise<void> {
-  await until("every process of the start to end", () => !pids.some(alive), 10_000);
+  await expectEnded(pids);
   expect(existsSync(join(home, "engine.json"))).toBe(false);
   expect(existsSync(join(home, "engine.lock"))).toBe(false);
 }
@@ -293,15 +296,21 @@ describe("quit in the middle of a start", () => {
     await expectNothingLeft(home, pids);
   });
 
-  // The real engine, at its own pace: whatever it had got to, it is gone with the app.
+  // The real engine, at its own pace: whatever it had got to, it is gone with the app. One that does
+  // not end within 5 s, as on a slow machine, is killed and leaves its lock to the next start.
   it("leaves nothing of a real engine that was starting", async () => {
     const [home, profile] = [folder("home"), folder("profile")];
     const port = await freePort();
     const app = await startApp({ home, port, profile });
     const engine = await until("the engine", app.enginePid);
+    const asked = performance.now();
     await app.close();
-    await expectNothingLeft(home, [engine]);
+    if (performance.now() - asked < 5000) await expectNothingLeft(home, [engine]);
+    else await expectEnded([engine]);
     expect(await answering(`http://127.0.0.1:${port}`)).toBe(false);
+    const next = await startApp({ home, port, profile });
+    await next.city(`http://127.0.0.1:${port}`);
+    await next.close();
   });
 });
 

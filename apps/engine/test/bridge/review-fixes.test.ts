@@ -199,7 +199,8 @@ describe("after the bridge is closed (engine shutdown)", () => {
 });
 
 // 1000 requests, each written to the database before the next: 6 s on Linux, and up to 50 s on
-// GitHub's Windows machine and Intel Macs beside the rest of the suite.
+// GitHub's Windows machine and Intel Macs beside the rest of the suite. The request that is held
+// meanwhile is held as long: the usual 90 s have run out there.
 const LIMIT = 150_000;
 
 describe("eviction never drops a held request (roborev N3)", { timeout: LIMIT }, () => {
@@ -216,7 +217,7 @@ describe("eviction never drops a held request (roborev N3)", { timeout: LIMIT },
   }
 
   it("still lets the city decide a held request after more than the tracking cap arrived", async () => {
-    const h = bootBridge(dbPath());
+    const h = bootBridge(dbPath(), { holdWindowMs: LIMIT });
     harness = h;
     const disconnect = h.connectViewer();
     const pending = h.bridge.handle(permissionHook(), new AbortController().signal);
@@ -230,7 +231,7 @@ describe("eviction never drops a held request (roborev N3)", { timeout: LIMIT },
   });
 
   it("still records a terminal deny when the connection of that held request closes", async () => {
-    const h = bootBridge(dbPath());
+    const h = bootBridge(dbPath(), { holdWindowMs: LIMIT });
     harness = h;
     const disconnect = h.connectViewer();
     const abort = new AbortController();

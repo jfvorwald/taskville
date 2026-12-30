@@ -14,7 +14,8 @@ export default defineConfig({
   test: {
     root: fileURLToPath(new URL("./", import.meta.url)),
     include: ["*.test.ts"],
-    testTimeout: 60_000,
+    // One waits out two of the app's own limits, 45 s on any machine. This is there to end a hang.
+    testTimeout: 120_000,
     hookTimeout: 60_000,
     fileParallelism: false,
   },
