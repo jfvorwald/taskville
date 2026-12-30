@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-351. Slow the other side down, and run everything that way
+- **Date** 2026-12-30 · **Milestone** M13 · **Ticket** #826 · **Recorded by** lead
+- **What happened** A browser test looked for the keyboard one frame before the app gave it back, and failed once on GitHub. Reading the test showed a likely cause, not a proven one.
+- **Lesson** Hold back the one thing a test may not be waiting for. The old failure must come on the same line. Then run every test with it held back, to find the others.
+- **Action** With that frame 400 ms late, one of 2,425 browser tests failed, and it now waits (#826).
+
 ### L-350. A comparison needs a run that fails
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #823 · **Recorded by** lead
 - **What happened** A test hung once in about a hundred rounds. My first loop to prove the repair ran 420 starts without a hang, and as many without the repair, also without a hang: it had left out the step that comes before the hang.

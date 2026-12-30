@@ -344,7 +344,8 @@ it("opens every request with no slot by touch, also a later one from somebody in
   await vi.waitFor(() => expect(one("compact-rest")).not.toBeNull(), WAIT);
   await userEvent.keyboard("{Escape}");
   await vi.waitFor(() => expect(one("compact-rest")).toBeNull(), WAIT);
-  expect(document.activeElement).toBe(more());
+  // The popover gives the keyboard back one frame after it is gone.
+  await vi.waitFor(() => expect(document.activeElement).toBe(more()), WAIT);
 });
 
 it.each([

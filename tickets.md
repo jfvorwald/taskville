@@ -118,4 +118,5 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.21 | [Tests have time on GitHub's Intel Macs](https://github.com/jfvorwald/taskville/issues/813) | done | lead | none | 5df91357 | All 19 GitHub checks. #815. Merged with #816 at 771cc469 |
 | M13.22 | [Waits inside tests have time on GitHub's Intel Macs](https://github.com/jfvorwald/taskville/issues/817) | done | lead | M13.21 | 771cc469 | All 19 GitHub checks. #818. Merged with #819 at e56f5f51 |
 | M13.23 | [Two tests judge GitHub's Intel Macs instead of the code](https://github.com/jfvorwald/taskville/issues/820) | done | lead | M13.22 | e56f5f51 | All 19 GitHub checks. #821. Merged with #822 at dea29711 |
-| M13.24 | [The desktop tests hold the app until they are attached to it](https://github.com/jfvorwald/taskville/issues/823) | done | lead | M13.23 | dea29711 | #824, merged with the pull request that brings this line |
+| M13.24 | [The desktop tests hold the app until they are attached to it](https://github.com/jfvorwald/taskville/issues/823) | done | lead | M13.23 | dea29711 | #824. Merged with #825 at 4efb8cb2 |
+| M13.25 | [One test looks for the keyboard a frame too early](https://github.com/jfvorwald/taskville/issues/826) | done | lead | M13.24 | 4efb8cb2 | Merged with the pull request that brings this line |
