@@ -28,6 +28,7 @@ export const WINDOWS = process.platform === "win32";
 // With no separator at its end: on Windows Playwright starts Electron through cmd.exe, where a
 // backslash before the closing quote takes the quote with it.
 const APP = resolve(fileURLToPath(new URL("../", import.meta.url)));
+const HELD = fileURLToPath(new URL("./held.ts", import.meta.url));
 const PARENT_PORT = new URL("./parent-port.ts", import.meta.url).href;
 const CLI = fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 const LAUNCHER = fileURLToPath(new URL("../scripts/desktop.ts", import.meta.url));
@@ -577,7 +578,7 @@ export async function startApp(launch: Launch) {
   settled(launch);
   const app: ElectronApplication = await _electron.launch({
     executablePath: ELECTRON,
-    args: argv(launch),
+    args: ["-r", HELD, ...argv(launch)],
     env: environment({ XDG_CONFIG_HOME: config, ...launch.env }),
   });
   // On Windows Playwright's child is the cmd.exe it started the app with: the app says who it is.
@@ -605,7 +606,8 @@ export async function startApp(launch: Launch) {
   // Listens from before the first window: what the app loads and names its windows, how many of
   // their processes died, and what it would have handed to the system (which the test keeps from
   // happening).
-  await app.evaluate(({ app: electron, shell }) => {
+  await app.evaluate(({ app: electron, BrowserWindow, shell }) => {
+    if (BrowserWindow.getAllWindows().length > 0) throw new Error("the app did not wait");
     const seen = {
       urls: [] as string[],
       titles: [] as string[],
@@ -625,6 +627,7 @@ export async function startApp(launch: Launch) {
       });
     });
     electron.on("session-created", () => {});
+    (globalThis as unknown as { startTheApp: () => void }).startTheApp();
   });
   const seen = () => app.evaluate(() => (globalThis as unknown as { seen: Seen }).seen);
   /** The address of the window a person sees. */
