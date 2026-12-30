@@ -42,7 +42,8 @@ describe("watch off with the relay hanging", () => {
     console.log(`watch off with a relay that hangs: ${(took / 1000).toFixed(2)} s`);
     expect(off.out()).toBe("Sharing is off.\n");
     expect(took).toBeLessThan(7_000);
-    expect(s.publisher().exited()).toBe(true);
+    // It takes its state away as its last act, which is what the command waits for.
+    await until("the publisher to end", () => s.publisher().exited(), 2_000);
     await sleep(3_000);
     expect(s.record.requests.filter((r) => r.at > ended)).toEqual([]);
     const status = await runProc(s.stack, s.watch("status"), { env: s.env });
