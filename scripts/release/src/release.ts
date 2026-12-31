@@ -512,8 +512,8 @@ export interface StageOptions {
 
 /**
  * Fills `stage` with the package: the web client, the command line with the engine as one file, the
- * hook scripts and package.json. release.json is the caller's. Returns the modules that went into
- * the bundles, for the notices of a build that needs them.
+ * hook scripts, the license and package.json. release.json is the caller's. Returns the modules
+ * that went into the bundles, for the notices of a build that needs them.
  */
 export async function stagePackage(options: StageOptions): Promise<string[]> {
   const { root, stage, work, tools, version, webDir, plugin } = options;
@@ -557,12 +557,14 @@ export async function stagePackage(options: StageOptions): Promise<string[]> {
     throw new Error("Release files must be tracked: apps/cli/hooks/context-filter.mjs");
   }
 
+  copyFileSync(join(root, "LICENSE"), join(stage, "LICENSE"));
   writeFileSync(
     join(stage, "package.json"),
     json({
       name: "taskville",
       version,
       description: "Taskville: a local-first view of your coding agents.",
+      license: "MIT",
       type: "module",
       bin: { taskville: "bin/taskville.js" },
       ...(rootPackage.engines === undefined ? {} : { engines: rootPackage.engines }),

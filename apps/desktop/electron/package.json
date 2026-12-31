@@ -1,6 +1,7 @@
 {
   "name": "taskville-desktop-electron",
   "private": true,
+  "license": "MIT",
   "description": "Only the Electron pin. Not a workspace member: a plain pnpm install never sees it.",
   "dependencies": {
     "electron": "46.0.0-beta.7"

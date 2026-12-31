@@ -359,6 +359,10 @@ describe("release build (real repository, shared)", () => {
     expect(pkg.name).toBe("taskville");
     expect(pkg.version).toBe(first.manifest.version);
     expect(pkg.type).toBe("module");
+    expect(pkg.license).toBe("MIT");
+    expect(readFileSync(join(packageDir, "LICENSE"), "utf8")).toBe(
+      readFileSync(join(ROOT, "LICENSE"), "utf8"),
+    );
     for (const field of [
       "dependencies",
       "optionalDependencies",
