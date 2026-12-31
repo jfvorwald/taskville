@@ -55,6 +55,18 @@ describe("credentials on reads", () => {
     });
   });
 
+  // Hono before 4.13.16 passed such a path by every check on "/v1/*" and on the host.
+  it.each(["%0A", "%0D", "%E2%80%A8"])(
+    "checks a path with %s in it like any other",
+    async (mark) => {
+      const { app } = makeApp();
+      const path = `/v1/projects/a${mark}b/snapshot`;
+      expect((await app.request(path, { headers: { Host: HOST } })).status).toBe(401);
+      const elsewhere = { headers: { ...bearer(CLI_TOKEN), Host: "evil.example" } };
+      expect((await app.request(path, elsewhere)).status).toBe(403);
+    },
+  );
+
   it("rejects a wrong bearer token", async () => {
     const { app } = makeApp();
     const res = await app.request("/health", { headers: bearer(`${CLI_TOKEN}x`) });

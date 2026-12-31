@@ -4,6 +4,6 @@
   "license": "MIT",
   "description": "Only the pin of the Node that the hooks of a packed build run under. Not a workspace member: a plain pnpm install never sees it.",
   "dependencies": {
-    "node": "runtime:26.8.2"
+    "node": "runtime:26.15.1"
   }
 }

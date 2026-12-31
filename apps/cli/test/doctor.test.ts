@@ -27,8 +27,8 @@ import { cli, freePort, proving, recordEngine, startServe, tempDir } from "./hel
 // Seam: an optional `io.doctor?: DoctorProbes` (field on Io in src/context.ts). main.ts fills
 // the real probes; every probe the tests omit must fall back to the real one, so tests inject
 // all of them. Probes:
-//   nodeVersion: string                           e.g. "26.8.2"; checked against the repo
-//                                                 package.json engines.node (">=26.8.2 <27")
+//   nodeVersion: string                           e.g. "26.15.1"; checked against the repo
+//                                                 package.json engines.node (">=26.15.1 <27")
 //   webClientBuilt(): boolean
 //   engineHealthy(url: string): Promise<boolean>  GET /health answered
 //   onPath(command: string): boolean              "curl" lookup
@@ -87,7 +87,7 @@ async function healthy(opts: { hooks?: "user" | "project" | "none" | "other-home
     if (r.code !== 0) throw new Error(`install failed: ${r.stderr}`);
   }
   const probes: Probes = {
-    nodeVersion: "26.8.2",
+    nodeVersion: "26.15.1",
     webClientBuilt: () => true,
     engineHealthy: async () => true,
     onPath: () => true,
@@ -166,13 +166,13 @@ describe("taskville doctor", () => {
 
   it("node: fails outside the engines range, with the fix on the line", async () => {
     const sb = await healthy();
-    for (const version of ["25.9.0", "26.8.1", "27.0.0"]) {
+    for (const version of ["25.9.0", "26.15.0", "27.0.0"]) {
       const r = await sb.run([], { nodeVersion: version });
       expect(r.code).toBe(1);
       expect(line(r.stdout, "node")).toMatch(/^fail node/);
       expect(line(r.stdout, "node")).toMatch(/\n {6}fix:.*26/);
     }
-    const ok = await sb.run([], { nodeVersion: "26.9.0" });
+    const ok = await sb.run([], { nodeVersion: "26.16.0" });
     expect(line(ok.stdout, "node")).toMatch(/^ok node/);
   });
 
@@ -197,7 +197,7 @@ describe("taskville doctor", () => {
       cwd: sb.project,
       isAlive: () => false,
       doctor: {
-        nodeVersion: "26.8.2",
+        nodeVersion: "26.15.1",
         webClientBuilt: () => true,
         engineHealthy: async () => false,
         onPath: () => true,
@@ -376,7 +376,7 @@ describe("taskville doctor output shape", () => {
 describe("taskville doctor real engine probe", () => {
   const engineHome = tempDir("taskville-doctor-engine-");
   dirs.push(engineHome);
-  const other = { nodeVersion: "26.8.2", webClientBuilt: () => true, onPath: () => true };
+  const other = { nodeVersion: "26.15.1", webClientBuilt: () => true, onPath: () => true };
 
   const doctorOn = (home: string, url: string) =>
     cli(["doctor", "--home", home, "--url", url], {
@@ -521,7 +521,7 @@ describe("roborev 7058", () => {
         cwd: home.path,
         isAlive: () => true,
         doctor: {
-          nodeVersion: "26.8.2",
+          nodeVersion: "26.15.1",
           webClientBuilt: () => true,
           onPath: () => true,
           listProjects: async () => [],

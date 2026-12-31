@@ -79,7 +79,7 @@ In a small window the city shrinks and the requests come first. A window of 480 
 
 ## Try it
 
-Requirements: Node 26.8.2 or a later 26, pnpm 12, and `curl` for the hooks.
+Requirements: Node 26.15.1 or a later 26, pnpm 12, and `curl` for the hooks.
 
 ```sh
 pnpm bootstrap     # checks Node and pnpm, installs, builds the web client, offers a `taskville` command

@@ -37,7 +37,7 @@ import {
 
 const USAGE = "taskville doctor [--json] [--home <dir>] [--url <base>]";
 const REPO_PACKAGE = fileURLToPath(new URL("../../../../package.json", import.meta.url));
-const FALLBACK_ENGINES = ">=26.8.2 <27";
+const FALLBACK_ENGINES = ">=26.15.1 <27";
 
 export interface Check {
   id: string;
