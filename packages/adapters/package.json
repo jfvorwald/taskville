@@ -2,6 +2,7 @@
   "name": "@taskville/adapters",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     "./claude-code": "./src/claude-code/index.ts",
