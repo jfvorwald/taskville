@@ -131,11 +131,11 @@ Small and open: [#837](https://github.com/jfvorwald/taskville/issues/837), newer
 
 On 30 December the owner answered [G11](https://github.com/jfvorwald/taskville/issues/568) with "all recommended": the MIT license, no signing yet, a pre-release on GitHub, the Linux archive as it is, and a security review of the whole app first. The speed of the new city is accepted ([#750](https://github.com/jfvorwald/taskville/issues/750)). [M13.26](tasks/M13.26.md) (#832) brought the license, and [M13.27](tasks/M13.27.md) (#831) the run that builds and proves the four files and publishes them only when it is told to. A first run with publishing off passed on all four systems. Nothing is published yet.
 
-The security review is done, by Claude Sonnet 5.6: the owner wants only the latest models ([#833](https://github.com/jfvorwald/taskville/issues/833)), and Codex and Claude Opus 5.6 had been stopped by their safety filters. It found nothing critical ([M13.28](tasks/M13.28.md)). [M13.29](tasks/M13.29.md) (#836) closes two ways past the app's sandbox. The check of versions found that every Node 26 before 26.15.1 has a critical flaw; [M13.30](tasks/M13.30.md) (#838) raises Node, Hono and Vite, and ends the fault of [#729](https://github.com/jfvorwald/taskville/issues/729). A checkout now asks for Node 26.15.1.
+The security review is done, by Claude Sonnet 5.6: the owner wants only the latest models ([#833](https://github.com/jfvorwald/taskville/issues/833)), and Codex and Claude Opus 5.6 had been stopped by their safety filters. It found nothing critical ([M13.28](tasks/M13.28.md)). [M13.29](tasks/M13.29.md) (#836) closes two ways past the app's sandbox. The check of versions found that every Node 26 before 26.15.1 has a critical flaw; [M13.30](tasks/M13.30.md) (#838) raises Node, Hono and Vite, and ends the fault of [#729](https://github.com/jfvorwald/taskville/issues/729). A checkout now asks for Node 26.15.1. With both in, [run 52899633724](https://github.com/jfvorwald/taskville/actions/runs/52899633724) built and proved all four files again, at 97c3a844: 64 checks on Linux, 57 on each Mac, 71 on Windows. Nothing was uploaded.
 
 Waiting for the owner:
 
-- One more yes for the exact files of the desktop app, after a run on all four systems with the fixes in.
+- One more yes to publish the four files of the desktop app ([#568](https://github.com/jfvorwald/taskville/issues/568)).
 - A key for the test version of the live view (#736). After it come the proof that strangers are refused, the retrospective of M12 (#737), and the second yes.
 - The three pull requests from outside (#760, #761, #762).
 
