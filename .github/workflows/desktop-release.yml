@@ -1,0 +1,151 @@
+name: Desktop release
+
+# Builds the desktop app on each system and runs the whole proof on the very archive (M13.27, #829).
+# Started by hand only. With `publish` off it uploads nothing: this repository is public, so an
+# artifact of a run is published too. With `publish` on, and only after all four systems passed,
+# the last job makes a pre-release with the four archives and SHA256SUMS.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to build, as apps/desktop/package.json has it
+        type: string
+        required: true
+      publish:
+        description: Make a public pre-release on GitHub with these builds
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One at a time: two could both find that there is no release yet.
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      # One system's failure must not hide what the others say.
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, system: linux-x64 }
+          # Apple's chip, and Intel's.
+          - { os: macos-latest, system: darwin-arm64 }
+          - { os: macos-15-intel, system: darwin-x64 }
+          - { os: windows-latest, system: win32-x64 }
+    name: build (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    # Each leg fills in its own. What the last job trusts goes this way, not with the files.
+    outputs:
+      sha256_linux_x64: ${{ steps.stage.outputs.sha256_linux_x64 }}
+      sha256_darwin_arm64: ${{ steps.stage.outputs.sha256_darwin_arm64 }}
+      sha256_darwin_x64: ${{ steps.stage.outputs.sha256_darwin_x64 }}
+      sha256_win32_x64: ${{ steps.stage.outputs.sha256_win32_x64 }}
+    steps:
+      # Windows would turn line ends into its own, and fixtures are compared byte for byte.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Reads the pnpm version from packageManager in package.json.
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      # No dependency cache: what is published is made from what this run fetched and checked.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.8.2
+          package-manager-cache: false
+      # Before anything is installed or built: the version that was asked for is the app's.
+      - name: Check the version
+        id: prepare
+        env:
+          VERSION: ${{ inputs.version }}
+          SYSTEM: ${{ matrix.system }}
+        run: node apps/desktop/scripts/release/main.ts prepare
+      # The hooks refuse to run under a Node that other accounts could replace, and the runner's
+      # folder of tools is open to everybody (as in ci.yml).
+      - name: Use a Node that only this account can change
+        if: runner.os != 'Windows'
+        run: |
+          umask 022
+          mkdir "$HOME/node-private"
+          cp "$(command -v node)" "$HOME/node-private/node"
+          chmod 755 "$HOME/node-private/node"
+          echo "$HOME/node-private" >> "$GITHUB_PATH"
+      - name: Use a Node that only this account can change (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory "$env:USERPROFILE\node-private" | Out-Null
+          Copy-Item (Get-Command node).Source "$env:USERPROFILE\node-private\node.exe"
+          "$env:USERPROFILE\node-private" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - run: pnpm install --frozen-lockfile
+      # The two folders below are named by our own first step, in one's own folder. In the text, so
+      # that one line does for both shells: Windows' is the one the proof has been run under.
+      - name: Build
+        run: pnpm desktop:build --out "${{ steps.prepare.outputs.out }}"
+      - name: Take the checksum of the archive
+        id: checksum
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node apps/desktop/scripts/release/main.ts checksum
+      # On Ubuntu the proof gives the sandbox helper to root itself, after it has shown that the
+      # app does not start without that. The tray needs a screen: the image's own xvfb.
+      - name: Prove the build
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} pnpm desktop:prove "${{ steps.prepare.outputs.folder }}" ${{ runner.os == 'Linux' && '--sandbox-helper-with-sudo' || '' }}
+      # The same bytes as before the proof, under the name they are published under.
+      - name: Name, size and SHA-256
+        id: stage
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA256: ${{ steps.checksum.outputs.sha256 }}
+        run: node apps/desktop/scripts/release/main.ts stage
+      - name: Hand the archive to the job that publishes
+        if: ${{ inputs.publish }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.system }}
+          path: ${{ steps.stage.outputs.file }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  # The one job that may write. It installs no dependency and runs no dependency's code: Node, our
+  # own script (apps/desktop/scripts/release) and the runner's gh.
+  publish:
+    if: ${{ inputs.publish }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /apps/desktop/package.json
+            /apps/desktop/scripts/release/
+            /docs/releases/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.8.2
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: desktop-*
+          path: in
+          merge-multiple: true
+      - name: Check the four files and make the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA256_LINUX_X64: ${{ needs.build.outputs.sha256_linux_x64 }}
+          SHA256_DARWIN_ARM64: ${{ needs.build.outputs.sha256_darwin_arm64 }}
+          SHA256_DARWIN_X64: ${{ needs.build.outputs.sha256_darwin_x64 }}
+          SHA256_WIN32_X64: ${{ needs.build.outputs.sha256_win32_x64 }}
+        run: node apps/desktop/scripts/release/main.ts publish in
