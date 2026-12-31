@@ -3,7 +3,7 @@ name: Desktop release
 # Builds the desktop app on each system and runs the whole proof on the very archive (M13.27, #829).
 # Started by hand only. With `publish` off it uploads nothing: this repository is public, so an
 # artifact of a run is published too. With `publish` on, and only after all four systems passed,
-# the last job makes a pre-release with the four archives and SHA256SUMS.
+# the last job makes a pre-release with the four archives and SHA256SUMS. Only main is published.
 on:
   workflow_dispatch:
     inputs:
@@ -58,12 +58,14 @@ jobs:
         with:
           node-version: 26.8.2
           package-manager-cache: false
-      # Before anything is installed or built: the version that was asked for is the app's.
+      # Before anything is installed or built: the version that was asked for is the app's, and what
+      # is to be published is main.
       - name: Check the version
         id: prepare
         env:
           VERSION: ${{ inputs.version }}
           SYSTEM: ${{ matrix.system }}
+          PUBLISH: ${{ inputs.publish }}
         run: node apps/desktop/scripts/release/main.ts prepare
       # The hooks refuse to run under a Node that other accounts could replace, and the runner's
       # folder of tools is open to everybody (as in ci.yml).

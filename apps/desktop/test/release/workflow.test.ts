@@ -102,6 +102,12 @@ describe("the desktop release run", () => {
     }
   });
 
+  it("tells the first step of a build whether it is to be published", () => {
+    expect(steps(build)[stepWith(build, "release/main.ts prepare")]).toContain(
+      `PUBLISH: ${expression("inputs.publish")}\n`,
+    );
+  });
+
   it("uploads nothing unless it publishes, and then for one day", () => {
     const uploads = all.filter((step) => step.includes("upload-artifact"));
     expect(uploads).toHaveLength(1);

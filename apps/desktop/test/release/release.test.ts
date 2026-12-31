@@ -102,6 +102,14 @@ describe("the steps of a build job", () => {
     expect(existsSync(out)).toBe(true);
   });
 
+  it("builds any branch, but stops before a build that would be published from another than main", () => {
+    const branch = { GITHUB_REF: "refs/heads/some-branch" };
+    expect(() => step("prepare", { ...branch, PUBLISH: "true" })).toThrow(/only main is published/);
+    expect(existsSync(join(home, "taskville-release"))).toBe(false);
+    step("prepare", { ...branch, PUBLISH: "false" });
+    step("prepare", { GITHUB_REF: "refs/heads/main", PUBLISH: "true" });
+  });
+
   it("stops before a build where the version asked for is not the app's", () => {
     expect(() => step("prepare", { VERSION: "0.2.0" })).toThrow(/0\.2\.0.*0\.1\.0/);
     expect(() => step("prepare", { VERSION: "" })).toThrow(/0\.1\.0/);
@@ -172,7 +180,12 @@ describe("the job that publishes", () => {
     calls = [];
     tags = "";
     releases = "";
-    env = { VERSION: "0.1.0", GITHUB_SHA: COMMIT, GITHUB_REPOSITORY: REPO };
+    env = {
+      VERSION: "0.1.0",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_SHA: COMMIT,
+      GITHUB_REPOSITORY: REPO,
+    };
     for (const [system, name] of Object.entries(NAMES)) {
       env[`SHA256_${system.toUpperCase().replace("-", "_")}`] = sha256(`bytes of ${name}`);
     }
@@ -311,6 +324,14 @@ describe("the job that publishes", () => {
     expect(() => publish()).toThrow(/desktop-0\.1\.0\.md/);
     expect(calls).toEqual([]);
   });
+
+  it.each(["refs/heads/some-branch", "refs/tags/main", ""])(
+    "publishes from main only, not %j",
+    (ref) => {
+      expect(() => publish({ GITHUB_REF: ref })).toThrow(/only main is published/);
+      expect(calls).toEqual([]);
+    },
+  );
 
   it.each([
     ["GITHUB_SHA", "main"],

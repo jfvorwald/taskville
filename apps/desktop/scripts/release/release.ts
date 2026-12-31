@@ -61,6 +61,15 @@ function versionOf({ env, root }: Surroundings): string {
   return version;
 }
 
+/** What was not merged is not published, whoever starts the run from another branch. */
+function fromMain({ env }: Surroundings): void {
+  if (env.GITHUB_REF !== "refs/heads/main") {
+    throw new Error(
+      `This run is of ${JSON.stringify(env.GITHUB_REF ?? "")}: only main is published`,
+    );
+  }
+}
+
 /** Leaves a value for the next steps of the job. */
 function output({ env }: Surroundings, name: string, value: string): void {
   appendFileSync(need(env, "GITHUB_OUTPUT"), `${name}=${value}\n`);
@@ -71,6 +80,7 @@ const outOf = ({ home }: Surroundings) => join(home, "taskville-release");
 
 function prepare(at: Surroundings): void {
   versionOf(at);
+  if (at.env.PUBLISH === "true") fromMain(at);
   const system = need(at.env, "SYSTEM");
   if (at.system !== system || !(SYSTEMS as readonly string[]).includes(system)) {
     throw new Error(`This runner is ${at.system}, and the job is for ${system}`);
@@ -126,6 +136,7 @@ function stage(at: Surroundings): void {
 
 function publish(at: Surroundings): void {
   const version = versionOf(at);
+  fromMain(at);
   const commit = need(at.env, "GITHUB_SHA", /^[0-9a-f]{40}$/);
   const repo = need(at.env, "GITHUB_REPOSITORY", /^\w[\w.-]*\/[\w.-]+$/);
   // What each build job printed. A checksum that came with a file would prove nothing about it.
