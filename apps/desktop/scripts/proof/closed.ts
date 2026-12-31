@@ -44,9 +44,12 @@ async function health(who: Person): Promise<Response> {
   return fetch(`${engine.url}/health`, { headers: { authorization: `Bearer ${token}` } });
 }
 
-/** Linux: the processes that show the app's pages, and whether each is in Chromium's sandbox. */
-function pages(work: string, app: Started): { sandboxed: boolean }[] {
-  return processes(work, app.child.pid).flatMap((pid) => {
+/**
+ * Linux: the processes that show the app's pages, and whether each is in Chromium's sandbox.
+ * Undefined where there is none, so that nothing is said about pages nobody looked at.
+ */
+function pages(work: string, app: Started): { sandboxed: boolean }[] | undefined {
+  const found = processes(work, app.child.pid).flatMap((pid) => {
     try {
       // Chromium writes it anew for these, with spaces.
       const words = readFileSync(`/proc/${pid}/cmdline`, "utf8").split(/[\0 ]/);
@@ -58,6 +61,7 @@ function pages(work: string, app: Started): { sandboxed: boolean }[] {
       return []; // It has ended.
     }
   });
+  return found.length > 0 ? found : undefined;
 }
 
 const lastWords = (app: Started) => app.said().trim().split("\n").at(-1);
@@ -356,10 +360,10 @@ export async function closed(build: Layout, work: string): Promise<void> {
   if (build.program !== build.start) {
     await inCase(build, [], unsafe, async (app, who) => {
       await running(app, who);
-      await until("the window's process", () => pages(work, app).length > 0);
+      const seen = await until("the window's process", () => pages(work, app));
       ok(
         "ELECTRON_DISABLE_SANDBOX: through the start script the app starts, and its pages are in the sandbox",
-        pages(work, app).every((page) => page.sandboxed),
+        seen.every((page) => page.sandboxed),
       );
     });
   }
@@ -376,10 +380,10 @@ export async function closed(build: Layout, work: string): Promise<void> {
     // The copy without the guard keeps the app's own environment, which is set too late for this.
     await running(app, who);
     if (process.platform === "linux") {
-      await until("the window's process", () => pages(work, app).length > 0);
+      const seen = await until("the window's process", () => pages(work, app));
       ok(
         "  without the refusal, its pages run outside the sandbox",
-        pages(work, app).every((page) => !page.sandboxed),
+        seen.every((page) => !page.sandboxed),
       );
     } else {
       ok("  without the refusal it starts", true);
