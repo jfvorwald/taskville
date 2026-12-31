@@ -174,6 +174,12 @@ describe.skipIf(process.platform !== "linux")("the start script", () => {
     expect(got.filter((line) => DROPPED.some((name) => line.startsWith(`${name}=`)))).toEqual([]);
   });
 
+  it("takes away what would switch the sandbox off, so the app starts with it", () => {
+    const { etc, run } = build(undefined);
+    expect(run({ ELECTRON_DISABLE_SANDBOX: "1" }).status).toBe(0);
+    expect(readFileSync(join(etc, "env"), "utf8")).not.toContain("ELECTRON_DISABLE_SANDBOX");
+  });
+
   it("lets a system with a profile for the program be", () => {
     expect(build("1", true).run()).toMatchObject({ status: 0 });
   });

@@ -44,6 +44,22 @@ async function health(who: Person): Promise<Response> {
   return fetch(`${engine.url}/health`, { headers: { authorization: `Bearer ${token}` } });
 }
 
+/** Linux: the processes that show the app's pages, and whether each is in Chromium's sandbox. */
+function pages(work: string, app: Started): { sandboxed: boolean }[] {
+  return processes(work, app.child.pid).flatMap((pid) => {
+    try {
+      // Chromium writes it anew for these, with spaces.
+      const words = readFileSync(`/proc/${pid}/cmdline`, "utf8").split(/[\0 ]/);
+      if (!words.includes("--type=renderer")) return [];
+      // 2 is a filter on what it may ask of the system.
+      const filtered = /^Seccomp:\t2$/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+      return [{ sandboxed: filtered && !words.includes("--no-sandbox") }];
+    } catch {
+      return []; // It has ended.
+    }
+  });
+}
+
 const lastWords = (app: Started) => app.said().trim().split("\n").at(-1);
 
 /** Asks the app to quit, and sees that nothing of it stays. */
@@ -324,6 +340,50 @@ export async function closed(build: Layout, work: string): Promise<void> {
   await inCase(unguarded, [`--remote-debugging-port=${debugPort}`], {}, async () => {
     await until("DevTools", () => listening(debugPort));
     ok("  without the refusal it listens: Electron has no fuse for this one", true);
+  });
+
+  // Chromium takes white space off an argument before it reads it.
+  await inCase(build, [" --no-sandbox"], {}, async (app) => {
+    await until("the app to refuse", () => app.code() !== undefined);
+    ok(
+      "--no-sandbox behind a space: refused by name",
+      app.said().includes("does not take --no-sandbox"),
+    );
+  });
+
+  // Electron switches its sandbox off for a variable too, before the app's first line.
+  const unsafe = { ELECTRON_DISABLE_SANDBOX: "1" };
+  if (build.program !== build.start) {
+    await inCase(build, [], unsafe, async (app, who) => {
+      await running(app, who);
+      await until("the window's process", () => pages(work, app).length > 0);
+      ok(
+        "ELECTRON_DISABLE_SANDBOX: through the start script the app starts, and its pages are in the sandbox",
+        pages(work, app).every((page) => page.sandboxed),
+      );
+    });
+  }
+  await inCase(past(build), [], unsafe, async (app, who) => {
+    // Where it is said in a box, the app stays until somebody closes that.
+    await until("the app to refuse", () => app.said().includes("ELECTRON_DISABLE_SANDBOX"));
+    await sleep(2000);
+    ok(
+      "ELECTRON_DISABLE_SANDBOX: the program itself says why it does not start, and starts nothing",
+      record(who.home) === undefined,
+    );
+  });
+  await inCase(past(unguarded), [], unsafe, async (app, who) => {
+    // The copy without the guard keeps the app's own environment, which is set too late for this.
+    await running(app, who);
+    if (process.platform === "linux") {
+      await until("the window's process", () => pages(work, app).length > 0);
+      ok(
+        "  without the refusal, its pages run outside the sandbox",
+        pages(work, app).every((page) => !page.sandboxed),
+      );
+    } else {
+      ok("  without the refusal it starts", true);
+    }
   });
 
   // What opens the inspector of a running Node from outside: a signal, on Windows a call of Node's

@@ -4,7 +4,11 @@
 // fuses of Electron's program say nothing to it.
 import { join } from "node:path";
 
-/** Each names code that a plain Node loads. `APPIMAGE` is another program's: we are none. */
+/**
+ * Each but the last two names code that a plain Node loads. `APPIMAGE` is another program's: we are
+ * none. The last one makes Electron start without its sandbox: on Linux the start script takes it
+ * away in time, elsewhere the guard does not start with it.
+ */
 export const DROPPED = [
   "NODE_OPTIONS",
   "NODE_PATH",
@@ -13,6 +17,7 @@ export const DROPPED = [
   "OPENSSL_CONF",
   "OPENSSL_MODULES",
   "APPIMAGE",
+  "ELECTRON_DISABLE_SANDBOX",
 ];
 
 export function ownEnvironment(env: NodeJS.ProcessEnv, app: string, platform: string): void {
