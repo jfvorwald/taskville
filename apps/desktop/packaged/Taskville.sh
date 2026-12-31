@@ -69,8 +69,8 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
 fi
 
 # Electron's own Node reads some of these before a line of ours runs (NODE_COMPILE_CACHE names a
-# folder it takes compiled code from), and no fuse covers them. The list is that of
-# scripts/pack/environment.ts.
-unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE NODE_REPL_EXTERNAL_MODULE OPENSSL_CONF OPENSSL_MODULES APPIMAGE
+# folder it takes compiled code from), and no fuse covers them. The last one would have Electron
+# start without its sandbox. The list is that of scripts/pack/environment.ts.
+unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE NODE_REPL_EXTERNAL_MODULE OPENSSL_CONF OPENSSL_MODULES APPIMAGE ELECTRON_DISABLE_SANDBOX
 
 exec "$app" "$@"

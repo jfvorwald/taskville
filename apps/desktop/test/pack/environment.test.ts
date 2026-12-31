@@ -25,6 +25,7 @@ describe("the environment of the packaged app", () => {
       OPENSSL_CONF: "/elsewhere/openssl.cnf",
       OPENSSL_MODULES: "/elsewhere",
       APPIMAGE: "/elsewhere/Other.AppImage",
+      ELECTRON_DISABLE_SANDBOX: "1",
     };
     ownEnvironment(env, app, "linux");
     expect(Object.keys(env)).toEqual(["TASKVILLE_NODE"]);

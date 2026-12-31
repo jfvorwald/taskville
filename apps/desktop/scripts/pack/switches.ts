@@ -13,11 +13,18 @@ const TAKEN = [
   "ozone-override-screen-size",
 ];
 
+/**
+ * Chromium takes white space off an argument before it reads it. This is every kind it takes on any
+ * system; `\s` alone misses U+0085.
+ */
+const BEFORE = /^[\s\u0085]+/;
+
 /** The first argument that is a switch the app does not take. `args` are without the program. */
 export function refusedSwitch(args: readonly string[], platform: string): string | undefined {
   // Chromium's own reading: one dash does as well as two, and Windows takes a slash and any case.
   const prefix = platform === "win32" ? /^(--|-|\/)/ : /^(--|-)/;
-  return args.find((arg) => {
+  return args.find((given) => {
+    const arg = given.replace(BEFORE, "");
     const dashes = prefix.exec(arg)?.[0];
     if (dashes === undefined || arg === "--") return false;
     if (platform === "darwin" && /^-psn_\d+_\d+$/.test(arg)) return false;
