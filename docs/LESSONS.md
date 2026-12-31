@@ -20,6 +20,24 @@ Entry format:
 
 ## Entries
 
+### L-354. When a computer is slow, look at its memory before its processor
+- **Date** 2026-12-30 · **Milestone** M13 · **Ticket** #835 · **Recorded by** lead
+- **What happened** Browser tests failed with timeouts and the load stood at 77. Too many runs at once looked like the reason. It was half of it: `/tmp` lives in memory here and held 15 GB of old files, so little was left.
+- **Lesson** Read `free -m` and `/proc/pressure/memory` first. A load figure does not say what is short.
+- **Action** none in the code. The owner is asked about the old files.
+
+### L-353. A pinned version needs somebody who looks
+- **Date** 2026-12-30 · **Milestone** M13 · **Ticket** #835 · **Recorded by** lead
+- **What happened** The Node packed with the desktop app was pinned by hand. It had missed three security releases and a critical notice, days before it was to be published. The security review could not see it, since it may not use the network.
+- **Lesson** Look at Node's notices and at `pnpm audit --prod` before every build that is published, and say in a review's brief who does that part.
+- **Action** #838.
+
+### L-352. Ask the program what is switched on, not only its command line
+- **Date** 2026-12-30 · **Milestone** M13 · **Ticket** #834 · **Recorded by** lead
+- **What happened** The packed app refused `--no-sandbox`, and ran without its sandbox all the same: once for an environment variable that Electron turns into that switch, once for a space before the switch, which Chromium drops.
+- **Lesson** A list of refused words reads the words its own way. Ask the program behind it for the result.
+- **Action** #836.
+
 ### L-351. Slow the other side down, and run everything that way
 - **Date** 2026-12-30 · **Milestone** M13 · **Ticket** #826 · **Recorded by** lead
 - **What happened** A browser test looked for the keyboard one frame before the app gave it back, and failed once on GitHub. Reading the test showed a likely cause, not a proven one.
