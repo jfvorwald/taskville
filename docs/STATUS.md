@@ -127,13 +127,16 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#819](https://github.com/jfvorwald/taskville/pull/819) merged the [retrospective of M13](retros/M13.md) and [M13.22](tasks/M13.22.md) at e56f5f51: the waits inside six tests have time on Intel Macs too. `main`'s run after #816 had failed there in three tests. The other two judged the computer and not the code, which [M13.23](tasks/M13.23.md) corrects, merged with [#822](https://github.com/jfvorwald/taskville/pull/822) at dea29711. [M13.24](tasks/M13.24.md) (#824) then ends a start in the desktop tests that now and then never came back: the test tool waited, not the app. It also gives four more tests the time that GitHub's slower machines need. `main`'s run at dea29711 passed on every system, the Apple-chip Macs among them. Its run after [#825](https://github.com/jfvorwald/taskville/pull/825) passed there too, in all but one browser test, which looked for the keyboard a frame too early. [M13.25](tasks/M13.25.md) corrects that test, the only one of 2,425 with this mistake.
 
-Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
+Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names.
 
-Waiting for the owner, and nothing else is left to build:
+On 30 December the owner answered [G11](https://github.com/jfvorwald/taskville/issues/568) with "all recommended": the MIT license, no signing yet, a pre-release on GitHub, the Linux archive as it is, and a security review of the whole app by Codex first. The speed of the new city is accepted ([#750](https://github.com/jfvorwald/taskville/issues/750)). [M13.26](tasks/M13.26.md) (#832) brings the license, and [M13.27](tasks/M13.27.md) (#831) the run that builds and proves the four files and publishes them only when it is told to. Nothing is published yet.
 
-- [G11](https://github.com/jfvorwald/taskville/issues/568): whether and how to publish the app. [The paper](https://github.com/jfvorwald/taskville/issues/568#issuecomment-8203435765) asks five questions, with a recommendation each.
+Waiting for the owner:
+
+- [#833](https://github.com/jfvorwald/taskville/issues/833): who does the security review. Codex was stopped by its own safety filter, as Claude Opus 5.6 was before it.
+- After that, one more yes for the exact files.
 - A key for the test version of the live view (#736). After it come the proof that strangers are refused, the retrospective of M12 (#737), and the second yes.
-- [#750](https://github.com/jfvorwald/taskville/issues/750): the new city runs as smoothly as the old one and works twice as hard for it. The work went on as if that were accepted.
+- The three pull requests from outside (#760, #761, #762).
 
 ## Earlier work
 
