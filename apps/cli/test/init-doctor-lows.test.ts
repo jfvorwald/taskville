@@ -31,7 +31,7 @@ describe("taskville doctor", () => {
       env: { HOME: root },
       cwd: root,
       doctor: {
-        nodeVersion: "26.8.2",
+        nodeVersion: "26.15.1",
         webClientBuilt: () => true,
         engineHealthy: async () => true,
         onPath: () => true,
@@ -61,7 +61,7 @@ describe("taskville doctor", () => {
           env: { HOME: here, PATH: ":/nonexistent-bin-dir" },
           cwd: here,
           doctor: {
-            nodeVersion: "26.8.2",
+            nodeVersion: "26.15.1",
             webClientBuilt: () => true,
             engineHealthy: async () => true,
             listProjects: async () => [],

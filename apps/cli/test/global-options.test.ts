@@ -33,7 +33,7 @@ function sandbox() {
       cwd: project,
       isAlive: (pid: number) => pid === 4242,
       doctor: {
-        nodeVersion: "26.8.2",
+        nodeVersion: "26.15.1",
         webClientBuilt: () => true,
         engineHealthy: async (url: string) => {
           probed.push(url);

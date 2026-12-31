@@ -14,7 +14,7 @@ Each check, with its fix:
 
 | Check | Fails with | Fix |
 | --- | --- | --- |
-| `node` | `Node <version> is outside <range>` | Install Node 26.8.2 or a later 26, for example `nvm install 26`, then run `pnpm bootstrap` again. |
+| `node` | `Node <version> is outside <range>` | Install Node 26.15.1 or a later 26, for example `nvm install 26`, then run `pnpm bootstrap` again. |
 | `web` | `web client is not built` | Run `pnpm bootstrap`, or `pnpm --filter @taskville/web build` from the checkout. |
 | `engine` | `no engine is running` or `no answer from <url>` | Run `taskville start`. Use the same `--home` as the engine. Where the message goes on to name a database, or says that the engine cannot read one, follow the `fix:` line instead. |
 | `engine` | `the engine at <url> rejected the token in <home>` | Run `taskville start` with the same `--home` as the running engine. Doctor reads the token from that home. |

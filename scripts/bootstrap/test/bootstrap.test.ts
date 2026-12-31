@@ -15,7 +15,7 @@ import { bootstrap } from "../src/bootstrap.ts";
 //   root: string                      the repository root, only used as a cwd for the runner
 //   packageJson: { engines: { node: string }, packageManager: string }
 //                                     (main.ts reads the repo's package.json)
-//   nodeVersion: string               e.g. "26.8.2"
+//   nodeVersion: string               e.g. "26.15.1"
 //   pnpmVersion: string | undefined   e.g. "12.4.2"; undefined means pnpm was not found
 //   run(command: string, args: string[], cwd: string): Promise<number>
 //                                     runs a program with an argv array, resolves its exit code
@@ -29,7 +29,7 @@ import { bootstrap } from "../src/bootstrap.ts";
 // link was made, otherwise `pnpm taskville start`. Declining the link is exit 0.
 
 const ROOT = "/repo";
-const pkg = { engines: { node: ">=26.8.2 <27" }, packageManager: "pnpm@12.4.2" };
+const pkg = { engines: { node: ">=26.15.1 <27" }, packageManager: "pnpm@12.4.2" };
 
 // Quiet-mode seam (real-use fix): run takes an optional 4th argument
 //   options?: { quiet?: boolean | undefined; output?: (chunk: string) => void }
@@ -57,7 +57,7 @@ function setup(
     },
     root: ROOT,
     packageJson: pkg,
-    nodeVersion: "26.8.2",
+    nodeVersion: "26.15.1",
     pnpmVersion: "12.4.2" as string | undefined,
     run: async (command: string, args: string[], cwd: string, options?: RunOptions) => {
       calls.push({ command, args, cwd, quiet: options?.quiet });
@@ -84,13 +84,13 @@ const cmds = (calls: { command: string; args: string[] }[]) =>
   calls.map((c) => `${c.command} ${c.args.join(" ")}`);
 
 describe("bootstrap versions", () => {
-  it.each(["25.9.0", "26.8.1", "27.0.0"])(
+  it.each(["25.9.0", "26.15.0", "27.0.0"])(
     "Node %s: prints a fix sentence, runs nothing, exits 1",
     async (v) => {
       const s = setup({ nodeVersion: v });
       expect(await bootstrap(["--yes"], s.io)).toBe(1);
       expect(s.text()).toMatch(/Node/);
-      expect(s.text()).toContain("26.8.2");
+      expect(s.text()).toContain("26.15.1");
       expect(s.calls).toEqual([]);
     },
   );
@@ -112,7 +112,7 @@ describe("bootstrap versions", () => {
   });
 
   it("accepts a newer minor of the same pnpm major and a newer Node in range", async () => {
-    const s = setup({ pnpmVersion: "12.9.1", nodeVersion: "26.12.0" });
+    const s = setup({ pnpmVersion: "12.9.1", nodeVersion: "26.16.0" });
     expect(await bootstrap(["--yes"], s.io)).toBe(0);
   });
 });
