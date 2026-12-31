@@ -582,7 +582,7 @@ describe("doctor on Windows", () => {
       platform: "win32",
       checkWindows: check,
       doctor: {
-        nodeVersion: "26.8.2",
+        nodeVersion: "26.15.1",
         webClientBuilt: () => true,
         engineHealthy: async () => true,
         onPath: () => false,

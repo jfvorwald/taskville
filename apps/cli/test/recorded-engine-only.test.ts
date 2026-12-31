@@ -155,7 +155,7 @@ function command(args: string[], at: string, url?: string, env: Record<string, s
     // `watch on` asks again and again for 15 s before it gives up: a few questions are enough.
     signal: AbortSignal.timeout(args[0] === "watch" ? 3_000 : 15_000),
     // `doctor` otherwise looks at this computer.
-    doctor: { nodeVersion: "26.8.2", webClientBuilt: () => true, onPath: () => true },
+    doctor: { nodeVersion: "26.15.1", webClientBuilt: () => true, onPath: () => true },
   });
 }
 
@@ -571,7 +571,7 @@ describe("with a real engine", () => {
         env: { HOME: dir.path },
         cwd: name === "import transcripts" ? files.path : repository,
         signal: stop.signal,
-        doctor: { nodeVersion: "26.8.2", webClientBuilt: () => true, onPath: () => true },
+        doctor: { nodeVersion: "26.15.1", webClientBuilt: () => true, onPath: () => true },
       });
       expect({ code, out }).toMatchObject({ code: ENDS[name] ?? 0 });
       if (SAYS[name] !== undefined) expect(out).toMatch(SAYS[name]);

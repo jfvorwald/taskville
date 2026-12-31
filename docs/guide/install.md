@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Node 26.8.2 or a later 26
+- Node 26.15.1 or a later 26
 - pnpm 12
 - `curl` on your PATH (the hooks use it)
 - A Git repository you want to watch, and Claude Code or Codex if you want live agents

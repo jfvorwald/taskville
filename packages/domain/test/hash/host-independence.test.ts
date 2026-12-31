@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
@@ -63,6 +64,13 @@ async function webCryptoHex(text: string): Promise<string> {
 
 describe("hash module without host APIs", () => {
   const isolated = loadIsolated();
+
+  // Node 26.8.2 gives the second object the key of the first (#729), but only where little was read
+  // before, so a process of its own asks. package.json wants a Node without the fault.
+  it("runs on a Node that reads a key of one escaped character right", () => {
+    const script = String.raw`JSON.parse('{"\\\\":1}'); process.stdout.write(Object.keys(JSON.parse('{"\\n":1}'))[0])`;
+    expect(execFileSync(process.execPath, ["-e", script], { encoding: "utf8" })).toBe("\n");
+  });
 
   it("loads every hash source file", () => {
     const present = readdirSync(HASH_DIR)
