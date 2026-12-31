@@ -115,3 +115,7 @@ Run the project checks with `pnpm check` (typecheck, lint, and unit tests).
 - [Milestone retros](docs/retros/README.md) and [lessons learned](docs/LESSONS.md)
 
 The pictures in `docs/screenshots/` are of the built client, playing invented moments from [fixtures/moments](fixtures/moments/README.md) on a throwaway engine. No real session, path or prompt is in them. [How to remake them](tests/e2e/web/README.md#the-readmes-pictures).
+
+## License
+
+[MIT](LICENSE).

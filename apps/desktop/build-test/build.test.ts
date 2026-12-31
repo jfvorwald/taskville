@@ -63,6 +63,7 @@ it("packs our files and no others", () => {
       "apps/desktop/src/shell/main.js",
       ...page,
       "apps/web/src/styles/tokens.css",
+      "engine/LICENSE",
       "engine/bin/taskville.js",
       "engine/package.json",
       "engine/release.json",
@@ -90,6 +91,8 @@ it("takes the licenses of what is inside with it", () => {
     );
   }
   expect(paths.filter((path) => path.endsWith("licenses/NOTICES.txt"))).toHaveLength(1);
+  // Our own, beside those of what is inside: the LICENSE next to the program is Electron's.
+  expect(paths.filter((path) => path.endsWith("licenses/Taskville.txt"))).toHaveLength(1);
   expect(
     paths.filter(
       (path) => path.endsWith("resources/node/LICENSE") || path.endsWith("Resources/node/LICENSE"),

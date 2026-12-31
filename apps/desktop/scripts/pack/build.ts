@@ -169,6 +169,7 @@ async function make(
         productName: "Taskville",
         version,
         private: true,
+        license: "MIT",
         type: "module",
         main: "entry.js",
       }),
@@ -196,6 +197,7 @@ async function make(
     copyFileSync(node.license, join(at.node, "LICENSE"));
 
     mkdirSync(at.licenses, { recursive: true });
+    copyFileSync(join(root, "LICENSE"), join(at.licenses, "Taskville.txt"));
     writeFileSync(
       join(at.licenses, "NOTICES.txt"),
       notices(packageDirs(modules, toolDirs(root)), join(root, PACKAGED, "licenses")),
