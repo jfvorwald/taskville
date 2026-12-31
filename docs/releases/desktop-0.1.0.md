@@ -67,13 +67,8 @@ Keep the folder in a place that only you can change, such as your home folder, a
 ### Linux
 
 - Unpack with `tar -xzf Taskville-0.1.0-linux-x64.tar.gz` and start `Taskville` in `Taskville-linux-x64`. It needs `libnss3` and `libasound2t64`.
-- On Ubuntu 23.10 and later it asks you to run two commands once, so that it can make its own sandbox. It never runs without one. With the folder in your home folder, they are:
-
-```sh
-sudo chown root:root "$HOME/Taskville-linux-x64/chrome-sandbox"
-sudo chmod 4755 "$HOME/Taskville-linux-x64/chrome-sandbox"
-```
-
+- On Ubuntu 23.10 and later it prints two `sudo` commands to run once, so that it can make its own sandbox. It never runs without one. Start it in a terminal, and run the two exactly as it prints them.
+- It prints them only where nobody else can change its folder. Otherwise it says so: move the folder to a place that only you can change, such as your home folder, and start it again.
 - The two commands leave one program of root's in your folder, which runs as root for any account that can reach it. It stays until you delete it, and nothing updates it.
 - The folder's path must hold no space there.
 

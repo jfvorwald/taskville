@@ -97,7 +97,7 @@ The **[user guide](docs/guide/README.md)** covers [install](docs/guide/install.m
 
 From a checkout, `pnpm desktop` opens the city in a window of its own. It uses the engine that is running or starts one, and pairs as a browser does. The first run downloads Electron; `pnpm install` does not. On Linux it needs `libnss3` and `libasound2t64`. After pulling new code, rebuild the web client (`pnpm --filter @taskville/web build`). Every rule: [the desktop app's contract](specs/001-headless-foundation/contracts/desktop.md).
 
-`pnpm desktop:build` makes a test build that starts without Node or the checkout. It is not signed, and there is none to download. On GitHub's machines such a build was started, paired, watched and answered with on Ubuntu, on Windows Server and on a Mac with Apple silicon, with invented sessions. No person has used one yet. How to connect a project, and what each system says first: [the desktop app](docs/guide/desktop-app.md).
+`pnpm desktop:build` makes a test build that starts without Node or the checkout. It is not signed. Builds to download go on the [releases page](https://github.com/jfvorwald/taskville/releases) once there are any. On GitHub's machines such a build was started, paired, watched and answered with on Ubuntu, on Windows Server and on a Mac with Apple silicon, with invented sessions. No person has used one yet. How to connect a project, and what each system says first: [the desktop app](docs/guide/desktop-app.md).
 
 Known limit: an engine the app knows only by its pairing link (one in WSL2 seen from Windows) is found again by its address, as in a browser, so whoever takes that port gets the session the app keeps for links. The other limits are in the contract.
 

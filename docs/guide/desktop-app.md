@@ -2,7 +2,7 @@
 
 The city in a window of its own, with a tray icon that counts who needs you. It is the same page as in the browser, with the same pairing. It adds no second way to answer a request.
 
-There is nothing to download yet. You run it from a checkout, or make a test build from one.
+Test builds to download go on the [releases page](https://github.com/jfvorwald/taskville/releases) once there are any. You can always run it from a checkout, or make a test build from one.
 
 ## From a checkout
 

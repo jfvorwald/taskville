@@ -35,6 +35,8 @@ beforeEach(() => {
   root = join(scratch, "checkout");
   mkdirSync(join(root, "apps/desktop"), { recursive: true });
   writeFileSync(join(root, "apps/desktop/package.json"), JSON.stringify({ version: "0.1.0" }));
+  mkdirSync(join(root, "apps/cli"));
+  writeFileSync(join(root, "apps/cli/package.json"), JSON.stringify({ version: "0.1.0" }));
   mkdirSync(join(root, "docs/releases"), { recursive: true });
   writeFileSync(join(root, "docs/releases/desktop-0.1.0.md"), "The text.\n");
 });
@@ -100,6 +102,13 @@ describe("the steps of a build job", () => {
     const out = join(home, "taskville-release");
     expect(step("prepare")).toEqual({ out, folder: join(out, "Taskville-linux-x64") });
     expect(existsSync(out)).toBe(true);
+  });
+
+  // The build takes its version from the command line's package: the two go together.
+  it("stops before a build that would carry another version than the one published", () => {
+    writeFileSync(join(root, "apps/cli/package.json"), JSON.stringify({ version: "0.0.9" }));
+    expect(() => step("prepare")).toThrow(/apps\/cli\/package\.json says 0\.0\.9/);
+    expect(existsSync(join(home, "taskville-release"))).toBe(false);
   });
 
   it("builds any branch, but stops before a build that would be published from another than main", () => {

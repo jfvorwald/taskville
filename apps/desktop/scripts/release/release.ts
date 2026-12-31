@@ -79,8 +79,15 @@ function output({ env }: Surroundings, name: string, value: string): void {
 const outOf = ({ home }: Surroundings) => join(home, "taskville-release");
 
 function prepare(at: Surroundings): void {
-  versionOf(at);
+  const version = versionOf(at);
   if (at.env.PUBLISH === "true") fromMain(at);
+  // The build takes its version from there, and it would be another one's.
+  const cli = JSON.parse(readFileSync(join(at.root, "apps/cli/package.json"), "utf8")) as {
+    version: string;
+  };
+  if (cli.version !== version) {
+    throw new Error(`The version is ${version}, and apps/cli/package.json says ${cli.version}`);
+  }
   const system = need(at.env, "SYSTEM");
   if (at.system !== system || !(SYSTEMS as readonly string[]).includes(system)) {
     throw new Error(`This runner is ${at.system}, and the job is for ${system}`);
