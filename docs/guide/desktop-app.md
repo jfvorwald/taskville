@@ -53,11 +53,15 @@ pnpm desktop:build
 
 This writes a folder and one archive into `.releases/desktop/`. The archive is 170 to 210 MB, and 440 to 510 MB unpacked. The build is not signed, so each system has a word to say first. Keep the folder in a place that only you can change, such as your home folder, and leave it there: the hooks of the projects you connect use a program inside it.
 
+**Use it only on a computer that nobody else has an account on.** While the app is not running, another account could take the engine's place, read Claude Code's next permission request and allow it.
+
 | System | Start it | What it says first |
 | --- | --- | --- |
 | Windows | `Taskville.exe` in the folder, after you unpack the `.zip` | See [On Windows](#on-windows) |
 | Linux | `Taskville` in the folder | On Ubuntu 23.10 and later it names two `sudo` commands to run once. They let the app make its own sandbox, and it never runs without one. There the folder's path must hold no space: Chromium cannot start its sandbox from such a folder, and the app says so |
 | macOS | Move `Taskville.app` to Applications, then open it | A build that came through a browser is refused until you allow it: System Settings, Privacy & Security, "Open Anyway". A build that you made on the same Mac is not. macOS runs a downloaded app that was not moved from a temporary copy, and the app then asks you to move it. Move it before you connect a project |
+
+Some people set `ELECTRON_DISABLE_SANDBOX` for other apps. On Linux Taskville starts with its sandbox all the same. On Windows and macOS it does not start while that is set, and says so.
 
 What has been run: every step from the start to an answer, on Ubuntu, on Windows Server 2025 and on a Mac with Apple silicon, on GitHub's machines, with invented sessions. On GitHub's Intel Mac everything but the drawn city was seen, because that machine cannot draw 3D. Linux on ARM, Windows 10 or 11 on a person's own computer and a double click on a real desktop have not been tried.
 
@@ -109,7 +113,8 @@ taskville uninstall codex --scope project
 ### Moving or deleting it
 
 - **Moved the folder?** Connect your projects again. On Linux and macOS, until then the start and the name of a new session are not recorded, but tool calls and requests still are. On Windows the other hooks use a program inside the folder too, so connect again before you rely on the city.
-- **Deleting it?** First run `taskville uninstall claude-code --scope project` in each repository that you connected, and the same with `codex` where you installed that. With a build, do this [with its own command](#the-taskville-command-of-a-build), before you delete the folder.
+- **Deleting it?** First untick "Open at login", if you use it. Then run `taskville uninstall claude-code --scope project` in each repository that you connected, and the same with `codex` where you installed that. With a build, do this [with its own command](#the-taskville-command-of-a-build), before you delete the folder.
+- **What stays until you delete it too:** `.taskville` in your home folder, with the engine's keys and all it recorded, also what tools were given and what they answered. And the app's own settings, in the folder `Taskville` under `~/.config` on Linux, `~/Library/Application Support` on a Mac and `%APPDATA%` on Windows.
 
 ## If something is off
 

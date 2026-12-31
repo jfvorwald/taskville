@@ -39,6 +39,24 @@ describe("the command line of the packaged app", () => {
     expect(refused(["--home=/tmp/h", arg])).toBe(arg);
   });
 
+  // Chromium takes white space off an argument before it reads it, and Windows' more kinds of it
+  // than the others'.
+  it.each([
+    " --no-sandbox",
+    "\t--disable-web-security",
+    "\n--remote-debugging-port=9222",
+    " \t --inspect",
+    "\u0085--no-sandbox",
+    "\u00a0--no-sandbox",
+    "\u3000-no-sandbox",
+  ])("refuses %j, white space before it or not", (arg) => {
+    for (const platform of ["linux", "darwin", "win32"]) expect(refused([arg], platform)).toBe(arg);
+  });
+
+  it("takes its own switches with white space before them too", () => {
+    expect(refused([" --home=/tmp/h", " a file", " "])).toBeUndefined();
+  });
+
   it("refuses a switch after --, where someone might read none", () => {
     expect(refused(["--", "--remote-debugging-port=1"])).toBe("--remote-debugging-port=1");
   });
@@ -46,6 +64,7 @@ describe("the command line of the packaged app", () => {
   it("reads Windows as Chromium does there: a slash, and either case", () => {
     expect(refused(["/remote-debugging-port=1"], "win32")).toBe("/remote-debugging-port=1");
     expect(refused(["--Remote-Debugging-Port=1"], "win32")).toBe("--Remote-Debugging-Port=1");
+    expect(refused([" /remote-debugging-port=1"], "win32")).toBe(" /remote-debugging-port=1");
     expect(refused(["--Home=C:\\h"], "win32")).toBeUndefined();
     // Elsewhere a path starts with a slash.
     expect(refused(["--home", "/var/tmp/h"], "linux")).toBeUndefined();

@@ -2,6 +2,8 @@ Taskville shows the sessions of Claude Code and Codex in your projects as a city
 
 **This is an unsigned test build.** It has been run by automated checks, with invented sessions. No person has used one of these builds yet. Your system will warn you, or refuse to start it.
 
+**Use it only on a computer that nobody else has an account on.** While the app is not running, another account could take its engine's place and allow a permission request of Claude Code.
+
 ## Which file
 
 | Your computer | File |
@@ -82,4 +84,4 @@ It does not update itself, on Windows and macOS or anywhere else. A newer versio
 
 ## Remove it
 
-Disconnect your projects first, then delete the folder. [How to do that](https://github.com/jfvorwald/taskville/blob/desktop-v0.1.0/docs/guide/desktop-app.md#moving-or-deleting-it). What Taskville recorded stays in `.taskville` in your home folder until you delete that too.
+Disconnect your projects first, then delete the folder. [How to do that](https://github.com/jfvorwald/taskville/blob/desktop-v0.1.0/docs/guide/desktop-app.md#moving-or-deleting-it). What Taskville recorded stays in `.taskville` in your home folder until you delete that too, and the app's own settings stay in a folder named there.
