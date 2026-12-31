@@ -114,7 +114,7 @@ taskville uninstall codex --scope project
 
 - **Moved the folder?** Connect your projects again. On Linux and macOS, until then the start and the name of a new session are not recorded, but tool calls and requests still are. On Windows the other hooks use a program inside the folder too, so connect again before you rely on the city.
 - **Deleting it?** First untick "Open at login", if you use it. Then run `taskville uninstall claude-code --scope project` in each repository that you connected, and the same with `codex` where you installed that. With a build, do this [with its own command](#the-taskville-command-of-a-build), before you delete the folder.
-- **What stays until you delete it too:** `.taskville` in your home folder, with the engine's keys and all it recorded, also what tools were given and what they answered. And the app's own settings, in the folder `Taskville` under `~/.config` on Linux, `~/Library/Application Support` on a Mac and `%APPDATA%` on Windows.
+- **What stays until you delete it too:** `.taskville` in your home folder, with the engine's keys and all it recorded, also what tools were given and what they answered. And the app's own settings, in the folder `Taskville` under `~/.config` on Linux, `~/Library/Application Support` on a Mac and `%APPDATA%` on Windows. If you chose other places, with `TASKVILLE_HOME`, `--home`, `--user-data-dir` or `XDG_CONFIG_HOME`, they are there.
 
 ## If something is off
 
