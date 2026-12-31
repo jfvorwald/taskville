@@ -119,4 +119,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.22 | [Waits inside tests have time on GitHub's Intel Macs](https://github.com/jfvorwald/taskville/issues/817) | done | lead | M13.21 | 771cc469 | All 19 GitHub checks. #818. Merged with #819 at e56f5f51 |
 | M13.23 | [Two tests judge GitHub's Intel Macs instead of the code](https://github.com/jfvorwald/taskville/issues/820) | done | lead | M13.22 | e56f5f51 | All 19 GitHub checks. #821. Merged with #822 at dea29711 |
 | M13.24 | [The desktop tests hold the app until they are attached to it](https://github.com/jfvorwald/taskville/issues/823) | done | lead | M13.23 | dea29711 | #824. Merged with #825 at 4efb8cb2 |
-| M13.25 | [One test looks for the keyboard a frame too early](https://github.com/jfvorwald/taskville/issues/826) | done | lead | M13.24 | 4efb8cb2 | Merged with the pull request that brings this line |
+| M13.25 | [One test looks for the keyboard a frame too early](https://github.com/jfvorwald/taskville/issues/826) | done | lead | M13.24 | 4efb8cb2 | #827. Merged at 3f921f10 |
+| M13.26 | [The MIT license](https://github.com/jfvorwald/taskville/issues/828) | done | lead | #568 | 3f921f10 | #832, merged with the pull request that brings this line |
+| M13.27 | [A run that builds, proves and can publish the desktop app](https://github.com/jfvorwald/taskville/issues/829) | done | builder | M13.26 | 3f921f10 | #831. The run with publishing off comes after the merge |
+| M13.28 | [One security review of the whole packed app](https://github.com/jfvorwald/taskville/issues/830) | blocked | | #833 | | Codex was stopped by its safety filter; the owner decides who does it |
