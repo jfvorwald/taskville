@@ -124,5 +124,5 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M13.27 | [A run that builds, proves and can publish the desktop app](https://github.com/jfvorwald/taskville/issues/829) | done | builder | M13.26 | 3f921f10 | #831. Merged at 581e9ef6. The run with publishing off passed on all four systems |
 | M13.28 | [One security review of the whole packed app](https://github.com/jfvorwald/taskville/issues/830) | done | reviewer | #833 | 581e9ef6 | By Claude Sonnet 5.6, on Linux. Nothing critical. Report with #836 |
 | M13.29 | [The packed app never runs without its sandbox](https://github.com/jfvorwald/taskville/issues/834) | done | lead | M13.28 | 581e9ef6 | #836. Merged at 733b6f5b |
-| M13.30 | [Versions with published security fixes](https://github.com/jfvorwald/taskville/issues/835) | done | lead | M13.28 | 733b6f5b | #838. Merged at MERGE838 |
+| M13.30 | [Versions with published security fixes](https://github.com/jfvorwald/taskville/issues/835) | done | lead | M13.28 | 733b6f5b | #838. Merged at 97c3a844 |
 | M13.31 | [Newer pnpm and wrangler](https://github.com/jfvorwald/taskville/issues/837) | open | | M13.30 | | Tools of ours; nothing that ships |
