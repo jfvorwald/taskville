@@ -57,6 +57,16 @@ function loadIsolated(): Isolated {
   return runInContext(program, createContext({})) as Isolated;
 }
 
+/** False for an object with a one-character key that JSON escapes; Node 26.8.2 may read it wrongly. */
+function hasNoNodeEscapedKeyBug(value: unknown): boolean {
+  if (Array.isArray(value)) return value.every(hasNoNodeEscapedKeyBug);
+  if (value === null || typeof value !== "object") return true;
+  return Object.entries(value).every(
+    ([key, child]) =>
+      !(key.length === 1 && JSON.stringify(key).length > 3) && hasNoNodeEscapedKeyBug(child),
+  );
+}
+
 async function webCryptoHex(text: string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", utf8Encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -91,14 +101,25 @@ describe("hash module without host APIs", () => {
     });
   });
 
+  // Node 26.8.2's JSON.parse can read a key of one escaped character as a backslash after an
+  // object with a backslash key (#729). Leave those objects out until Node is repaired.
+  it("leaves out values that Node 26.8.2 can read wrongly", () => {
+    expect(hasNoNodeEscapedKeyBug({ "\\": 1 })).toBe(false);
+    expect(hasNoNodeEscapedKeyBug({ "\n": 1 })).toBe(false);
+    expect(hasNoNodeEscapedKeyBug({ a: [{ "\t": 1 }] })).toBe(false);
+    expect(hasNoNodeEscapedKeyBug({ "\n\n": 1 })).toBe(true);
+    expect(hasNoNodeEscapedKeyBug({ a: "\\" })).toBe(true);
+  });
+
   it("gives the same canonical JSON and hashes as the Node build", () => {
     fc.assert(
-      fc.property(fc.jsonValue(), (value) => {
+      fc.property(fc.jsonValue().filter(hasNoNodeEscapedKeyBug), (value) => {
         const text = JSON.stringify(value);
         expect(isolated.canonicalFromJson(text)).toBe(canonicalJson(value));
         expect(isolated.hashFromJson(text)).toBe(hashCanonical(value));
         expect(isolated.stateHashFromJson(7, text)).toBe(stateHash(7, value));
       }),
+      { numRuns: 10_000 },
     );
   });
 
